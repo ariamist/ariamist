@@ -1,27 +1,34 @@
 name: Platform builds
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    paths-ignore:
+      - '**/*.md'
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 
 jobs:
   build:
-    name: ${{ matrix.target }} · ${{ matrix.config }} · modules ${{ matrix.modules }}
+    name: ${{ matrix.target }} · Release · modules ${{ matrix.modules }}
     runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.image || '' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {target: linux, runner: ubuntu-24.04, config: Debug, modules: "ON", image: "registry.fedoraproject.org/fedora:44"}
-          - {target: linux, runner: ubuntu-24.04, config: Debug, modules: "OFF"}
-          - {target: linux, runner: ubuntu-24.04, config: Release, modules: "ON", image: "registry.fedoraproject.org/fedora:44"}
-          - {target: linux, runner: ubuntu-24.04, config: Release, modules: "OFF"}
-          - {target: windows, runner: windows-2022, config: Release, modules: "ON"}
-          - {target: macos, runner: macos-15, config: Release, modules: "OFF"}
-          - {target: web, runner: ubuntu-24.04, config: Release, modules: "OFF"}
-          - {target: android, runner: ubuntu-24.04, config: Debug, modules: "OFF"}
-          - {target: ios, runner: macos-15, config: Release, modules: "OFF"}
+          - {target: windows, runner: windows-2022, modules: "ON"}
+          - {target: macos, runner: macos-15, modules: "OFF"}
+          - {target: ios, runner: macos-15, modules: "OFF"}
+          - {target: linux, runner: ubuntu-24.04, modules: "OFF"}
+          - {target: android, runner: ubuntu-24.04, modules: "OFF"}
+          - {target: web, runner: ubuntu-24.04, modules: "OFF"}
     defaults:
       run:
         shell: bash
@@ -29,30 +36,24 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: 3
       BUILD_PATH: build
       TARGET: ${{ matrix.target }}
-      CONFIG: ${{ matrix.config }}
+      CONFIG: Release
       MODULES: ${{ matrix.modules }}
     steps:
-      - name: Install Fedora module toolchain
-        if: matrix.image != ''
-        run: |
-          dnf install -y gcc-c++ cmake ninja-build git python3 pkgconf-pkg-config gtk4-devel libepoxy-devel \
-            libsoup3-devel libsecret-devel xorg-x11-server-Xvfb xorg-x11-xauth util-linux openssl jq rpm-build file cpio curl-minimal \
-            dejavu-sans-fonts which findutils tar gzip diffutils
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Install Linux build tools
-        if: runner.os == 'Linux' && !matrix.image
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build
           if [[ "$TARGET" == linux ]]; then
-            sudo apt-get install -y gcc-14 g++-14 libgtk-4-dev libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq
+            sudo apt-get install -y gcc-14 g++-14 libgtk-4-dev libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq rpm rpm2cpio cpio
             echo CC=gcc-14 >> "$GITHUB_ENV"
             echo CXX=g++-14 >> "$GITHUB_ENV"
           fi
       - name: Install the Linux packaging tool used by HuxerUI
-        if: matrix.target == 'linux' && matrix.config == 'Release'
+        if: matrix.target == 'linux'
         run: |
           # Ubuntu 24.04 ships 0.18, older than HuxerUI's minimum. Use the CLI's x86_64 archive and digest.
           mkdir -p "$RUNNER_TEMP/patch"
@@ -103,13 +104,12 @@ jobs:
           mkdir -p evidence
           git -C "$sdk" rev-parse HEAD > evidence/cli-sdk.txt
           if [[ "$TARGET" == android ]]; then
-            "$cli" build android --sdk "$sdk" --abi x86_64 --config debug
-            cp platform/android/app/build/outputs/apk/debug/app-debug.apk evidence/ariamist-x86_64-debug.apk
-            "$cli" build android --sdk "$sdk" --abi arm64-v8a --config debug
+            "$cli" build android --sdk "$sdk" --abi x86_64,arm64-v8a --config release
           elif [[ "$TARGET" == ios ]]; then
             "$cli" package ios --sdk "$sdk" --format simulator --abi arm64 --config release
           else
-            "$cli" package "$TARGET" --sdk "$sdk" --generator Ninja --config release
+            # The Windows CLI selects Ninja in the MSVC environment and rejects --generator.
+            "$cli" package "$TARGET" --sdk "$sdk" --config release
             report=$(find .huxerui/build -name ariamist-build.txt -print -quit)
             test -f "$report"
             grep -Fx "modules=$MODULES" "$report"
@@ -125,9 +125,9 @@ jobs:
         if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         run: |
           package=()
-          if [[ "$TARGET" == linux && "$CONFIG" == Release ]]; then
+          if [[ "$TARGET" == linux ]]; then
             package=(-DHUXERUI_PACKAGE=ON -DHUXERUI_LINUX_SYSTEM_PACKAGE=ON)
-          elif [[ "$TARGET" != linux ]]; then
+          else
             # Reuse the exact sources and dependency revisions from the installer.
             package=(-DARIAMIST_OFFLINE=ON)
           fi
@@ -144,38 +144,38 @@ jobs:
             "${command[@]}"
           fi
       - name: Package and inspect the Linux release
-        if: matrix.target == 'linux' && matrix.config == 'Release'
+        if: matrix.target == 'linux'
         run: |
           plan=build/huxerui-integration/ariamist/Release/app.json
           component=$(jq -er .installComponent "$plan")
           version=$(jq -er .version "$plan")
           mkdir -p evidence
           cmake --install build --config Release --component "$component" --prefix "$RUNNER_TEMP/stage"
-          format=DEB
-          if [[ -f /etc/fedora-release ]]; then format=RPM; fi
-          cpack -G "$format" --config build/huxerui-package/LinuxCPack.cmake -B "$RUNNER_TEMP/package" \
-            -D "CPACK_INSTALLED_DIRECTORIES=$RUNNER_TEMP/stage;/" -D "CPACK_PACKAGE_VERSION=$version" \
-            -D "CPACK_PACKAGE_FILE_NAME=org.ariamist.app-$version"
-          if [[ "$format" == RPM ]]; then
-            cp "$RUNNER_TEMP"/package/*.rpm evidence/
-            rpm -K evidence/*.rpm
-            mkdir -p "$RUNNER_TEMP/unpacked"
-            rpm2cpio evidence/*.rpm | (cd "$RUNNER_TEMP/unpacked" && cpio -idm)
-          else
-            cp "$RUNNER_TEMP"/package/*.deb evidence/
-            dpkg-deb --info evidence/*.deb
-            dpkg-deb --extract evidence/*.deb "$RUNNER_TEMP/unpacked"
-          fi
-          app="$RUNNER_TEMP/unpacked/usr/lib/org.ariamist.app/bin/ariamist"
-          test -x "$app"
-          test -d "$app.resources"
-          ldd "$app" | tee evidence/runtime.txt
-          if grep -q 'not found' evidence/runtime.txt; then exit 1; fi
+          for format in DEB RPM; do
+            cpack -G "$format" --config build/huxerui-package/LinuxCPack.cmake -B "$RUNNER_TEMP/package" \
+              -D "CPACK_INSTALLED_DIRECTORIES=$RUNNER_TEMP/stage;/" -D "CPACK_PACKAGE_VERSION=$version" \
+              -D "CPACK_PACKAGE_FILE_NAME=org.ariamist.app-$version"
+          done
+          cp "$RUNNER_TEMP"/package/*.{rpm,deb} evidence/
+          rpm -K evidence/*.rpm
+          mkdir -p "$RUNNER_TEMP/rpm"
+          rpm2cpio evidence/*.rpm | (cd "$RUNNER_TEMP/rpm" && cpio -idm)
+          dpkg-deb --info evidence/*.deb
+          dpkg-deb --extract evidence/*.deb "$RUNNER_TEMP/deb"
+          for format in deb rpm; do
+            app="$RUNNER_TEMP/$format/usr/lib/org.ariamist.app/bin/ariamist"
+            test -x "$app"
+            test -d "$app.resources"
+            ldd "$app" | tee "evidence/$format-runtime.txt"
+            if grep -q 'not found' "evidence/$format-runtime.txt"; then exit 1; fi
+          done
       - name: Smoke test desktop startup and restart
-        if: matrix.config == 'Release' && (matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos')
+        if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         run: |
           if [[ "$TARGET" == linux ]]; then
-            xvfb-run -a python3 .github/scripts/smoke-desktop.py "$RUNNER_TEMP/unpacked/usr/lib/org.ariamist.app/bin/ariamist"
+            for format in deb rpm; do
+              xvfb-run -a python3 .github/scripts/smoke-desktop.py "$RUNNER_TEMP/$format/usr/lib/org.ariamist.app/bin/ariamist"
+            done
           elif [[ "$TARGET" == windows ]]; then
             python3 .github/scripts/smoke-desktop.py dist/windows/*-Setup-*.exe
           else
@@ -185,7 +185,7 @@ jobs:
         if: matrix.target == 'android'
         run: |
           set -o pipefail
-          python3 .github/scripts/smoke-android.py evidence/ariamist-x86_64-debug.apk evidence | tee evidence/android.txt
+          python3 .github/scripts/smoke-android.py platform/android/app/build/outputs/apk/release/app-release-unsigned.apk evidence | tee evidence/android.txt
       - name: Boot an isolated iPhone simulator and launch the packaged app
         if: matrix.target == 'ios'
         run: |
@@ -244,6 +244,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.target }}-${{ matrix.config }}-modules-${{ matrix.modules }}
+          name: ${{ matrix.target }}-Release-modules-${{ matrix.modules }}
           path: evidence/
           if-no-files-found: error

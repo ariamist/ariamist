@@ -1,8 +1,9 @@
-"""Install a debug APK on a fresh Pixel 5 AVD and check a committed Echo after process reclamation."""
+"""Sign a disposable Release copy and test Echo recovery on a fresh AOSP Pixel 5 AVD."""
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -16,6 +17,21 @@ avd = "AriamistSmoke"
 apk = Path(sys.argv[1]).resolve(strict=True)
 evidence = Path(sys.argv[2])
 evidence.mkdir(exist_ok=True, parents=True)
+
+
+def sign_for_emulator(directory):
+    signer = sdk / "build-tools/35.0.0/apksigner"
+    store = directory / "temporary.p12"
+    signed = directory / "test.apk"
+    env = dict(os.environ, TEST_STORE_PASSWORD=secrets.token_hex(24))
+    subprocess.run(["keytool", "-genkeypair", "-keystore", store, "-storetype", "PKCS12",
+                    "-alias", "emulator", "-dname", "CN=Ariamist Emulator", "-validity", "2",
+                    "-keyalg", "RSA", "-keysize", "2048", "-storepass:env", "TEST_STORE_PASSWORD"],
+                   env=env, check=True)
+    subprocess.run([signer, "sign", "--ks", store, "--ks-pass", "env:TEST_STORE_PASSWORD",
+                    "--out", signed, apk], env=env, check=True)
+    subprocess.run([signer, "verify", signed], check=True)
+    return signed
 
 
 def adb(*args, check=True, timeout=20):
@@ -45,9 +61,9 @@ def snapshot():
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "ariamist.sqlite3"
         for suffix in ("", "-wal"):
-            filename = "files/" + path.name + suffix
-            if shell("run-as", package, "test", "-s", filename, "&&", "echo", "present", check=False) == "present":
-                Path(str(path) + suffix).write_bytes(adb("exec-out", "run-as", package, "cat", filename))
+            filename = f"/data/user/0/{package}/files/" + path.name + suffix
+            if shell("test", "-s", filename, "&&", "echo", "present", check=False) == "present":
+                Path(str(path) + suffix).write_bytes(adb("exec-out", "cat", filename))
         if not path.exists():
             return None
         try:
@@ -81,8 +97,19 @@ def exercise():
     wait_for(lambda: shell("getprop", "sys.boot_completed") == "1", timeout=180)
     if "1080x2340" not in shell("wm", "size"):
         raise RuntimeError("Unexpected Pixel 5 geometry")
+    # Only the AOSP test emulator created below, never a connected phone. The
+    # production APK stays non-debuggable and keeps its normal sandbox.
+    if shell("getprop", "ro.kernel.qemu") != "1" or shell("getprop", "ro.debuggable") != "1":
+        raise RuntimeError("Expected the disposable AOSP test emulator")
+    adb("root")
+    adb("wait-for-device")
+    if shell("id", "-u") != "0":
+        raise RuntimeError("Cannot inspect the AOSP test profile")
     shell("input", "keyevent", "82")
-    adb("install", apk, timeout=120)
+    with TemporaryDirectory() as signing:
+        adb("install", sign_for_emulator(Path(signing)), timeout=120)
+    if "DEBUGGABLE" in shell("dumpsys", "package", package):
+        raise RuntimeError("Expected a non-debuggable Release package")
     first = start()
     shell("input", "tap", "310", "1930")
     time.sleep(1)

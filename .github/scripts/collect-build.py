@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import zipfile
 
 target = os.environ["TARGET"]
 root = Path.cwd()
@@ -47,8 +48,12 @@ if target in {"linux", "windows", "web"}:
         for file in files:
             package.add(file, arcname=file.name)
 elif target == "android":
-    apk, = (root / "platform/android/app/build/outputs/apk/debug").glob("*.apk")
-    shutil.copy2(apk, evidence)
+    apk = root / "platform/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+    with zipfile.ZipFile(apk) as archive:
+        for abi in ("x86_64", "arm64-v8a"):
+            if f"lib/{abi}/libariamist.so" not in archive.namelist():
+                raise RuntimeError(f"Missing Android library for {abi}")
+    shutil.copy2(apk, evidence / "ariamist-release-unsigned.apk")
 else:
     applications = [app for tree in search for app in tree.rglob("ariamist.app")
                     if (app / ("Contents/MacOS/ariamist" if target == "macos" else "ariamist")).is_file()]
