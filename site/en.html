@@ -3,6 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const value = localStorage.getItem('ariamist.site.theme');
+      if (value === 'light' || value === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = value;
+      }
+    } catch { /* Storage is optional. */ }
+  </script>
+  <script defer src="theme.js"></script>
   <title>Ariamist · A cross-platform AI workspace</title>
   <meta name="description" content="Manage conversations and models, delegate work to agents and review file changes with Ariamist.">
   <link rel="alternate" hreflang="zh-CN" href="./">
@@ -17,6 +27,11 @@
       <a href="#start">Get started</a>
       <a href="https://github.com/ariamist/ariamist/tree/main/docs">Docs ↗</a>
       <a class="language" href="./" lang="zh-CN" hreflang="zh-CN">中文</a>
+      <select id="theme" aria-label="Appearance" hidden>
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
     </nav>
   </header>
   <main>

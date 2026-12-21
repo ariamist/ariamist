@@ -22,5 +22,5 @@
     <use href="#lines" transform="translate(0 100)"/>
     <use href="#lines" transform="translate(0 125)"/>
   </g>
-  <path d="M-10 430C588 251 933 698 1450 139V500H-10Z" fill="#fff" opacity=".48"/>
+  <path d="M-10 430C588 251 933 698 1450 139V500H-10Z" fill="#64b0ea" opacity=".105"/>
 </svg>

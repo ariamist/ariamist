@@ -3,6 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const value = localStorage.getItem('ariamist.site.theme');
+      if (value === 'light' || value === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = value;
+      }
+    } catch { /* Storage is optional. */ }
+  </script>
+  <script defer src="theme.js"></script>
   <title>Ariamist · 跨平台 AI 工作台</title>
   <meta name="description" content="用 Ariamist 管理对话与模型，让智能体分工，审阅每一次文件修改。">
   <link rel="alternate" hreflang="en" href="en.html">
@@ -17,6 +27,11 @@
       <a href="#start">快速开始</a>
       <a href="https://github.com/ariamist/ariamist/tree/main/docs">文档 ↗</a>
       <a class="language" href="en.html" lang="en" hreflang="en">English</a>
+      <select id="theme" aria-label="外观" hidden>
+        <option value="system">跟随系统</option>
+        <option value="light">浅色</option>
+        <option value="dark">深色</option>
+      </select>
     </nav>
   </header>
   <main>
