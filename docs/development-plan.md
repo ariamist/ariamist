@@ -295,7 +295,7 @@ Linux 本地另以显式开启的 `live-probe` 完成一次外部 HTTPS Chat Com
 ### 4.0 构建与持续集成
 
 - [ ] 将 Linux CI 扩展为 GitHub Actions 矩阵，依次接入 Windows、macOS、Web、Android 和 iOS。记录 SDK、AgentKit 提交、编译器、生成器、架构和实际模块开关。
-- [ ] 对支持模块的桌面工具链验证模块构建，Ubuntu 使用头文件兼容路径，Fedora 模块回归在本地执行。缺少模块扫描的工具链使用同一份业务实现，并保持 C++23。共享测试在可执行的宿主运行，跨编译目标另做启动与交互验收。
+- [ ] 对支持模块的桌面工具链验证模块构建，六端 Release 要求构建报告为 `modules=ON`。Fedora 模块与头文件兼容路径在本地验证。缺少模块扫描的工具链使用同一份业务实现，并保持 C++23。共享测试在可执行的宿主运行，跨编译目标另做启动与交互验收。
 - [ ] 验证 Release 构建。随构建产物保留框架和社区库的实际提交清单与补丁。上游更新后运行存储迁移、模型版本恢复、工具审批和 UI 回归。
 
 [六项 Release 构建任务](../.github/workflows/linux.yml) 已配置。Linux、Web、Android 在本机生成构建和依赖报告。Fedora Debug 的模块与头文件构建、Fedora Release 模块构建均通过 36 项测试。Ubuntu Release 头文件构建此前通过 35 项测试。Ubuntu 的 GCC 14.2 导入多个模块时存在声明冲突。Chromium 自动化从压缩包解出的静态文件启动，覆盖 Echo、刷新、多标签互斥、MCP 发现、跳转拦截、存储拒绝和配额耗尽后的恢复。Windows、macOS、iOS 及远程矩阵仍需原生执行记录。

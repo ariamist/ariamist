@@ -26,7 +26,7 @@ if (huxeruiBuildSystem == null) {
     throw new GradleException("The project has no ${huxeruiBuildSystem} declaration")
 }
 
-// CMake takes the framework from HUXERUI_HOME; mcpp resolves it as a dependency and records where.
+// Use one framework revision for both the Android view and its JNI methods.
 def huxeruiHome
 if (huxeruiBuildSystem == "mcpp") {
     def frameworkRecord = file("../../.huxerui/generated/framework.json")
@@ -35,11 +35,13 @@ if (huxeruiBuildSystem == "mcpp") {
     }
     huxeruiHome = file(new JsonSlurper().parse(frameworkRecord).sourceRoot)
 } else {
-    def huxeruiHomeValue = providers.environmentVariable("HUXERUI_HOME").orNull
-    if (huxeruiHomeValue == null || huxeruiHomeValue.isBlank()) {
-        throw new GradleException("HUXERUI_HOME is required")
+    def frameworkRecord = file("../../.huxerui/generated/ariamist-framework.txt")
+    def framework = frameworkRecord.isFile() ? frameworkRecord.readLines("UTF-8") : []
+    if (framework.size() != 2 || !(framework[1] ==~ /[0-9a-f]{40}/)) {
+        throw new GradleException("Run 'huxerui build android' to resolve the framework")
     }
-    huxeruiHome = file(huxeruiHomeValue)
+    huxeruiHome = file(framework[0])
+    gradle.ext.ariamistFrameworkRevision = framework[1]
 }
 def huxeruiLibrary = new File(huxeruiHome, "platform/android/huxerui")
 def huxeruiArchive = new File(huxeruiHome, "share/huxerui/platform/android/HuxerUI.aar")

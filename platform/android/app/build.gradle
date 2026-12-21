@@ -149,9 +149,9 @@ android {
         if (huxeruiBuildSystem == "cmake") {
             externalNativeBuild {
                 cmake {
-                    arguments "-DARIAMIST_USE_MODULES=OFF",
-                            "-DANDROID_STL=${huxeruiStl}",
+                    arguments "-DANDROID_STL=${huxeruiStl}",
                             "-DHUXERUI_HOME=${huxeruiHome.absolutePath}",
+                            "-DARIAMIST_ANDROID_FRAMEWORK_REVISION=${rootProject.gradle.ext.ariamistFrameworkRevision}",
                             "-DHUXERUI_OPTIMIZATION=${providers.gradleProperty('huxeruiOptimization').orElse('default').get()}",
                             "-DHUXERUI_ENABLE_LTO=${providers.gradleProperty('huxeruiLto').orElse('OFF').get()}",
                             "-DHUXERUI_ENABLE_PROFILING=${providers.gradleProperty('huxeruiProfiling').orElse('OFF').get()}"

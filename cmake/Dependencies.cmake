@@ -30,6 +30,27 @@ function(ariamist_resolve name url)
     set(${name}_REVISION "${${key}}" PARENT_SCOPE)
 endfunction()
 
+# VS 2022 limits each string literal to 16 KiB. Adjacent literals retain the
+# exact syntax JSON, including line endings. Only shadow the generated include.
+function(ariamist_split_syntax_profiles source destination)
+    file(READ "${source}" profiles)
+    string(REPLACE "\n " "\n)sl_profile\" R\"sl_profile( " profiles "${profiles}")
+    file(CONFIGURE OUTPUT "${destination}" CONTENT "@profiles@" @ONLY)
+endfunction()
+
+function(ariamist_adapt_richeditor)
+    if (NOT MSVC OR HUXERUI_LIBRARY_GRAPH_ONLY OR NOT ARIAMIST_RESOLVED_RichEditor STREQUAL "17a9bb171197f0b0c38d05bafe2e3d35f6c5cd3d")
+        return()
+    endif ()
+    get_target_property(editor HuxerUI::RichEditor ALIASED_TARGET)
+    get_target_property(directory ${editor} BINARY_DIR)
+    set(filename richeditor_syntax_profiles.inc)
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/ariamist-msvc")
+    ariamist_split_syntax_profiles("${directory}/sweetline-include/${filename}" "${output}/${filename}")
+    target_include_directories(${editor} BEFORE PRIVATE "${output}")
+    file(APPEND "${ARIAMIST_REPORT}" "RichEditor split syntax literals for MSVC\n")
+endfunction()
+
 function(ariamist_use_library name)
     set(url "https://github.com/HuxerUI/Lib-${name}.git")
     ariamist_resolve("${name}" "${url}")

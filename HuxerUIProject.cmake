@@ -37,12 +37,24 @@ if (NOT TARGET HuxerUI::huxerui AND NOT TARGET HuxerUI::huxerui_static)
     set(HUXERUI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
     set(HUXERUI_BUILD_STATIC ON CACHE BOOL "" FORCE)
     include(FetchContent)
-    ariamist_resolve(HuxerUI "https://github.com/HuxerUI/HuxerUI.git")
+    if (ANDROID AND ARIAMIST_ANDROID_FRAMEWORK_REVISION)
+        # Gradle uses the graph's Java sources. Compile JNI from that same checkout.
+        set(FETCHCONTENT_SOURCE_DIR_ARIAMIST_HUXERUI "${HUXERUI_HOME}")
+        set(HuxerUI_REVISION "${ARIAMIST_ANDROID_FRAMEWORK_REVISION}")
+        file(APPEND "${ARIAMIST_REPORT}" "HuxerUI ${HuxerUI_REVISION}\n")
+    else ()
+        ariamist_resolve(HuxerUI "https://github.com/HuxerUI/HuxerUI.git")
+    endif ()
     FetchContent_Declare(ariamist_huxerui
             GIT_REPOSITORY https://github.com/HuxerUI/HuxerUI.git
             GIT_TAG "${HuxerUI_REVISION}"
     )
     FetchContent_MakeAvailable(ariamist_huxerui)
+    if (HUXERUI_LIBRARY_GRAPH_ONLY AND HUXERUI_LIBRARY_GRAPH_OUTPUT)
+        get_filename_component(graph_dir "${HUXERUI_LIBRARY_GRAPH_OUTPUT}" DIRECTORY)
+        file(CONFIGURE OUTPUT "${graph_dir}/ariamist-framework.txt"
+                CONTENT "@ariamist_huxerui_SOURCE_DIR@\n@HuxerUI_REVISION@\n" @ONLY)
+    endif ()
     if (EMSCRIPTEN)
         # Track the transport implementation independently of unrelated framework updates.
         file(SHA256 "${ariamist_huxerui_SOURCE_DIR}/platform/web/web_http.cpp" web_http_hash)

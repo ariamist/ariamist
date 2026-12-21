@@ -16,19 +16,19 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.target }} · Release · modules ${{ matrix.modules }}
+    name: ${{ matrix.target }} · Release · C++ modules
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {target: windows, runner: windows-2022, modules: "ON"}
-          - {target: macos, runner: macos-15, modules: "OFF"}
-          - {target: ios, runner: macos-15, modules: "OFF"}
-          - {target: linux, runner: ubuntu-24.04, modules: "OFF"}
-          - {target: android, runner: ubuntu-24.04, modules: "OFF"}
-          - {target: web, runner: ubuntu-24.04, modules: "OFF"}
+          - {target: windows, runner: windows-2022}
+          - {target: macos, runner: macos-15}
+          - {target: ios, runner: macos-15}
+          - {target: linux, runner: ubuntu-24.04}
+          - {target: android, runner: ubuntu-24.04}
+          - {target: web, runner: ubuntu-24.04}
     defaults:
       run:
         shell: bash
@@ -37,7 +37,7 @@ jobs:
       BUILD_PATH: build
       TARGET: ${{ matrix.target }}
       CONFIG: Release
-      MODULES: ${{ matrix.modules }}
+      MODULES: "ON"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,9 +48,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build
           if [[ "$TARGET" == linux ]]; then
-            sudo apt-get install -y gcc-14 g++-14 libgtk-4-dev libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq rpm rpm2cpio cpio
-            echo CC=gcc-14 >> "$GITHUB_ENV"
-            echo CXX=g++-14 >> "$GITHUB_ENV"
+            sudo apt-get install -y clang-18 clang-tools-18 libgtk-4-dev libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq rpm rpm2cpio cpio
+            echo CC=clang-18 >> "$GITHUB_ENV"
+            echo CXX=clang++-18 >> "$GITHUB_ENV"
           fi
       - name: Install the Linux packaging tool used by HuxerUI
         if: matrix.target == 'linux'
@@ -103,6 +103,18 @@ jobs:
           test -x "$cli"
           mkdir -p evidence
           git -C "$sdk" rev-parse HEAD > evidence/cli-sdk.txt
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            # The app core needs upstream Clang's P1689 scanner. Keep the Apple SDK and Xcode shell.
+            llvm="$(brew --prefix)/opt/llvm/bin"
+            if [[ ! -x "$llvm/clang-scan-deps" ]]; then brew install llvm; fi
+            "$llvm/clang-scan-deps" --version
+            if [[ "$TARGET" == ios ]]; then
+              printf 'ARIAMIST_LLVM_BIN = %s\nARIAMIST_NINJA = %s\n' "$llvm" "$(command -v ninja)" > platform/ios/Config/Local.xcconfig
+            else
+              export CXX="$llvm/clang++"
+              echo "CXX=$CXX" >> "$GITHUB_ENV"
+            fi
+          fi
           if [[ "$TARGET" == android ]]; then
             "$cli" build android --sdk "$sdk" --abi x86_64,arm64-v8a --config release
           elif [[ "$TARGET" == ios ]]; then
@@ -212,7 +224,7 @@ jobs:
       - name: Build Web app
         if: matrix.target == 'web'
         run: |
-          emcmake cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE="$CONFIG" -DARIAMIST_USE_MODULES=OFF
+          emcmake cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE="$CONFIG" -DARIAMIST_USE_MODULES="$MODULES"
           cmake --build build --target ariamist
       - name: Collect build evidence
         if: always()
@@ -244,6 +256,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.target }}-Release-modules-${{ matrix.modules }}
+          name: ${{ matrix.target }}-Release
           path: evidence/
           if-no-files-found: error

@@ -13,7 +13,7 @@
 | macOS 12+，目标 arm64 | 已配置 AppleClang，关闭模块，待构建 | 待测原生窗口、托盘、钥匙串、目录拒绝及重新授权 | 已接入文件工作区。应用、DMG、签名、公证和升级待验收 |
 | iOS 15+，目标 arm64 | 已配置 Xcode 模拟器任务，关闭模块，待构建 | 待测安全区、键盘、挂起恢复及钥匙串 | 模拟器、签名设备包、实机升级均待验证 |
 
-[平台工作流](../.github/workflows/linux.yml) 只运行六项 Release 任务。Linux 在 Ubuntu 24.04 使用 GCC 14 头文件路径构建一次，从同一个安装目录生成 deb 和 RPM，分别解包检查并启动。Fedora 的模块构建和原生 RPM 安装测试保留在本地。工作流在 Windows 和 macOS 上构建并执行共享测试。所有桌面任务运行目录和授权测试。依赖 Linux 子进程或回环服务的专项场景只在 Linux 执行。Web 任务从上传用的归档解包后执行 [Chromium 测试](../tests/browser.cjs)。Android 任务构建包含 ARM64 和 x86_64 的未签名 Release 包，用临时签名副本测试，并在新建的 API 35 模拟器上运行 [Echo 和后台进程回收检查](../.github/scripts/smoke-android.py)。iOS 任务配置为安装到临时模拟器并检查重新启动，桌面 Release 任务检查初始会话和再次启动。Windows 任务从 WiX 安装程序静默安装、修复并卸载。macOS 任务挂载 DMG，将应用复制到含中文和空格的目录，卸载磁盘映像后从副本启动。自动化启动检查不能代替手动交互验收。各平台验证范围以实际的[运行记录](https://github.com/ariamist/ariamist/actions/workflows/linux.yml)为准。
+[平台工作流](../.github/workflows/linux.yml) 只运行六项 Release 任务。六端检查命名模块开关，Apple 平台使用 LLVM 编译 C++ 核心。Linux 在 Ubuntu 24.04 使用 Clang 构建一次，从同一个安装目录生成 deb 和 RPM，分别解包检查并启动。Fedora 的模块构建和原生 RPM 安装测试保留在本地。工作流在 Windows 和 macOS 上构建并执行共享测试。所有桌面任务运行目录和授权测试。依赖 Linux 子进程或回环服务的专项场景只在 Linux 执行。Web 任务从上传用的归档解包后执行 [Chromium 测试](../tests/browser.cjs)。Android 任务构建包含 ARM64 和 x86_64 的未签名 Release 包，用临时签名副本测试，并在新建的 API 35 模拟器上运行 [Echo 和后台进程回收检查](../.github/scripts/smoke-android.py)。iOS 任务配置为安装到临时模拟器并检查重新启动，桌面 Release 任务检查初始会话和再次启动。Windows 任务从 WiX 安装程序静默安装、修复并卸载。macOS 任务挂载 DMG，将应用复制到含中文和空格的目录，卸载磁盘映像后从副本启动。自动化启动检查不能代替手动交互验收。各平台验证范围以实际的[运行记录](https://github.com/ariamist/ariamist/actions/workflows/linux.yml)为准。
 
 ### Windows 适配层验证范围
 

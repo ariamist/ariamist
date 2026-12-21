@@ -128,6 +128,7 @@ huxerui_configure_project_app(ariamist)
 # Select the ecosystem libraries before AgentKit requests its bundled revisions.
 ariamist_use_library(Markdown)
 ariamist_use_library(RichEditor)
+ariamist_adapt_richeditor()
 set(ARIAMIST_AGENTKIT_PATH "" CACHE PATH "Optional local Lib-AgentKit checkout")
 if (ARIAMIST_AGENTKIT_PATH)
     file(APPEND "${ARIAMIST_REPORT}" "AgentKit local override\n")

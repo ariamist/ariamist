@@ -25,7 +25,9 @@ The workspace uses Huxer Design and follows the system light/dark setting. On de
 
 ### Builds and deployment
 
-See the [platform matrix and recovery guide](release-matrix.md) for build results, platform limits and installation steps. CMake writes `ariamist-build.txt` and `ariamist-dependencies.txt` to the build directory. Keep both reports and the applicable patches with each artifact. Android and iOS use the same C++23 implementations with module scanning disabled.
+See the [platform matrix and recovery guide](release-matrix.md) for build results, platform limits and installation steps. CMake writes `ariamist-build.txt` and `ariamist-dependencies.txt` to the build directory. Keep both reports and the applicable patches with each artifact. CI requires named C++23 modules for all six platforms and rejects mismatches in the CMake reports. The UI still uses HuxerUI code generation. Local toolchains without a supported scanner use the header path.
+
+For Android, run `huxerui build android --abi x86_64,arm64-v8a --config release`. CMake records the resolved framework checkout and revision alongside the generated library graph in `.huxerui/generated/ariamist-framework.txt`. Gradle uses that checkout for both the Java view and the C++ JNI bindings. This keeps their method signatures in sync even with an older installed SDK.
 
 Deploy the Web archive as one unit over HTTPS or loopback HTTP. Open `ariamist.html`. Serve the Wasm file with `application/wasm`. The origin must provide IndexedDB and Web Locks. One tab at a time owns the profile. Reload after closing another tab. Changing origin or clearing site storage loses access to the previous profile. Full-profile saves require free browser quota and can be expensive for long histories. If a save fails, copy your unsent text, free space without clearing this site’s data, then reload before trying again. Use models and HTTP MCP servers with compatible CORS policies. Never ship provider keys in the deployment directory.
 
@@ -51,11 +53,11 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 
 ## Continuous integration
 
-[Platform builds](../.github/workflows/linux.yml) runs six Release jobs. Changes limited to Markdown or the project site skip application builds. Keep Debug and the Fedora GCC module checks local.
+[Platform builds](../.github/workflows/linux.yml) runs six Release jobs. Changes limited to Markdown or the project site skip application builds. Keep Debug and the Fedora GCC module checks local. The macOS and iOS jobs select Homebrew LLVM for the C++ core and use the Apple SDK for native integration. For local iOS module builds, set `ARIAMIST_LLVM_BIN` and `ARIAMIST_NINJA` in the ignored `platform/ios/Config/Local.xcconfig` to the LLVM bin directory and the Ninja executable respectively. Use a clean build directory when changing compilers.
 
 | Runner | Work |
 | --- | --- |
-| Ubuntu 24.04 · Linux | Build once with GCC 14 and the C++23 header path. Run CTest, create deb and RPM from the same installation tree, inspect both and run each extracted app twice on Ubuntu. |
+| Ubuntu 24.04 · Linux | Build once with Clang 18, clang-scan-deps and Ninja. Run CTest, create deb and RPM from the same installation tree, inspect both and run each extracted app twice on Ubuntu. |
 | Windows 2022 | Build MSVC modules, run shared tests and check WiX installation, repair and restart. |
 | macOS 15 | Build the app and DMG, run shared tests and check startup from a copied app bundle. |
 | Ubuntu 24.04 · Web | Build Wasm, extract the deployment archive and exercise Chromium storage, Echo and MCP. |
@@ -88,5 +90,7 @@ Every online CMake configuration resolves the latest default branch of HuxerUI, 
 Check `ariamist-dependencies.txt` in the build directory for resolved commits and compatibility patches. A failed refresh emits a warning and reuses the cached commit if available. To work offline after a successful online build, configure the same directory with `-DARIAMIST_OFFLINE=ON`. Set it back to `OFF` to resume updates.
 
 For AgentKit df67ebf only, CMake applies four common patches to the fetched copy in the build directory. [Huxer Design compatibility](../cmake/agentkit-huxer-design.patch) updates the button and text field style APIs. [Retry handling](../cmake/agentkit-retry.patch) reuses the original user message when the latest attempt failed before producing any output. Earlier attempts remain visible. [Optional catalogs](../cmake/agentkit-optional-catalog.patch) skips catalog discovery for text-only models while retaining explicit tool requirements, static tool and delegation checks. [Side chat attachments](../cmake/agentkit-side-attachments.patch) adds an isolated composer hook for opened ephemeral sessions and keeps selections for different assistants separate. On GCC 14, a [compiler compatibility patch](../cmake/agentkit-gcc14-headers.patch) names the request header vectors before suspending HTTP coroutines to avoid a compiler crash. A local `-DARIAMIST_AGENTKIT_PATH=/path/to/Lib-AgentKit` override must already support the framework, retries, optional catalogs and the side chat composer hook. Local checkouts are never patched.
+
+With MSVC and RichEditor revision `17a9bb17`, CMake splits long SweetLine JSON strings into adjacent literals in a build-local include. The original syntax data and upstream checkout remain unchanged.
 
 For Apple targets, SecureStorage revision `516315cd` needs `__STDC_WANT_LIB_EXT1__` before the first system header for `memset_s`. CMake applies this definition only to that library.
