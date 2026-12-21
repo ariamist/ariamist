@@ -61,8 +61,9 @@ kit::AgentResult<Request> Encode(const kit::McpToolRequest& input) {
     Request request{.id = value.at("id").get<std::string>(), .method = value.at("method").get<std::string>()};
     const auto& params = value.at("params");
     const auto& meta = params.at("_meta");
+    const auto& protocol = meta.at("io.modelcontextprotocol/protocolVersion").get_ref<const std::string&>();
     if (value.at("jsonrpc") != "2.0" || request.id.empty() || request.id.size() > 256 ||
-        meta.at("io.modelcontextprotocol/protocolVersion") != kit::McpToolProtocolVersion ||
+        protocol != kit::McpToolProtocolVersion ||
         !meta.at("io.modelcontextprotocol/clientInfo").is_object() ||
         !meta.at("io.modelcontextprotocol/clientCapabilities").is_object())
       throw std::invalid_argument("metadata");
@@ -107,7 +108,8 @@ std::optional<Result> Decoder::Frame(std::string_view text) {
       changed |= method == "notifications/tools/list_changed";
       return {};
     }
-    if (value.at("id") != id || value.contains("method") || value.contains("result") == value.contains("error"))
+    if (value.at("id").get_ref<const std::string&>() != id || value.contains("method") ||
+        value.contains("result") == value.contains("error"))
       throw std::invalid_argument("response");
     return Result::Success({FromWire(value), changed});
   } catch (const std::exception&) {
