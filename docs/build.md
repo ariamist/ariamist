@@ -10,7 +10,7 @@
 - Linux packaging requires patchelf 0.19.0+ and binutils. Install `file` and `dpkg-dev` for deb. For RPM use `rpm-build` on Fedora or `rpm`, `rpm2cpio` and `cpio` on Ubuntu.
 - Check host readiness with `huxerui doctor <platform>`.
 
-Supported toolchains enable named modules by default. GCC 14.2 rejects shared declarations across the module interfaces, so GCC 14 defaults to the C++23 header path. GCC 16.2 is the tested module compiler. The UI stays in a regular `.cpp` file and imports `ariamist.agent`. Configure CMake with `-DARIAMIST_USE_MODULES=OFF` to use the same API through its header when module scanning is unavailable. Both paths require C++23.
+Supported toolchains enable named modules by default. GCC 14.2 rejects shared declarations across the module interfaces, so GCC 14 defaults to the C++23 header path. Fedora uses GCC 16.2 for local module tests. The UI stays in a regular `.cpp` file and imports `ariamist.agent`. Configure CMake with `-DARIAMIST_USE_MODULES=OFF` to use the same API through its header when module scanning is unavailable. Both paths require C++23.
 
 ## Build and Run
 
@@ -35,7 +35,7 @@ HuxerUI's tested Web transport rejects manual redirects before sending a request
 
 ## Offline tests
 
-The tests run without external models or real credentials. All desktop jobs check directory access, version conflicts and authorization expiry. The Linux jobs run both module configurations. The signed updater test uses the OpenSSL 3 command line with an ephemeral signing key and a disposable installation. The native protocol, workspace, MCP and update tests use temporary loopback servers and skip with code 77 when no display is available. On a headless Linux host, install Xvfb and xauth and prefix the CTest command with `xvfb-run -a`.
+The tests run without external models or real credentials. All desktop jobs check directory access, version conflicts and authorization expiry. The Ubuntu job requires modules. Test both the module and header configurations locally on Fedora. The signed updater test uses the OpenSSL 3 command line with an ephemeral signing key and a disposable installation. The native protocol, workspace, MCP and update tests use temporary loopback servers and skip with code 77 when no display is available. On a headless Linux host, install Xvfb and xauth and prefix the CTest command with `xvfb-run -a`.
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DARIAMIST_BUILD_TESTS=ON -DARIAMIST_USE_MODULES=ON
@@ -53,11 +53,11 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 
 ## Continuous integration
 
-[Platform builds](../.github/workflows/linux.yml) runs six Release jobs. Changes limited to Markdown or the project site skip application builds. Keep Debug and the Fedora GCC module checks local. The macOS and iOS jobs select Homebrew LLVM for the C++ core and use the Apple SDK for native integration. For local iOS module builds, set `ARIAMIST_LLVM_BIN` and `ARIAMIST_NINJA` in the ignored `platform/ios/Config/Local.xcconfig` to the LLVM bin directory and the Ninja executable respectively. Use a clean build directory when changing compilers.
+[Platform builds](../.github/workflows/linux.yml) runs six Release jobs. Changes limited to Markdown or the project site skip application builds. Keep Debug and the Fedora GCC module checks local. The macOS and iOS jobs select Homebrew LLVM for the C++ core and use the Apple SDK for native integration. For local macOS module builds, set `CXX` to the Homebrew LLVM `clang++` executable before configuring with Ninja. For local iOS module builds, set `ARIAMIST_LLVM_BIN` and `ARIAMIST_NINJA` in the ignored `platform/ios/Config/Local.xcconfig` to the LLVM bin directory and the Ninja executable respectively. Use a clean build directory when changing compilers.
 
 | Runner | Work |
 | --- | --- |
-| Ubuntu 24.04 · Linux | Build once with Clang 18, clang-scan-deps and Ninja. Run CTest, create deb and RPM from the same installation tree, inspect both and run each extracted app twice on Ubuntu. |
+| Ubuntu 24.04 · Linux | Build once with Clang 20, clang-scan-deps and Ninja. Run CTest, create deb and RPM from the same installation tree, inspect both and run each extracted app twice on Ubuntu. |
 | Windows 2022 | Build MSVC modules, run shared tests and check WiX installation, repair and restart. |
 | macOS 15 | Build the app and DMG, run shared tests and check startup from a copied app bundle. |
 | Ubuntu 24.04 · Web | Build Wasm, extract the deployment archive and exercise Chromium storage, Echo and MCP. |
