@@ -2,7 +2,7 @@
 
 Ariamist 的首个交付目标是让用户在 Linux 上配置模型、管理多个会话，并在重启后继续对话。之后依次交付受审批的工具调用、多 Agent 协作与产物审阅，再完成六端发布验证。
 
-**当前进度**　Linux 本机已验证多会话工作台、模型版本、连接测试、密钥补录和本地真实模型对话。已验证工作区审批、MCP 授权恢复、技能版本、旁聊隔离与图片收发。已完成 Linux 启动异常恢复、角色委派、跨会话协作和版本审阅验收。阶段 4 已在 Linux 桌面、Chromium 和 Android 模拟器运行。各端构建、安装、升级记录和未验收项见[交付矩阵](release-matrix.md)。六端工作流已启用，参见[运行记录](https://github.com/ariamist/ariamist/actions/workflows/linux.yml)。只有开发任务和对应验收均完成，才勾选该项。
+**当前进度**　Linux 本机已验证多会话工作台、模型版本、连接测试、密钥补录和本地真实模型对话。已验证工作区审批、MCP 授权恢复、技能版本、旁聊隔离与图片收发。已完成 Linux 启动异常恢复、角色委派、跨会话协作和版本审阅验收。阶段 4 已覆盖三个桌面平台、Chromium 和两种移动平台模拟器。各端构建、安装、升级记录和未验收项见[交付矩阵](release-matrix.md)。六端工作流已启用，参见[运行记录](https://github.com/ariamist/ariamist/actions/workflows/linux.yml)。只有开发任务和对应验收均完成，才勾选该项。
 
 | 阶段 | 进入条件 | 交付结果 | 主要验证方式 |
 | --- | --- | --- | --- |
@@ -15,8 +15,8 @@ Ariamist 的首个交付目标是让用户在 Linux 上配置模型、管理多�
 
 - [x] 六端平台壳已建立。应用最低使用 C++23，CMake 通过 `huxerui_use_library` 引入 AgentKit。HuxerUI、Markdown、RichEditor、AgentKit、SQLite、SecureStorage 及桌面端的 Archive 和 DesktopUpdater 在配置时跟随各自默认分支的最新提交。实际版本与兼容补丁见构建目录的 `ariamist-dependencies.txt`，解析逻辑见 [Dependencies.cmake](../cmake/Dependencies.cmake)。
 - [x] [ariamist.agent](../src/agent/runtime.cppm) 导出运行时接口。[运行时实现](../src/agent/runtime.cpp) 支持本地 Echo 和通过环境变量配置的 OpenAI 兼容 Chat Completions。[应用入口](../src/app.cpp) 挂载 `AgentChat` 并提供新建会话按钮。
-- [x] Linux Debug 已分别通过命名模块和头文件兼容构建，两种模式在 HuxerUI `6efd6c84` 上均通过 36 项本地离线测试。自动化见 [CTest 配置](../CMakeLists.txt) 与 [平台 CI](../.github/workflows/linux.yml)。Huxer Design 跟随系统明暗主题，Linux 实机已验证自定义标题栏、最小化到托盘、激活恢复及托盘退出。
-- **尚未验证**　Windows、macOS、iOS 的构建和运行，Android 实机、远程 CI 与外部服务的多轮对话和工具调用。
+- [x] Linux Debug 已分别通过命名模块和头文件兼容构建，两种模式在 HuxerUI `76b69e08` 上均通过 36 项本地离线测试。自动化见 [CTest 配置](../CMakeLists.txt) 与 [平台 CI](../.github/workflows/linux.yml)。Huxer Design 跟随系统明暗主题，Linux 实机已验证自定义标题栏、最小化到托盘、激活恢复及托盘退出。
+- **尚未验证**　Android 和 iOS 实机、生产签名升级，以及外部服务的多轮对话和工具调用。
 - **当前限制**　原生端使用 SQLite，Web 使用 IndexedDB，密钥仅在本次页面有效。桌面工作区会话可授权已保存的 Chat Completions 模型读取和搜索文件。修改、回滚、创建目录和统计换行数需要逐次审批。其他会话默认不开放工具。MCP 需另行按会话、模型版本和工具授权。新添加的模型在重启后启用旁聊。系统密钥库实测覆盖 Linux Secret Service 和 Android 模拟器。
 
 后续按 [协作规范](../AGENTS.md) 和 [构建说明](build.md) 执行。业务优先使用命名模块，UI 受代码生成限制时保留普通 `.cpp`，仍可导入业务模块。当前业务模块包括 `ariamist.agent`、`ariamist.config`、`ariamist.storage`、[`ariamist.workspace`](../src/workspace/access.cppm)、[`ariamist.mcp`](../src/mcp/connection.cppm) 和桌面端的 [`ariamist.updates`](../src/updates/updates.cppm)。
@@ -294,11 +294,11 @@ Linux 本地另以显式开启的 `live-probe` 完成一次外部 HTTPS Chat Com
 
 ### 4.0 构建与持续集成
 
-- [ ] 将 Linux CI 扩展为 GitHub Actions 矩阵，依次接入 Windows、macOS、Web、Android 和 iOS。记录 SDK、AgentKit 提交、编译器、生成器、架构和实际模块开关。
-- [ ] 对支持模块的桌面工具链验证模块构建，六端 Release 要求构建报告为 `modules=ON`。Fedora 模块与头文件兼容路径在本地验证。缺少模块扫描的工具链使用同一份业务实现，并保持 C++23。共享测试在可执行的宿主运行，跨编译目标另做启动与交互验收。
-- [ ] 验证 Release 构建。随构建产物保留框架和社区库的实际提交清单与补丁。上游更新后运行存储迁移、模型版本恢复、工具审批和 UI 回归。
+- [x] 通过 GitHub Actions 构建 Linux、Windows、macOS、Web、Android 和 iOS。记录 SDK、AgentKit 提交、编译器、生成器、架构和实际模块开关。
+- [x] 在六端验证命名模块构建，Release 要求构建报告为 `modules=ON`。Fedora 模块与头文件兼容路径在本地验证。缺少模块扫描的工具链使用同一份业务实现，并保持 C++23。共享测试在可执行的宿主运行，跨编译目标另做启动与交互验收。
+- [x] 验证 Release 构建。随构建产物保留框架和社区库的实际提交清单与补丁。上游更新后运行存储迁移、模型版本恢复、工具审批和 UI 回归。
 
-[六项 Release 构建任务](../.github/workflows/linux.yml) 已配置。Linux、Web、Android 在本机生成构建和依赖报告。Fedora Debug 的模块与头文件构建、Fedora Release 模块构建均通过 36 项测试。Ubuntu Release 头文件构建此前通过 35 项测试。Ubuntu 的 GCC 14.2 导入多个模块时存在声明冲突。Chromium 自动化从压缩包解出的静态文件启动，覆盖 Echo、刷新、多标签互斥、MCP 发现、跳转拦截、存储拒绝和配额耗尽后的恢复。Windows、macOS、iOS 及远程矩阵仍需原生执行记录。
+[六项 Release 构建任务](../.github/workflows/linux.yml) 已在 [`27bdb28` 的运行中全部通过](https://github.com/ariamist/ariamist/actions/runs/50761764917)。六份产物均附带构建和依赖报告。Linux 通过 36 项 CTest，Windows 和 macOS 各通过 24 项。桌面端检查打包后的应用能否恢复会话，Web 从归档解包后运行 Chromium 回归，Android 和 iOS 在模拟器中验证。具体覆盖范围见[交付矩阵](release-matrix.md)。
 
 **验收**：从干净检出和空缓存构建各目标，不依赖开发机绝对路径或真实模型凭据。每个目标能查到构建结果、实际运行的测试和跳过原因。无可用设备时将运行结果标为待验证。
 
@@ -317,7 +317,7 @@ Linux 本地另以显式开启的 `live-probe` 完成一次外部 HTTPS Chat Com
 
 **桌面文件能力进度**　Windows 和 macOS 复用 HuxerUI 的目录选择、会话授权及 AgentKit 审批。三端共享搜索和技能发现。Linux 和 macOS 共用[描述符读写](../src/workspace/posix.cpp)，[Windows](../platform/windows/workspace.cpp) 逐级打开目录并以宽字符接口检查文件。Windows 和 macOS 的两项固定命令在进程内执行，MCP stdio 仍限 Linux。
 
-[共用目录测试](../tests/directories.cpp) 覆盖中文及空格路径、二进制与超大文件、硬链接、技能版本、撤权、冲突、回滚及目录替换。[授权测试](../tests/directory_policy.cpp) 检查未授权拒绝、每次变更重新确认、撤权和重新授权后旧 Run 失效。Linux 上均通过。另用 `huxerui run linux` 选择含中文及空格的目录，在未授权的 Echo 会话发送消息并重启，确认目录关联和回复仍在。Windows 适配层已用 MinGW 交叉编译，Wine 环境的限制见[交付矩阵](release-matrix.md)。仍需原生 Windows 和 macOS 运行记录。
+[共用目录测试](../tests/directories.cpp) 覆盖中文及空格路径、二进制与超大文件、硬链接、技能版本、撤权、冲突、回滚及目录替换。[授权测试](../tests/directory_policy.cpp) 检查未授权拒绝、每次变更重新确认、撤权和重新授权后旧 Run 失效。Linux、Windows 和 macOS 的原生运行器均已通过。另用 `huxerui run linux` 选择含中文及空格的目录，在未授权的 Echo 会话发送消息并重启，确认目录关联和回复仍在。Windows 适配层已用 MinGW 交叉编译，Wine 环境的限制见[交付矩阵](release-matrix.md)。两端仍需人工验证系统授权对话框与托盘操作。
 
 **浏览器和移动端补验**　用[浏览器测试](../tests/browser.cjs)在同一来源按 0.1.0 → 0.1.1 → 0.1.0 → 0.1.1 顺序切换完整静态包，核对每次切换实际加载的 Wasm。每次均可继续发送消息，IndexedDB 中保留此前全部 Echo 回复。版本号仅用于隔离构建，存储格式未变。Chromium 对测试来源限额后实际返回 `QuotaExceededError`。错误提示可见，配额恢复后刷新可继续发送，原对话保留且失败输入未写入历史。[Android 15 模拟器检查](../.github/scripts/smoke-android.py) 回收后台进程并冷启动后，会话 ID 和已写入的回复记录数未变。用同一调试签名的 versionCode 2 测试包覆盖 versionCode 1 后仍保留原消息。ARM64 实机与生产签名升级未验收。
 

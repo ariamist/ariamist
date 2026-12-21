@@ -1,23 +1,31 @@
 # Ariamist 0.1.0 交付矩阵
 
-本页记录开发构建与本地演练。正式发布仍需原生平台验收、生产签名和升级验证。六端均使用 C++23。以各构建目录的 `ariamist-build.txt`、`ariamist-dependencies.txt` 为准，保留匹配的补丁和测试结果。在线配置会刷新默认分支，同版本号的不同构建可能解析到不同提交。
+本页记录本机测试与 GitHub Actions 构建结果。正式发布仍需原生平台验收、生产签名和升级验证。六端均使用 C++23。以各构建目录的 `ariamist-build.txt`、`ariamist-dependencies.txt` 为准，保留匹配的补丁和测试结果。在线配置会刷新默认分支，同版本号的不同构建可能解析到不同提交。
 
 ## 验收结果
 
+[GitHub Actions 构建记录](https://github.com/ariamist/ariamist/actions/runs/50761764917) 对应提交 `27bdb28`。六项 Release 任务均通过并上传产物，使用 HuxerUI `76b69e08`。各端 CMake 报告均为 `modules=ON`，Android 的两种架构分别核对。以下记录区分自动化覆盖范围和仍需人工验证的项目。
+
 | 平台与范围 | 构建与产物 | 启动和交互 | 升级与待验证项 |
 | --- | --- | --- | --- |
-| Linux x86_64，Fedora 44 与 Ubuntu 24.04，GTK 4.14+ | Fedora GCC 16.2，Debug 模块与头文件、Release 模块通过。Ubuntu GCC 14.2，Release 头文件通过。已生成 AppImage、RPM 和 deb | 本机桌面已验收阶段 1–3 必选场景。在隔离 X11 桌面启动 AppImage 和解包的 RPM | 已验证 Ubuntu 与 Fedora 隔离环境安装、同版覆盖、跨包读取及模拟升级。AppImage 0.1.0 → 0.1.1 测试包已验证取消、回滚、重试与自动重启。待验证生产签名和正式渠道升级 |
-| Web wasm32，Emscripten 4.0.19，Chromium 151 | Release，关闭模块。静态文件和压缩包 | 从解包目录加载，Echo、多会话、模拟模型、取消、刷新恢复、密钥补录、MCP HTTP 工具发现通过 | 同源刷新保留历史。已测试存储拒绝、写入配额耗尽及恢复、第二标签页。已在 Chromium 用两个测试构建演练同源升级、回退和重新部署。待测其他浏览器 |
-| Android 15，API 35，x86_64 模拟器 | SDK 36，NDK 29，JDK 17，关闭模块。已生成 x86_64 Debug APK 及 arm64-v8a 未签名 Release APK，原生 Release 使用 RelWithDebInfo | 安装后 Echo、切换、键盘、旋转、后台恢复、冷启动、模拟流式取消和密钥补录通过 | 同版覆盖和测试包版本号递增安装均保留历史。已模拟后台进程回收。待测 ARM64 实机和生产签名升级 |
-| Windows x64，目标 Windows 10/11 | 已配置 MSVC、Ninja、模块和 WiX 工程，待构建 | 待测原生窗口、托盘、系统凭据、中文及空格路径 | 已接入文件工作区。安装、覆盖升级、签名和取消待原生验收 |
-| macOS 12+，目标 arm64 | 已配置 AppleClang，关闭模块，待构建 | 待测原生窗口、托盘、钥匙串、目录拒绝及重新授权 | 已接入文件工作区。应用、DMG、签名、公证和升级待验收 |
-| iOS 15+，目标 arm64 | 已配置 Xcode 模拟器任务，关闭模块，待构建 | 待测安全区、键盘、挂起恢复及钥匙串 | 模拟器、签名设备包、实机升级均待验证 |
+| Linux x86_64，Fedora 44 与 Ubuntu 24.04，GTK 4.14+ | Fedora GCC 16.2，Debug 模块与头文件、Release 模块通过。Clang 22 和 libc++ 的 Release 构建通过 36 项测试。Ubuntu Clang 20 和 libc++，Release 模块通过 36 项测试。已生成 AppImage、RPM 和 deb | 本机桌面已验收阶段 1–3 必选场景。在隔离 X11 桌面启动 AppImage 和解包的 RPM | 已验证 Ubuntu 与 Fedora 隔离环境安装、同版覆盖、跨包读取及模拟升级。AppImage 0.1.0 → 0.1.1 测试包已验证取消、回滚、重试与自动重启。待验证生产签名和正式渠道升级 |
+| Web wasm32，Emscripten 4.0.19，Chromium 151 | Release 命名模块构建通过，生成静态文件和压缩包 | 从解包目录加载，Echo、多会话、模拟模型、取消、刷新恢复、密钥补录、MCP HTTP 工具发现通过 | 同源刷新保留历史。已测试存储拒绝、写入配额耗尽及恢复、第二标签页。已在 Chromium 用两个测试构建演练同源升级、回退和重新部署。待测其他浏览器 |
+| Android 15，API 35，x86_64 模拟器 | SDK 36，NDK 29，JDK 17。两个架构均用 C++23 模块构建，生成含 x86_64 和 arm64-v8a 的未签名 Release APK，原生部分使用 RelWithDebInfo | 安装后 Echo、切换、键盘、旋转、后台恢复、冷启动、模拟流式取消和密钥补录通过 | 同版覆盖和测试包版本号递增安装均保留历史。已模拟后台进程回收。待测 ARM64 实机和生产签名升级 |
+| Windows x64，目标 Windows 10/11 | MSVC 19.44、Ninja 已生成 WiX 安装包，通过 24 项 CTest | 原生目录测试覆盖中文及空格路径。托盘和系统凭据待测 | 已验证静默安装、重启恢复、修复和卸载。待验证跨版本升级、签名和取消 |
+| macOS 12+，目标 arm64 | Clang 23 已构建应用和 DMG，通过 24 项 CTest | 已从 DMG 复制应用并验证启动和会话恢复。待测托盘、钥匙串、目录拒绝及重新授权 | 待验收签名、公证和升级 |
+| iOS 15+，目标 arm64 | Clang 23 已构建 arm64 模拟器应用 | 已在模拟器安装、启动和重启，核对会话 ID。待测安全区、键盘、挂起恢复及钥匙串 | 签名设备包和实机升级待验证 |
 
-[平台工作流](../.github/workflows/linux.yml) 只运行六项 Release 任务。六端检查命名模块开关，Apple 平台使用 LLVM 编译 C++ 核心。Linux 在 Ubuntu 24.04 使用 Clang 构建一次，从同一个安装目录生成 deb 和 RPM，分别解包检查并启动。Fedora 的模块构建和原生 RPM 安装测试保留在本地。工作流在 Windows 和 macOS 上构建并执行共享测试。所有桌面任务运行目录和授权测试。依赖 Linux 子进程或回环服务的专项场景只在 Linux 执行。Web 任务从上传用的归档解包后执行 [Chromium 测试](../tests/browser.cjs)。Android 任务构建包含 ARM64 和 x86_64 的未签名 Release 包，用临时签名副本测试，并在新建的 API 35 模拟器上运行 [Echo 和后台进程回收检查](../.github/scripts/smoke-android.py)。iOS 任务配置为安装到临时模拟器并检查重新启动，桌面 Release 任务检查初始会话和再次启动。Windows 任务从 WiX 安装程序静默安装、修复并卸载。macOS 任务挂载 DMG，将应用复制到含中文和空格的目录，卸载磁盘映像后从副本启动。自动化启动检查不能代替手动交互验收。各平台验证范围以实际的[运行记录](https://github.com/ariamist/ariamist/actions/workflows/linux.yml)为准。
+[平台工作流](../.github/workflows/linux.yml) 只运行六项 Release 任务。六端检查命名模块开关，Apple 平台使用 LLVM 编译 C++ 核心。Linux 在 Ubuntu 24.04 使用 Clang 20 和 libc++ 构建一次，从同一个安装目录生成 deb 和 RPM，分别解包、检查依赖并验证重启恢复。Fedora 的模块构建和原生 RPM 安装测试保留在本地。
+
+所有桌面任务运行目录和授权测试。依赖 Linux 子进程或回环服务的专项场景只在 Linux 执行。桌面 Release 任务检查初始会话和再次启动。Windows 任务从 WiX 安装程序静默安装、修复并卸载。macOS 任务挂载 DMG，将应用复制到含中文和空格的目录，卸载磁盘映像后从副本启动。
+
+Web 任务从上传用的归档解包后执行 [Chromium 测试](../tests/browser.cjs)。Android 任务构建包含 ARM64 和 x86_64 的未签名 Release 包，用临时签名副本测试，并在新建的 API 35 模拟器上运行 [Echo 和后台进程回收检查](../.github/scripts/smoke-android.py)。iOS 任务将应用安装到临时模拟器并检查重新启动。
+
+自动化启动检查不能代替手动交互验收。各平台验证范围以实际的[运行记录](https://github.com/ariamist/ariamist/actions/workflows/linux.yml)为准。
 
 ### Windows 适配层验证范围
 
-在隔离环境用 MinGW GCC 13 编译了 Windows 目录适配层、共用搜索和技能读取以及目录用例。测试运行器使用临时命令 ID 和 DesktopUpdater 的摘要实现。Wine 9 在目录内容变动后返回不同的创建时间，原用例在技能发现处按目录身份不符拒绝访问。仅在隔离测试副本中，写入样例和新建目录后分别重新选取目录，再运行通过。产品仍检查原始目录身份。尚未验证原生 Windows 文件系统、目录权限、系统凭据、进程或安装器。macOS 的文件权限拒绝和再次授权也需原生验证。
+Windows Server 2022 上的 MSVC 构建通过了原始目录和授权测试。此前在隔离环境中用 MinGW GCC 13 编译了 Windows 目录适配层、共用搜索和技能读取以及目录用例。测试运行器使用临时命令 ID 和 DesktopUpdater 的摘要实现。Wine 9 在目录内容变动后返回不同的创建时间，原用例在技能发现处按目录身份不符拒绝访问。仅在隔离测试副本中，写入样例和新建目录后分别重新选取目录，再运行通过。产品仍检查原始目录身份。原生 Windows 的系统凭据、权限对话框及进程取消仍需专项验证。macOS 的文件权限拒绝和再次授权也需原生验证。
 
 ## 安装与数据位置
 
@@ -35,12 +43,13 @@
 ## 可复现的本机检查
 
 - Fedora 44 的 GCC 16.2 在 Debug 模块、Debug 头文件和 Release 模块配置下均通过 36 项 CTest。Linux 使用临时 XDG 目录和独立 D-Bus 会话。无 FUSE 的主机设置 `APPIMAGE_EXTRACT_AND_RUN=1` 打包及运行。用 AppImage 发送 Echo，切换中文与浅色外观，关闭后用 `rpm -K` 检查包摘要，并将 RPM 解到临时目录，启动其中的 `usr/lib/org.ariamist.app/bin/ariamist`。两次打开均保持同一会话、回复和外观。另在独立的 Fedora 用户命名空间内用临时文件系统、RPM 数据库副本和主机只读运行库安装 RPM。通过 `rpm -V`，发送 Echo 后执行同版覆盖安装，重启后仍然只有一条回复。未修改主机安装目录或软件包数据库。
+- Fedora 44 使用 Clang 22.1 和 libc++ 构建 Release。RPM 通过摘要校验，解包后用 `ldd` 确认从应用目录加载 libc++ 和 libc++abi，首次启动和重启的 Echo 会话 ID 一致。
 - Ubuntu 24.04.5 使用独立的用户空间和软件包数据库，复用本次构建解析的源码依赖。GCC 14.2 在 AgentKit 的协程内联请求头处崩溃，兼容补丁改用局部容器。导入多个模块时该编译器报告全局声明冲突，故采用 C++23 头文件路径。Release 通过 35 项 CTest。用 CPack 生成 deb，检查依赖、资源和动态库后通过 `dpkg -i` 安装。在隔离 X11 桌面发送 Echo，关闭后覆盖安装同一版，再次启动仍显示原会话和唯一一条回复。桌面适配后再次生成 deb，在前一构建上覆盖安装，并核对同一会话 ID 和两条预置回复。系统打包依赖 `file`、`dpkg-dev` 和 patchelf 0.19.0+，本次使用 HuxerUI 选择的 0.19.2。
 - Chromium 从发布归档加载，先后建立两个会话。刷新后再次发送并检查 IndexedDB 保留两次 Echo。另用两个独立构建的 Release 包进行同源升级。将 0.1.0 升到测试版 0.1.1，回退到 0.1.0，再部署 0.1.1。每次完整替换静态目录并禁用 HTTP 缓存，核对浏览器收到的 Wasm 与目标文件一致。每次均能继续收发，IndexedDB 保留各轮 Echo 回复。两份构建使用相同的存储格式，未覆盖跨格式迁移或生产缓存刷新。测试第二个标签页、拒绝存储和 MCP 返回 307 时不访问跳转目标。另将 Chromium 测试来源的配额调到 1 字节，确认 IndexedDB 事务以 `QuotaExceededError` 中止。页面显示存储错误并保留未发送的输入。恢复配额后刷新，原对话仍在，失败消息未写入，下一条可以保存。手动用本机模拟模型验证连接、回复和取消，刷新后需重新输入密钥，浏览器存储未发现测试密钥。
 - Android 使用独立 API 35 模拟器和无真实凭据的测试数据。安装后发送 Echo，新建并切换会话，旋转、回到前台、强制停止、冷启动和同版覆盖后，原回复均只出现一次。通过 `adb reverse` 连接本机模拟模型，Debug 只为 `127.0.0.1` 允许明文 HTTP。冷启动能读取已保存的测试凭据，停止流式回复后保留已有片段。让测试凭据不可用，首次请求提示补录。恢复凭据并重启后，只有点击重试才重新请求。普通数据文件和 no-backup 文件未发现明文测试密钥。
 - 在 Android 15 模拟器中将当前 x86_64 调试包切到后台，用 `am kill` 回收进程。通过 `pidof` 确认进程消失，冷启动后 PID 改变，原对话仍只有一条 Echo 回复。再用临时 Gradle 初始化脚本把调试包 versionCode 从 1 提到 2、versionName 改为 0.1.1-test，使用相同调试签名执行 `adb install -r`。核对安装版本和原消息。此次仅改变包版本，未模拟真实业务数据迁移。项目及交付包版本仍为 0.1.0。
-- Android ARM64 发布包已检查 ABI、应用 ID、版本、资源和清单。发布包关闭应用备份，不包含调试网络配置。未签名，不能直接安装。
-- 每个原生平台发布前检查打包资源、运行库、应用 ID、架构和签名，并从最终安装产物重跑上述公共场景。Windows 和 macOS 还需分别验证安装器及系统授权。Android 和 iOS 的真实设备记录与模拟器分开保存。
+- Android ARM64 发布包已检查 ABI、应用 ID、版本、资源和清单。发布包关闭应用备份，不包含调试网络配置。发布产物未签名，不能直接安装。
+- 每个原生平台发布前检查打包资源、运行库、应用 ID、架构和签名，并从最终安装产物重跑上述公共场景。Windows 和 macOS 还需验证生产签名、升级和系统授权。Android 和 iOS 的真实设备记录与模拟器分开保存。
 
 ## 恢复与回滚
 
