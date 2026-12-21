@@ -1,0 +1,117 @@
+---
+import { MessageSquareText, Network, ShieldCheck } from '@lucide/astro';
+import logo from '../../../resources/images/ariamist.png';
+import ThemePicker from './ThemePicker.astro';
+import '../styles/site.css';
+
+interface Props { lang: 'zh-CN' | 'en' }
+const { lang } = Astro.props;
+const zh = lang === 'zh-CN';
+const other = zh ? { lang: 'en', name: 'English', path: 'en.html' } : { lang: 'zh-CN', name: '中文', path: './' };
+const start = zh ? '快速开始' : 'Get started';
+const repo = 'https://github.com/ariamist/ariamist';
+const features = [
+  {
+    Icon: MessageSquareText,
+    title: zh ? '接着上次聊' : 'Resume a conversation',
+    text: zh ? '对话历史保存在本机。为每个对话选定模型，也可以只为下一条消息临时切换。'
+             : 'Your chat history stays on your device. Choose a model for a conversation or switch for just one message.',
+  },
+  {
+    Icon: Network,
+    title: zh ? '让智能体分工' : 'Delegate to agents',
+    text: zh ? '为不同角色设置指令。把调研和审阅分给不同的智能体，在主对话中查看结果。'
+             : 'Give each agent a role. Assign research to one and review to another, then see their results in the main chat.',
+  },
+  {
+    Icon: ShieldCheck,
+    title: zh ? '确认每次修改' : 'Review each edit',
+    text: zh ? '在桌面端指定可访问的文件夹。先看差异再批准写入，需要时可以回滚到之前的版本。'
+             : 'On desktop, choose which folder an agent can access. Read the diff before approving a change and roll back if needed.',
+  },
+];
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <script is:inline>
+    try {
+      const value = localStorage.getItem('ariamist.site.theme');
+      if (value === 'light' || value === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = value;
+      }
+    } catch { /* Storage is optional. */ }
+  </script>
+  <title>Ariamist · {zh ? '跨平台 AI 工作台' : 'A cross-platform AI workspace'}</title>
+  <meta name="description" content={zh
+    ? '用 Ariamist 管理对话与模型，让智能体分工，审阅每一次文件修改。'
+    : 'Manage conversations and models, delegate work to agents and review file changes with Ariamist.'} />
+  <link rel="alternate" hreflang={other.lang} href={other.path} />
+  <link rel="icon" href={logo.src} />
+</head>
+<body>
+  <header class="wrap">
+    <a class="brand" href={zh ? './' : 'en.html'}><img src={logo.src} width="44" height="44" alt="" />Ariamist</a>
+    <nav>
+      <a href="#features">{zh ? '功能' : 'Features'}</a>
+      <a href="#start">{start}</a>
+      <a href={repo + '/tree/main/docs'}>{zh ? '文档' : 'Docs'} ↗</a>
+      <a class="language" href={other.path} lang={other.lang} hreflang={other.lang}>{other.name}</a>
+      <ThemePicker zh={zh} />
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div class="wrap layout">
+        <div>
+          <p class="eyebrow">ARIAMIST &nbsp;/&nbsp; C++23</p>
+          <h1>{zh ? '多个智能体，' : 'Many agents.'}<br /><span>{zh ? '一个工作台。' : 'One workspace.'}</span></h1>
+          <p class="intro">{zh
+            ? '在 Ariamist 中切换模型、分配任务、审阅改动。从一个问题开始，随时回到上次的对话。'
+            : 'Switch models, delegate tasks and review changes in Ariamist. Start a conversation and pick it up where you left off.'}</p>
+          <div class="actions">
+            <a class="button" href="#start">{start} <span aria-hidden="true">↓</span></a>
+            <a class="button secondary" href={repo}>GitHub <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <a class="preview" href="workspace.png">
+          <img src="workspace.png" width="1080" height="580" fetchpriority="high" alt={zh
+            ? '查看 Ariamist 网页版示例对话大图，演示模型列出发布检查清单'
+            : 'Enlarge the Ariamist Web screenshot showing a sample release checklist from a demo model'} />
+        </a>
+      </div>
+    </section>
+    <section class="wrap features" id="features" aria-label={zh ? '主要功能' : 'Key features'}>
+      {features.map(({ Icon, title, text }) => (
+        <article>
+          <Icon aria-hidden="true" size={34} />
+          <h2>{title}</h2>
+          <p>{text}</p>
+        </article>
+      ))}
+    </section>
+    <section id="start" class="wrap start">
+      <div>
+        <h2>{zh ? '在 Linux 上开始' : 'Get started on Linux'}</h2>
+        <p>{zh ? '安装 ' : 'Install the '}<a href="https://github.com/HuxerUI/HuxerUI">HuxerUI CLI</a>
+          {zh ? ' 和' : ' and the '}<a href={repo + '/blob/main/docs/build.md#prerequisites'}>{zh ? '构建依赖' : 'build dependencies'}</a>{zh
+            ? '，然后运行这些命令。首次启动用本地回声测试收发，无需密钥。'
+            : ', then run these commands. Try Echo locally without an API key.'}</p>
+        <p>{zh ? '打开「设置 → 添加模型」，连接自己的模型服务。' : 'Open Settings → Add model to connect your provider.'}</p>
+      </div>
+      <pre tabindex="0" role="region" aria-label={zh ? 'Linux 构建命令' : 'Linux build commands'}><code>git clone https://github.com/ariamist/ariamist.git
+cd ariamist
+huxerui doctor linux
+huxerui build linux
+huxerui run linux</code></pre>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a href={repo + '/blob/main/docs/release-matrix.md'}>{zh ? '平台支持' : 'Platform support'} ↗</a>
+    <span>Linux · Windows · macOS · Web · Android · iOS</span>
+  </footer>
+</body>
+</html>

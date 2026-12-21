@@ -52,17 +52,8 @@ header { min-height: 5rem; gap: .75rem; }
 .brand img { margin-left: -.42rem; }
 nav { gap: clamp(1rem, 2.7vw, 2.8rem); font-size: .94rem; font-weight: 550; }
 .language { border-left: 1px solid var(--border); padding-left: 1.6rem; }
-#theme {
-  font: inherit;
-  color: var(--ink);
-  background-color: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: .6rem;
-  padding: .45rem .55rem;
-  cursor: pointer;
-}
 .hero {
-  background: url(flow.svg) center bottom / 100% 80% no-repeat,
+  background: url(./flow.svg) center bottom / 100% 80% no-repeat,
     radial-gradient(ellipse at 90% 48%, var(--glow), transparent 54%),
     linear-gradient(140deg, var(--sky), var(--horizon));
   border-block: 1px solid var(--border);
@@ -95,7 +86,7 @@ h1 span { color: var(--blue); background: linear-gradient(100deg,var(--accent),v
 .preview { display: block; border-radius: 1.1rem; box-shadow: 0 24px 58px -14px #08458c57, 0 0 0 6px var(--edge); }
 .preview img { display: block; width: 100%; height: auto; aspect-ratio: 1080 / 580; border-radius: inherit; }
 .features { grid-template-columns: repeat(3,1fr); padding-block: 5rem; }
-article svg { stroke: var(--blue); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; fill: none; width: 2.15rem; }
+article svg { color: var(--blue); }
 h2 { line-height: 1.35; letter-spacing: -.03em; font-size: 1.45rem; }
 article h2 { margin-top: .85rem; }
 h2 ~ p { color: var(--sub); margin-top: .75rem; }
@@ -122,7 +113,6 @@ footer { padding-block: 3rem; gap: 1rem; flex-wrap: wrap; font-size: .92rem; col
   .language { padding: 0; border: 0; }
   .brand { font-size: 1.12rem; }
   .brand img { width: 2rem; height: auto; }
-  #theme { padding: .45rem .2rem; }
   .button { padding: .7rem 1rem; gap: .65rem; }
   .preview { border-radius: .5rem; }
   .layout { padding-block: 3rem; }

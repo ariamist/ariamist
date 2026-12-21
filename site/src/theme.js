@@ -9,6 +9,7 @@ function apply(value) {
   const dark = mode === 'dark' || (mode === 'system' && system.matches);
   meta.content = mode === 'system' ? 'light dark' : mode;
   control.value = mode;
+  control.title = control.selectedOptions[0].textContent.trim();
   const file = dark ? 'workspace-dark.png' : 'workspace.png';
   preview.href = file;
   preview.querySelector('img').src = file;

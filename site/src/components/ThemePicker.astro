@@ -1,0 +1,87 @@
+---
+import { Monitor, Sun, Moon } from '@lucide/astro';
+
+interface Props { zh: boolean }
+const { zh } = Astro.props;
+const label = zh ? '外观' : 'Appearance';
+const modes = [
+  { value: 'system', name: zh ? '跟随系统' : 'System', Icon: Monitor },
+  { value: 'light', name: zh ? '浅色' : 'Light', Icon: Sun },
+  { value: 'dark', name: zh ? '深色' : 'Dark', Icon: Moon },
+];
+---
+<label for="theme" title={label}>
+  <span class="visually-hidden">{label}</span>
+  <select id="theme" name="theme" hidden>
+    <button type="button"><selectedcontent></selectedcontent></button>
+    {modes.map(({ value, name, Icon }) => (
+      <option value={value}>
+        <Icon aria-hidden="true" size={20} />
+        <span>{name}</span>
+      </option>
+    ))}
+  </select>
+</label>
+
+<script src="../theme.js"></script>
+
+<style>
+  label { display: flex; }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  select {
+    font: inherit;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: .75rem;
+    padding: .45rem .5rem;
+    cursor: pointer;
+    min-height: 2.75rem;
+  }
+  select:hover { color: var(--blue); border-color: currentColor; }
+
+  @supports (appearance: base-select) {
+    select, select::picker(select) { appearance: base-select; }
+    select:not([hidden]) {
+      display: grid;
+      place-items: center;
+      width: 2.75rem;
+    }
+    button, selectedcontent { display: grid; place-items: center; }
+    selectedcontent span, select::picker-icon { display: none; }
+    select:open { color: var(--blue); border-color: currentColor; }
+    select::picker(select) {
+      inset: auto;
+      top: anchor(bottom);
+      right: anchor(right);
+      margin-block-start: .5rem;
+      width: 11rem;
+      padding: .35rem;
+      font: inherit;
+      color: var(--ink);
+      background: var(--page);
+      border: 1px solid var(--border);
+      border-radius: 1rem;
+      box-shadow: 0 8px 32px #06193324, 0 2px 8px #06193312;
+    }
+    option {
+      display: flex;
+      align-items: center;
+      gap: .75rem;
+      padding: .65rem .75rem;
+      border-radius: .65rem;
+      cursor: pointer;
+      min-height: 2.75rem;
+    }
+    option::checkmark { order: 1; margin-inline-start: auto; }
+    option:checked { color: var(--blue); background: var(--panel); font-weight: 700; }
+    option:hover { background: var(--horizon); }
+    option:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+  }
+</style>

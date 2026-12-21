@@ -64,7 +64,9 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 | Ubuntu 24.04 · Android | Build an unsigned APK for arm64-v8a and x86_64, then check Echo and process recovery on the emulator. |
 | macOS 15 · iOS | Package the arm64 simulator app, install it and compare the stored session before and after relaunch. |
 
-The [project site](../site/) deploys separately through [GitHub Pages](../.github/workflows/pages.yml). The site's static files contain no provider configuration.
+## Project site
+
+The bilingual [Astro site](../site/) deploys separately through [GitHub Pages](../.github/workflows/pages.yml). From `site/`, use Node.js 24 and run `npm ci`, `npm run build` and `npm run preview`. Open `/ariamist/` and `/ariamist/en.html` on the preview server. Both pages share one template and a system, light or dark appearance preference. Only the static output in `site/dist/` is published. Keep provider configuration outside the site.
 
 ## Project Layout
 
