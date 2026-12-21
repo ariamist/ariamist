@@ -1,0 +1,96 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -269,3 +269,3 @@
+ TextFieldStyle ChatFieldStyle(TextFieldStyle style, const TextStyle& text, Color placeholder) {
+-  style.show_label = false;
++  style.label_placement = TextFieldLabelPlacement::Hidden;
+   style.standard.border = Color::Transparent();
+@@ -281,4 +281,4 @@
+ ButtonStyle ChatActionStyle(ButtonStyle style, const ThemeSpec& theme) {
+-  style.background = Color::Transparent();
+-  style.disabled_background = Color::Transparent();
++  style.normal.background = Color::Transparent();
++  style.disabled.background = Color::Transparent();
+   style.label_style = {Font::System(12.0F).WithWeight(FontWeight::Medium), theme.colors.on_surface_variant};
+@@ -291,3 +291,3 @@
+   auto style = IconButtonStyle::Default();
+-  style.foreground = theme.colors.on_surface_variant;
++  style.normal.foreground = theme.colors.on_surface_variant;
+   style.icon_size = 18.0F;
+@@ -295,3 +295,3 @@
+   style.state_layer_size = 32.0F;
+-  style.corner_radius = 7.0F;
++  style.normal.corner_radii = CornerRadii{7.0F};
+   style.indication = theme.interactions.indication;
+@@ -479,9 +479,9 @@
+   auto style = UseEnvironment<ButtonStyle>();
+-  style.background = colors.primary;
++  style.normal.background = colors.primary;
+   style.label_style = {Font::System(13.0F).WithWeight(FontWeight::SemiBold), colors.on_primary};
+-  style.disabled_background = colors.surface_container_high;
+-  style.disabled_label = colors.on_surface_variant;
++  style.disabled.background = colors.surface_container_high;
++  style.disabled.foreground = colors.on_surface_variant;
+   style.minimum_height = 34.0F;
+   style.padding = EdgeInsets::Symmetric(11.0F, 5.0F);
+-  style.corner_radii = CornerRadii{6.0F};
++  style.normal.corner_radii = CornerRadii{6.0F};
+   return detail::ChatControlWithIcons(Button(label).OnClick(std::move(send)).With(Enabled(enabled)).Key(key),
+@@ -1302,5 +1302,5 @@
+   secondary.padding = EdgeInsets::Symmetric(12.0F, 5.0F);
+-  secondary.corner_radii = CornerRadii{7.0F};
++  secondary.normal.corner_radii = CornerRadii{7.0F};
+   auto primary = secondary;
+-  primary.background = colors.primary_container;
++  primary.normal.background = colors.primary_container;
+   primary.label_style.foreground = colors.on_primary_container;
+@@ -1727,3 +1727,3 @@
+   auto close_style = UseEnvironment<ButtonStyle>();
+-  close_style.background = Color::Transparent();
++  close_style.normal.background = Color::Transparent();
+   close_style.label_style = {Font::System(12.0F), colors.on_surface_variant};
+@@ -1781,3 +1781,3 @@
+     auto style = UseEnvironment<TextFieldStyle>();
+-    style.show_label = false;
++    style.label_placement = TextFieldLabelPlacement::Hidden;
+     style.text_style.foreground = colors.on_surface;
+@@ -2278,3 +2278,3 @@
+   if (count && viewport.maximum_offset - viewport.offset > 24.0F) {
+-    style.foreground = theme.colors.on_surface_variant;
++    style.normal.foreground = theme.colors.on_surface_variant;
+     style.icon_size = 16.0F;
+@@ -3187,3 +3187,3 @@
+         auto retry_style = action_style;
+-        retry_style.background = theme.colors.surface_container;
++        retry_style.normal.background = theme.colors.surface_container;
+         retry_style.label_style = {Font::System(12.0F).WithWeight(FontWeight::Medium), theme.colors.on_surface};
+@@ -3191,3 +3191,3 @@
+         retry_style.minimum_height = 28.0F;
+-        retry_style.corner_radii = CornerRadii{8.0F};
++        retry_style.normal.corner_radii = CornerRadii{8.0F};
+         alert_row.push_back(ProvideEnvironment(retry_style,
+@@ -3300,3 +3300,3 @@
+   auto compact_action = UseEnvironment<IconButtonStyle>();
+-  compact_action.foreground = theme.colors.on_surface_variant;
++  compact_action.normal.foreground = theme.colors.on_surface_variant;
+   compact_action.icon_size = 16.0F;
+--- a/src/chat_control_icons.h
++++ b/src/chat_control_icons.h
+@@ -36,5 +36,5 @@
+   style.state_layer_size = 38.0F;
+-  style.corner_radius = 11.0F;
+-  style.foreground = colors.on_primary;
+-  style.disabled_foreground = colors.on_surface_variant;
++  style.normal.corner_radii = CornerRadii{11.0F};
++  style.normal.foreground = colors.on_primary;
++  style.disabled.foreground = colors.on_surface_variant;
+   return ProvideEnvironment(style, IconButton(glyph, label).OnClick(std::move(send))
+--- a/src/markdown_selection.cpp
++++ b/src/markdown_selection.cpp
+@@ -84,4 +84,4 @@
+     const auto label_font = style.body.font.WithSize(12.0F).WithWeight(FontWeight::Medium);
+-    button_style.background = Color::Transparent();
+-    button_style.disabled_background = Color::Transparent();
++    button_style.normal.background = Color::Transparent();
++    button_style.disabled.background = Color::Transparent();
+     button_style.label_style = {label_font, style.muted};

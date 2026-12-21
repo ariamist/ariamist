@@ -1,0 +1,46 @@
+--- a/src/session_commands.cpp
++++ b/src/session_commands.cpp
+@@ -175,9 +175,30 @@
+                    .trigger = trigger, .retry_of = source, .state = RunState::Running, .usage = {},
+                    .execution_profile = start.execution_profile, .timing = RunTiming{.started_at = Now()}};
+-  const auto boundary = source && trigger == RunTrigger::Regenerate
+-      ? std::ranges::find_if(session.messages, [&](const Message& prior) {
+-          return prior.run == source && prior.author == MessageAuthor::User;
+-        })
+-      : session.messages.end();
++  // A failed request with no output still owns a complete user message. Keep
++  // that immutable message and the separate attempt records on explicit retry.
++  auto boundary = session.messages.end();
++  bool reuse_input = false;
++  if (source && (trigger == RunTrigger::Regenerate || trigger == RunTrigger::Retry)) {
++    auto owner = source;
++    for (std::size_t depth = 0; owner && depth < session.runs.size(); ++depth) {
++      auto message = std::ranges::find_if(session.messages, [&](const Message& prior) {
++        return prior.run == owner && prior.author == MessageAuthor::User;
++      });
++      if (message != session.messages.end()) {
++        if (trigger == RunTrigger::Regenerate) boundary = message;
++        else if (!session.runs.empty() && session.runs.back() == *source &&
++                 runs.at(*source).view.state == RunState::Failed &&
++                 runs.at(*source).view.steering.empty() && std::next(message) == session.messages.end() &&
++                 message->state == MessageState::Complete && runs.at(*owner).input == input) {
++          boundary = message;
++          reuse_input = true;
++        }
++        break;
++      }
++      const auto& attempt = runs.at(*owner).view;
++      if (attempt.trigger != RunTrigger::Retry) break;
++      owner = attempt.retry_of;
++    }
++  }
+   std::vector<ModelItem> items;
+   ModelHistory history;
+@@ -208,5 +229,6 @@
+   const auto author = trigger == RunTrigger::Goal || trigger == RunTrigger::ArtifactChange || trigger == RunTrigger::ForkComparison ? MessageAuthor::System :
+       trigger == RunTrigger::Collaboration ? MessageAuthor::Collaboration : MessageAuthor::User;
+-  AppendInput(session, id, input, {}, author, std::move(conclusions));
++  if (reuse_input) summary.last_activity = Now();
++  else AppendInput(session, id, input, {}, author, std::move(conclusions));
+   if (author != MessageAuthor::System) FirstTitle(session, input);
+   auto deadline = agents.at(summary.agent.id).budget.deadline;

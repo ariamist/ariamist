@@ -1,0 +1,64 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -17,6 +17,8 @@
+ 
+ namespace huxerui::agentkit {
+ 
++struct AgentChatComposerOptions;
++
+ /// @brief Application service enabling quotation and side chat in AgentChat().
+ /// Register it with ApplicationContext::Provide(). The assistant must be a registered AgentId that can use the selected sources.
+ struct AgentChatSelection {
+@@ -24,6 +26,8 @@
+   std::shared_ptr<AgentRuntime> runtime;
+   /// Agent definition to use for follow-up questions about selected content.
+   AgentId assistant;
++  /// Configures imports only after an ephemeral session exists. Its draft is separate from the origin.
++  std::function<void(AgentChatComposerOptions&, SessionId, AgentId)> configure_side;
+ };
+ 
+ /// @brief Exact message location and destination passed to a link policy or activation callback.
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -27,6 +27,9 @@
+ struct SideChatDraft {
+   SessionId session;
+   std::vector<SourceSlice> sources;
++  AgentId assistant;
++  SessionId opened_session;
++  State<AgentChatDraftSources> attachments{AgentChatDraftSources{}};
+   State<std::shared_ptr<Conversation>> conversation{std::shared_ptr<Conversation>{}};
+   State<TextEditingValue> input{TextEditingValue::FromText({})};
+   State<bool> pending{false};
+@@ -1721,6 +1724,7 @@
+       pending = false;
+       if (!conversation.Succeeded()) { error = conversation.Error().message; co_return; }
+       question = TextEditingValue::FromText({});
++      side->opened_session = created->session;
+       side->conversation = std::move(conversation).Value();
+     });
+   };
+@@ -1763,6 +1767,10 @@
+   } else if (opened) {
+     AgentChatOptions options;
+     options.composer.draft = question;
++    options.composer.sources = side->attachments;
++    const auto service = OptionalChatService<AgentChatSelection>();
++    if (service && service->configure_side && service->assistant == side->assistant)
++      service->configure_side(options.composer, side->opened_session, side->assistant);
+     options.composer.focus = question_focus;
+     const auto bring_back = [draft = request->draft, close, returned, selection_visible](AgentChatCitation reply) {
+       if (!selection_visible()) return;
+@@ -1818,10 +1826,10 @@
+   const auto& source = current->summary.id;
+   auto& entries = detail::SideChatDraftsFor(service->runtime);
+   auto found = std::ranges::find_if(entries, [&](const auto& side) {
+-    return side->session == source && side->sources == selected.slices;
++    return side->session == source && side->assistant == service->assistant && side->sources == selected.slices;
+   });
+   if (found == entries.end()) {
+-    entries.push_back(std::make_shared<detail::SideChatDraft>(detail::SideChatDraft{source, std::move(selected.slices)}));
++    entries.push_back(std::make_shared<detail::SideChatDraft>(detail::SideChatDraft{source, std::move(selected.slices), service->assistant}));
+     found = std::prev(entries.end());
+   }
+   SideChatRequest request{service->runtime, service->assistant, std::move(origin), std::move(selected.passages),

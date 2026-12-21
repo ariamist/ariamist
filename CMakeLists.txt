@@ -1,0 +1,247 @@
+cmake_minimum_required(VERSION 3.20)
+
+# CMake initializes Apple deployment defaults during the first project() call.
+# Explicit settings and toolchains retain ownership of their target platform.
+if (CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        AND NOT CMAKE_TOOLCHAIN_FILE AND "$ENV{CMAKE_TOOLCHAIN_FILE}" STREQUAL ""
+        AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND "$ENV{MACOSX_DEPLOYMENT_TARGET}" STREQUAL "")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
+endif ()
+
+project(ariamist VERSION 0.1.0 LANGUAGES NONE)
+
+option(ARIAMIST_BUILD_TESTS "Build offline host tests" OFF)
+include("${CMAKE_CURRENT_SOURCE_DIR}/HuxerUIProject.cmake")
+
+file(GLOB_RECURSE APP_SOURCE_FILES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cxx"
+)
+set(ARIAMIST_SHARED_SOURCES ${APP_SOURCE_FILES})
+list(REMOVE_ITEM ARIAMIST_SHARED_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/application.cpp")
+set(ARIAMIST_DESKTOP OFF)
+# The CLI resolves the Android/iOS library graph on the host before cross-compiling.
+if (NOT HUXERUI_LIBRARY_GRAPH_ONLY AND (WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    set(ARIAMIST_DESKTOP ON)
+    set(ARIAMIST_UPDATE_PUBLIC_KEY "" CACHE STRING "Base64 Ed25519 release verification public key")
+    if (NOT ARIAMIST_UPDATE_PUBLIC_KEY STREQUAL "")
+        string(LENGTH "${ARIAMIST_UPDATE_PUBLIC_KEY}" key_length)
+        if (NOT key_length EQUAL 44 OR NOT ARIAMIST_UPDATE_PUBLIC_KEY MATCHES "^[A-Za-z0-9+/]+=$")
+            message(FATAL_ERROR "ARIAMIST_UPDATE_PUBLIC_KEY must be a Base64-encoded 32-byte Ed25519 public key")
+        endif ()
+    endif ()
+endif ()
+if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+    if (WIN32)
+        file(GLOB APP_PLATFORM_SOURCE_FILES CONFIGURE_DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/platform/windows/*.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/platform/windows/*.cc"
+                "${CMAKE_CURRENT_SOURCE_DIR}/platform/windows/*.cxx"
+        )
+        list(APPEND APP_SOURCE_FILES ${APP_PLATFORM_SOURCE_FILES})
+    elseif (APPLE AND NOT IOS)
+        file(GLOB APP_PLATFORM_SOURCE_FILES CONFIGURE_DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/platform/macos/*.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/platform/macos/*.cc"
+                "${CMAKE_CURRENT_SOURCE_DIR}/platform/macos/*.cxx"
+        )
+        list(APPEND APP_SOURCE_FILES ${APP_PLATFORM_SOURCE_FILES})
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        file(GLOB APP_PLATFORM_SOURCE_FILES CONFIGURE_DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/*.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/*.cc"
+                "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/*.cxx"
+        )
+        list(APPEND APP_SOURCE_FILES ${APP_PLATFORM_SOURCE_FILES})
+    endif ()
+endif ()
+
+huxerui_add_app(ariamist
+        SOURCES
+            ${APP_SOURCE_FILES}
+        BUNDLE_NAME
+            "ariamist"
+        BUNDLE_IDENTIFIER
+            "org.ariamist.app"
+)
+if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+    # Older CMake, Makefiles and toolchains without a scanner use the same API via headers.
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(ARIAMIST_GLIB REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0)
+    endif ()
+    # GCC 14 scans modules but rejects shared global declarations when importing
+    # multiple Ariamist modules. Retain the C++23 header path on that toolchain.
+    set(ARIAMIST_MODULES_DEFAULT OFF)
+    if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND
+            CMAKE_GENERATOR MATCHES "^(Ninja|Visual Studio (17|18) )" AND
+            ((CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15) OR
+             (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 16 AND
+              CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS) OR
+             (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION GREATER_EQUAL 1934)))
+        set(ARIAMIST_MODULES_DEFAULT ON)
+    endif ()
+    option(ARIAMIST_USE_MODULES "Build Ariamist with named C++ modules" ${ARIAMIST_MODULES_DEFAULT})
+    function(ariamist_configure_cpp target)
+        target_compile_features(${target} PRIVATE cxx_std_23)
+        if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_compile_definitions(${target} PRIVATE ARIAMIST_LINUX_WORKSPACE=1)
+            target_link_libraries(${target} PRIVATE PkgConfig::ARIAMIST_GLIB)
+        endif ()
+        if (ARIAMIST_DESKTOP)
+            if (WIN32)
+                target_link_libraries(${target} PRIVATE advapi32)
+                if (MSVC)
+                    target_compile_options(${target} PRIVATE /utf-8)
+                endif ()
+            elseif (APPLE)
+                target_link_libraries(${target} PRIVATE "-framework CoreFoundation")
+            endif ()
+            target_compile_definitions(${target} PRIVATE ARIAMIST_DESKTOP=1
+                ARIAMIST_UPDATE_PUBLIC_KEY="${ARIAMIST_UPDATE_PUBLIC_KEY}")
+        endif ()
+        set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+        target_compile_definitions(${target} PRIVATE ARIAMIST_VERSION="${PROJECT_VERSION}" ARIAMIST_USE_MODULES=$<BOOL:${ARIAMIST_USE_MODULES}>)
+        if (ARIAMIST_USE_MODULES)
+            set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES ON)
+            target_sources(${target} PRIVATE FILE_SET CXX_MODULES FILES src/agent/runtime.cppm src/storage/profile.cppm
+                src/config/providers.cppm src/workspace/access.cppm src/mcp/connection.cppm)
+            if (ARIAMIST_DESKTOP)
+                target_sources(${target} PRIVATE FILE_SET CXX_MODULES FILES src/updates/updates.cppm)
+            endif ()
+        endif ()
+        if (MSVC)
+            target_compile_options(${target} PRIVATE /bigobj)
+        endif ()
+    endfunction()
+    ariamist_configure_cpp(ariamist)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildReport.cmake")
+endif ()
+huxerui_add_resources(ariamist
+        ROOT resources
+        NAMESPACE app
+)
+
+huxerui_configure_project_app(ariamist)
+
+# Select the ecosystem libraries before AgentKit requests its bundled revisions.
+ariamist_use_library(Markdown)
+ariamist_use_library(RichEditor)
+set(ARIAMIST_AGENTKIT_PATH "" CACHE PATH "Optional local Lib-AgentKit checkout")
+if (ARIAMIST_AGENTKIT_PATH)
+    file(APPEND "${ARIAMIST_REPORT}" "AgentKit local override\n")
+    huxerui_use_library(ariamist TARGET HuxerUI::AgentKit PATH "${ARIAMIST_AGENTKIT_PATH}")
+else ()
+    ariamist_use_library(AgentKit)
+    ariamist_adapt_agentkit()
+endif ()
+
+if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+    # A package found in AgentKit's subdirectory can be scoped to that directory.
+    if (NOT TARGET nlohmann_json::nlohmann_json)
+        find_package(nlohmann_json 3.12 REQUIRED)
+    endif ()
+    target_link_libraries(ariamist PRIVATE nlohmann_json::nlohmann_json)
+endif ()
+
+if (ARIAMIST_DESKTOP)
+    ariamist_use_library(Archive)
+    ariamist_use_library(DesktopUpdater)
+    add_executable(ariamist_release EXCLUDE_FROM_ALL tools/release/main.cpp tools/release/manifest.cpp)
+    target_compile_definitions(ariamist_release PRIVATE ARIAMIST_USE_MODULES=$<BOOL:${ARIAMIST_USE_MODULES}>)
+    if (ARIAMIST_USE_MODULES)
+        set_property(TARGET ariamist_release PROPERTY CXX_SCAN_FOR_MODULES ON)
+        target_sources(ariamist_release PRIVATE FILE_SET CXX_MODULES FILES tools/release/manifest.cppm)
+    endif ()
+    target_compile_features(ariamist_release PRIVATE cxx_std_23)
+    set_target_properties(ariamist_release PROPERTIES CXX_EXTENSIONS OFF)
+    target_link_libraries(ariamist_release PRIVATE HuxerUI::DesktopUpdater HuxerUI::huxerui_static nlohmann_json::nlohmann_json)
+endif ()
+
+if (EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+        get_target_property(ARIAMIST_AGENTKIT_ROOT HuxerUI::AgentKit SOURCE_DIR)
+        target_sources(ariamist PRIVATE platform/web/profile.cpp)
+        target_include_directories(ariamist PRIVATE "${ARIAMIST_AGENTKIT_ROOT}/support" platform/web)
+        target_compile_definitions(ariamist PRIVATE ARIAMIST_WEB_STORAGE=1)
+    endif ()
+else ()
+    ariamist_use_library(SQLite)
+    ariamist_use_library(SecureStorage)
+    if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+        target_compile_definitions(ariamist PRIVATE ARIAMIST_HAS_VAULT=1)
+        get_target_property(ARIAMIST_AGENTKIT_ROOT HuxerUI::AgentKit SOURCE_DIR)
+        add_library(ariamist_sqlite STATIC "${ARIAMIST_AGENTKIT_ROOT}/support/sqlite_session_store.cpp")
+        target_include_directories(ariamist_sqlite PUBLIC "${ARIAMIST_AGENTKIT_ROOT}/support")
+        target_link_libraries(ariamist_sqlite PUBLIC HuxerUI::AgentKitRuntime HuxerUI::SQLite PRIVATE HuxerUI::huxerui_static)
+        target_compile_features(ariamist_sqlite PUBLIC cxx_std_23)
+        target_compile_definitions(ariamist_sqlite INTERFACE ARIAMIST_HAS_SQLITE=1)
+        target_link_libraries(ariamist PRIVATE ariamist_sqlite)
+    endif ()
+endif ()
+
+if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+    enable_testing()
+    if (NOT TARGET HuxerUI::testing)
+        find_package(HuxerUI CONFIG REQUIRED COMPONENTS testing)
+    endif ()
+    add_executable(ariamist_tests tests/app_test.cpp ${ARIAMIST_SHARED_SOURCES})
+    target_include_directories(ariamist_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/huxerui-resources/ariamist/include")
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_compile_definitions(ariamist_tests PRIVATE ARIAMIST_PROCESS_TESTS=1)
+        target_sources(ariamist_tests PRIVATE tests/protocols.cpp tests/bindings.cpp tests/mcp.cpp tests/catalog.cpp tests/images.cpp tests/presets.cpp tests/exchange.cpp
+                tests/workspace.cpp tests/review.cpp platform/linux/mcp.cpp
+                tests/web_profile.cpp platform/web/profile.cpp)
+        target_include_directories(ariamist_tests PRIVATE platform/web)
+    endif ()
+    huxerui_enable_codegen(ariamist_tests)
+    ariamist_configure_cpp(ariamist_tests)
+    target_link_libraries(ariamist_tests PRIVATE HuxerUI::testing HuxerUI::AgentKit nlohmann_json::nlohmann_json)
+    if (ARIAMIST_DESKTOP)
+        add_dependencies(ariamist_tests ariamist_release)
+        target_link_libraries(ariamist_tests PRIVATE HuxerUI::DesktopUpdater)
+        target_sources(ariamist_tests PRIVATE tests/directories.cpp tests/directory_policy.cpp)
+        if (WIN32)
+            target_sources(ariamist_tests PRIVATE platform/windows/workspace.cpp)
+        endif ()
+        add_test(NAME ariamist.directories COMMAND ariamist_tests directories)
+        add_test(NAME ariamist.directory_policy COMMAND ariamist_tests directory_policy)
+        set_tests_properties(ariamist.directories ariamist.directory_policy PROPERTIES TIMEOUT 30)
+    endif ()
+    if (TARGET ariamist_sqlite)
+        target_link_libraries(ariamist_tests PRIVATE ariamist_sqlite HuxerUI::SecureStorage)
+        target_compile_definitions(ariamist_tests PRIVATE ARIAMIST_HAS_VAULT=1)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME ariamist.release_manifest COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/release.py" $<TARGET_FILE:ariamist_release>)
+            set_tests_properties(ariamist.release_manifest PROPERTIES TIMEOUT 45)
+            add_test(NAME ariamist.signed_updates COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/signed_updates.py" $<TARGET_FILE:ariamist_tests> "${PROJECT_VERSION}")
+            set_tests_properties(ariamist.signed_updates PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+            add_test(NAME ariamist.review COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/workspace.py" $<TARGET_FILE:ariamist_tests> review)
+            set_tests_properties(ariamist.review PROPERTIES TIMEOUT 65 SKIP_RETURN_CODE 77)
+            foreach (scenario IN ITEMS protocols workspace updates mcp catalog images presets exchange web_profile)
+                add_test(NAME ariamist.${scenario} COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/${scenario}.py" $<TARGET_FILE:ariamist_tests>)
+                set_tests_properties(ariamist.${scenario} PROPERTIES TIMEOUT 65 SKIP_RETURN_CODE 77)
+            endforeach ()
+        endif ()
+        foreach (scenario IN ITEMS restart store interrupted migration upgrade metadata models locale side-chat retry-input recovery)
+            add_test(NAME ariamist.${scenario} COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/storage.py" $<TARGET_FILE:ariamist_tests> ${scenario})
+            set_tests_properties(ariamist.${scenario} PROPERTIES TIMEOUT 40
+                    ENVIRONMENT "ARIAMIST_API_KEY=;ARIAMIST_MODEL=;ARIAMIST_BASE_URL=")
+        endforeach ()
+    endif ()
+    add_dependencies(ariamist_tests ariamist_huxerui_resources)
+    target_compile_definitions(ariamist_tests PRIVATE
+            ARIAMIST_RESOURCES="$<TARGET_PROPERTY:ariamist,HUXERUI_RESOURCE_PACKAGE>")
+    foreach (scenario IN ITEMS echo retry stream cancel compact-stop failure shutdown capabilities switch pagination delete-dialog)
+        add_test(NAME ariamist.${scenario} COMMAND ariamist_tests ${scenario})
+        set_tests_properties(ariamist.${scenario} PROPERTIES TIMEOUT 30
+                ENVIRONMENT "ARIAMIST_API_KEY=;ARIAMIST_MODEL=;ARIAMIST_BASE_URL=")
+    endforeach ()
+endif ()

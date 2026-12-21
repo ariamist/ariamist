@@ -1,0 +1,91 @@
+# Project Workflow
+
+Covers headers projects and the CMake/SDK workflow; for C++ modules projects see [cpp-modules-and-mcpp.md](cpp-modules-and-mcpp.md). Verify exact CLI flags with `huxerui --version`, `huxerui --help`, and subcommand help.
+
+## Locate the tools and SDK
+
+1. Configured project: read `HuxerUI_DIR` in `CMakeCache.txt` and use its `HuxerUIConfig.cmake` (under `lib`, `lib64`, `share`, or an arch subdirectory of `lib`). Use exported targets for headers and libraries.
+2. Unconfigured project: check `HUXERUI_HOME`, then `huxerui doctor`. If still unknown and exact SDK behavior matters, ask for the path.
+
+Build-system defaults: apps default to headers + CMake; libraries default to `--build-system cmake,mcpp` (maintain headers, mcpp generates the module interface; see [cpp-modules-and-mcpp.md](cpp-modules-and-mcpp.md#add-c-modules-to-an-existing-headers-library)); `--build-system mcpp` creates a C++ modules project.
+
+## Scaffold apps and libraries
+
+Pass only user-requested platforms:
+
+```bash
+huxerui doctor windows
+huxerui create app SampleApp --id org.example.sampleapp --platform windows
+cd SampleApp
+huxerui build windows --config debug
+huxerui run windows --config debug
+```
+
+- `--sdk <path>` on `build`, `run`, `package`, or `open ios` selects a specific SDK or source checkout for one invocation without changing `HUXERUI_HOME`.
+- `--java-home <path>` selects a JDK for Android without modifying `JAVA_HOME` or Gradle files.
+- `--agent` selects the Skill root copied into the project (`.agents/skills` default; also `.claude/skills`, `.zcode/skills`).
+
+Generated app layout: `CMakeLists.txt`, `src/app.cpp`, `resources/{images,raw,strings/default.properties}`, `platform/<platform>/`, `<skill-root>/huxerui-app-development/`. Root CMake globs `src/` and `platform/<platform>/`, calls `huxerui_add_app`, registers `resources` with `huxerui_add_resources(... ROOT resources NAMESPACE app)`, and enables composable codegen.
+
+Generated library layout adds `include/<pkg>/<prod>.h`, `src/<id>.cpp`, and `examples/preview/` (a consumer app linking via `huxerui_use_library`; libraries may contain zero, one, or multiple apps under `examples/*`). From a library root, `huxerui build [platform-list]` compiles the library itself and `huxerui package <platform-list>` publishes a closed-source prebuilt CMake package (`dist/<name>/` and `dist/<name>.zip`), while `-e|--example <name>` targets a specific example on `build`, `run`, `package`, `open ios`, `doctor`, `setup`, or `platform add` (`run` and `open ios` auto-select a sole example under `examples/*`). `--namespace` sets the C++ namespace; `--target` sets the public CMake target and projects header path, implementation target, and resource namespace (e.g., `--namespace acme::camera --target Acme::Camera` → `<acme/camera.h>`, target/resource namespace `acme_camera`, alias `Acme::Camera`; unqualified `camera` → `<camera/camera.h>` without alias). Root uses `huxerui_add_library` (with `PUBLIC_INCLUDES`) and `huxerui_add_resources`; existing `add_library()` targets (including `STATIC IMPORTED GLOBAL` prebuilt libraries) call `huxerui_configure_library(target)` directly (and `huxerui_add_resources(target PACKAGE <dir>)` for precompiled `resources.bin`).
+
+Before editing an existing app, inspect root/nested `CMakeLists.txt`, `HuxerUI_DIR`/generator/compiler in the build dir, app root, theme boundary, state ownership, codegen sources, and resource namespaces. Preserve generated structure; do not re-scaffold for small edits.
+
+## Public CMake contract
+
+```cmake
+find_package(HuxerUI CONFIG REQUIRED)
+```
+
+- Exported targets: `HuxerUI::huxerui` (shared) and `HuxerUI::huxerui_static` (static). Android, Web, and iOS use static; desktop may expose both. The Windows 7 compatibility SDK (`windows-win7-x86_64`, `install.ps1 -Win7`) ships static `/MT` libraries with bundled YY-Thunks, aliases `HuxerUI::huxerui` to `HuxerUI::huxerui_static`, and `huxerui_add_app`/`huxerui_add_library` configure `/MT` automatically unless overridden. Use `huxerui_add_app` for apps, `huxerui_add_library` or `add_library()` + `huxerui_configure_library` for libraries, and `huxerui_add_resources` for resource roots.
+- macOS SDK ships iOS slices in `share/huxerui/platform/ios/HuxerUI.xcframework`; consume via the CMake target, never by linking the archive directly.
+- Manual targets: call `huxerui_enable_codegen(target)` after adding all marked sources. Never include SDK-private paths or hand-link binaries.
+
+Consume app-side libraries via `huxerui_use_library` (do not add separate `FetchContent` calls):
+
+```cmake
+huxerui_use_library(my_app TARGET CameraKit::CameraKit PATH "${CMAKE_CURRENT_SOURCE_DIR}/libraries/CameraKit")
+huxerui_use_library(my_app TARGET Charts::Charts URL "https://github.com/example/Charts.git" COMMIT "0123456789abcdef0123456789abcdef01234567")
+huxerui_use_library(my_app TARGET Icons::Icons URL "https://github.com/example/Icons.git" TAG "v1.2.0")
+```
+
+`PATH` and `URL` are mutually exclusive. `URL` requires exactly one of `COMMIT` (prefer full SHA for reproducibility) or `TAG` (plain tag name, not a branch or `refs/tags/`).
+
+## Build, run, and ABIs
+
+- Reuse the project's compatible build dir, generator, and toolchain (keep MSVC on Windows; preserve Android ABI/NDK/Gradle, iOS Xcode, and Emscripten settings).
+- Build only the current host and affected platforms by default. Use `huxerui devices` for device selection.
+- Termux: Android (`arm64-v8a` only) and Web target the current device directly—do not pass `--device` or add ADB; Android run opens the APK in the system installer, and Web uses the CLI's Python loopback server + `termux-open`.
+- `--abi` on `build`, `run`, or `package` selects one or comma-separated ABIs (aliases: `arm64` → `arm64-v8a`, `x64` → `x86_64`), e.g. `huxerui build android --abi arm64-v8a,x86_64`.
+
+## UI testing
+
+For deterministic windowless tests of shared composition, input, layout, and render intent:
+
+- Request `find_package(HuxerUI CONFIG REQUIRED COMPONENTS testing)`, link `HuxerUI::testing`, `#include <huxerui/testing/ui_test.h>` (not in umbrella header), and enable codegen if test sources define composables.
+- `huxerui::testing::UiTest` borrows an `Application` that must outlive it. Query with `UiSelector`; advance with `Pump()`, bounded `PumpUntil()`, and virtual time (never sleep).
+- Initial state is `WindowLifecycleState::Background`. Call `ui.UpdateWindowLifecycleState(WindowLifecycleState::Active)` then `ui.Pump()` when activity matters. Does not test native rendering, shaping, IME, or OS background suspension.
+
+## Packaging
+
+Run `huxerui package <platform-list>` (Release default) and inspect `dist/<platform>` on success:
+
+- Outputs: Windows setup `.exe` (x64; auto-restores pinned WiX, needs `Microsoft.NETCore.App` 6.0+), macOS `.dmg` (ad-hoc signed after relocation), Linux `.AppImage` (needs `appimagetool`, `patchelf`, binutils on `PATH`), Android `.apk`, iOS signed physical-device `.ipa` (`-f development|ad-hoc|app-store|enterprise`, `-f xcarchive`, or `-f simulator` for unsigned Simulator `.app`; inspect signing via `huxerui signing ios [--json]` and pass `--team <id>`, `--sign-identity`, `--provisioning-profile`, `--export-options`, or `APP_STORE_CONNECT_API_KEY_*` env vars), Web deployment files. None of the desktop installer tools are needed for ordinary `build`/`run`.
+- Replace native icons in place: `platform/windows/app.ico`, `platform/macos/AppIcon.icns`, `platform/linux/package/<target>.svg`, `platform/android/app/src/main/res`, iOS `AppIcon.appiconset`, `platform/web`.
+- Library packaging: running `huxerui package <platform-list>` at a CMake library root incrementally merges prebuilt static archives (`Debug`+`Release` on Windows, `iphoneos`+`iphonesimulator` on iOS), `lib/<platform>/target.cmake` link metadata, transitive `huxerui_use_library()` declarations (`URL` auto-acquired, local `PATH` checked as pre-declared; `PUBLIC`/`PRIVATE` header visibility and flat `POST_ORDER` resources preserved), project-owned bundled `STATIC`/`SHARED` companion binaries (rejecting external host library paths and dynamic libraries on `ios`/`web`), `include/`, precompiled `resources/`, Android local Maven publications, and non-empty iOS Swift `.xcframework` packages into `dist/<name>/` and `dist/<name>.zip`, consumable unchanged via `huxerui_use_library`.
+- Desktop package files come only from CMake `install()` rules matching the target's `HUXERUI_APPLICATION_INSTALL_COMPONENT` property. Register runtime-loaded libraries with `huxerui_add_runtime_dependencies(app_target TARGETS ... FILES ... SEARCH_DIRECTORIES ...)`. Use platform-conditional `install()` for app data; never copy output dirs wholesale.
+- Runtime boundaries: Windows bundles Release VC++ CRT DLLs on the default Windows 10+ SDK (Debug CRT or missing redistributables fail packaging); the Windows 7 compatibility SDK packages static `/MT` executables with a Windows 7 system DLL allowlist and rejects dynamic VC++ or UCRT dependencies; Linux keeps system GTK and base runtimes external; macOS keeps Apple system libraries external.
+- Windows custom installer (`platform/windows/package`): localize via `package/resources/strings/default.properties`, use Windows-only `<huxerui/windows/installer.h>` (`InstallerStatus`, `ChooseDestinationAsync()` from `TaskScope`, `InstallerInstallOptions`). Keep Start menu in MSI, optional shortcuts as MSI Features, no taskbar pinning, and let Burn own elevation/apply/rollback/repair/uninstall. Do not use the installer API in the main app executable.
+
+## Diagnose by phase
+
+Classify failures before changing code and report the failing phase and command:
+1. SDK discovery (`HUXERUI_HOME`, `HuxerUI_DIR`, version, arch)
+2. CLI / host setup (`huxerui doctor`, platform tools)
+3. Project planning / shell generation
+4. CMake configure / target selection
+5. Composable codegen
+6. Resource compilation / staging
+7. C++ compile
+8. Link / runtime dependency deployment
+9. Launch / device / browser / host integration

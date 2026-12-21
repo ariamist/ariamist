@@ -1,0 +1,197 @@
+"""Exercise the native HTTP client against isolated, ephemeral loopback endpoints."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import secrets
+import sqlite3
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    print("A display or xvfb-run is required for the native HTTP runtime")
+    sys.exit(77)
+
+token = secrets.token_hex(32)
+received = set()
+turns = []
+errors = []
+routes = {
+    "chat-completions": "chat/completions",
+    "messages": "messages",
+    "responses": "responses",
+    "generate-content": "models/fixture-model:streamGenerateContent?alt=sse",
+    "interactions": "interactions",
+}
+
+
+def frame(payload, event="", field="type"):
+    prefix = ""
+    if event:
+        payload[field] = event
+        prefix = f"event: {event}\n"
+    return (prefix + "data: " + json.dumps(payload) + "\n\n").encode()
+
+
+def stream(protocol):
+    if protocol == "chat-completions":
+        for letter in "OK":
+            yield frame({"choices": [{"index": 0, "delta": {"content": letter}, "finish_reason": None}]})
+        yield frame({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+        yield b"data: [DONE]\n\n"
+    elif protocol == "messages":
+        yield frame({"message": {"role": "assistant", "content": [], "usage": {"input_tokens": 2, "output_tokens": 0}}}, "message_start")
+        yield frame({"index": 0, "content_block": {"type": "text", "text": ""}}, "content_block_start")
+        for letter in "OK":
+            yield frame({"index": 0, "delta": {"type": "text_delta", "text": letter}}, "content_block_delta")
+        yield frame({"index": 0}, "content_block_stop")
+        yield frame({"delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}}, "message_delta")
+        yield frame({}, "message_stop")
+    elif protocol == "responses":
+        yield frame({"output_index": 0, "item": {"id": "msg", "type": "message", "role": "assistant", "content": []}}, "response.output_item.added")
+        for letter in "OK":
+            yield frame({"item_id": "msg", "output_index": 0, "content_index": 0, "delta": letter}, "response.output_text.delta")
+        message = {"type": "message", "id": "msg", "role": "assistant", "status": "completed",
+                   "content": [{"type": "output_text", "text": "OK"}]}
+        yield frame({"response": {"status": "completed", "output": [message]}}, "response.completed")
+    elif protocol == "generate-content":
+        for letter in "OK":
+            yield frame({"candidates": [{"index": 0, "content": {"role": "model", "parts": [{"text": letter}]}}]})
+        yield frame({"candidates": [{"index": 0, "finishReason": "STOP"}]})
+    elif protocol == "interactions":
+        yield frame({"interaction": {"id": "test", "status": "in_progress"}}, "interaction.created", "event_type")
+        yield frame({"index": 0, "step": {"type": "model_output"}}, "step.start", "event_type")
+        for letter in "OK":
+            yield frame({"index": 0, "delta": {"type": "text", "text": letter}}, "step.delta", "event_type")
+        yield frame({"index": 0}, "step.stop", "event_type")
+        yield frame({"interaction": {"id": "test", "status": "completed"}}, "interaction.completed", "event_type")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def workspace_turn(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if sum(item.get("content") == "unauthorized" for item in body["messages"]) > 1:
+            errors.append("duplicated original user input on retry")
+        if self.headers["Authorization"] == "Bearer " + token[1:]:
+            turns.append((body["model"], "401"))
+            self.send_error(401)
+            return
+        if self.headers["Authorization"] != "Bearer " + token:
+            errors.append("incorrect test credential")
+            self.send_error(401)
+            return
+        prompt = body["messages"][-1]["content"]
+        turns.append((body["model"], prompt))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for chunk in stream("chat-completions"):
+            self.wfile.write(chunk)
+            self.wfile.flush()
+            if prompt == "hold":
+                time.sleep(3)
+                return
+
+    def do_POST(self):
+        if self.path == "/workspace/chat/completions":
+            self.workspace_turn()
+            return
+        protocol, provider, mode, route = self.path[1:].split("/", 3)
+        identity = (protocol, provider, mode)
+        try:
+            assert identity not in received
+            received.add(identity)
+            assert routes[protocol] == route
+            assert self.headers.get_content_type() == "application/json"
+            assert self.headers["Accept"] == "text/event-stream"
+            if protocol == "messages":
+                assert self.headers["x-api-key"] == token and self.headers["anthropic-version"]
+            elif protocol in ("generate-content", "interactions"):
+                assert self.headers["x-goog-api-key"] == token
+            else:
+                assert self.headers["Authorization"] == "Bearer " + token
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            assert token.encode() not in data
+            body = json.loads(data)
+            if protocol != "generate-content":
+                assert body["model"] == "fixture-model" and body["stream"]
+            field = {"generate-content": "contents", "responses": "input", "interactions": "input"}.get(protocol, "messages")
+            assert "Reply with OK." in json.dumps(body[field])
+            if mode in ("auth", "limit"):
+                self.send_response(401 if mode == "auth" else 429)
+                self.end_headers()
+                self.wfile.write(json.dumps({"error": token}).encode())
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for chunk in stream(protocol):
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                if mode == "truncated":
+                    return
+                if mode == "cancel":
+                    time.sleep(1)
+                    return
+                time.sleep(0.005)
+        except (BrokenPipeError, ConnectionResetError):
+            if mode not in ("cancel", "auth", "limit"):
+                errors.append((identity, "unexpected disconnect"))
+        except Exception as error:
+            errors.append((identity, type(error).__name__, error.__traceback__.tb_lineno))
+            self.send_error(400)
+
+
+with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    env = dict(os.environ, ARIAMIST_TEST_TOKEN=token, ARIAMIST_TEST_URL=f"http://127.0.0.1:{server.server_port}",
+               ARIAMIST_MODEL="", ARIAMIST_API_KEY="", ARIAMIST_BASE_URL="", NO_PROXY="127.0.0.1",
+               no_proxy="127.0.0.1", XDG_DATA_HOME=temp)
+    env.pop("ARIAMIST_TEST_MODE", None)
+    env.pop("ARIAMIST_TEST_FOLDER", None)
+
+    def run(mode="", profile=None):
+        settings = env.copy()
+        if mode:
+            settings.update(ARIAMIST_TEST_MODE=mode, ARIAMIST_TEST_PROFILE=str(profile))
+        result = subprocess.run([sys.argv[1], "protocols"], env=settings, capture_output=True, timeout=25)
+        output = (result.stdout + result.stderr).decode(errors="replace")
+        if token in output:
+            raise RuntimeError("Test credentials appeared in diagnostic output")
+        if result.returncode != 0 or errors:
+            print(output[-1500:])
+            raise RuntimeError(f"{mode} client={result.returncode}, requests={len(received)}, errors={errors}, turns={turns}")
+
+    run()
+    assert len(received) == 45
+    db = Path(temp, "bindings.sqlite3")
+    missing = Path(temp, "missing.sqlite3")
+    run("publish", db)
+    assert turns == [("C", "first"), ("B", "second"), ("A", "third"), ("B", "hold")], turns
+    with sqlite3.connect(db) as original, sqlite3.connect(missing) as copy:
+        original.backup(copy)
+        assert copy.execute("DELETE FROM ariamist_models WHERE name='B' AND version=1").rowcount == 1
+    turns.clear()
+    run("missing", missing)
+    assert not turns, turns
+    run("restart", db)
+    assert ("B", "queued") in turns and turns[-1] == ("B2", "fresh"), turns
+    assert all(model != "B2" or prompt == "fresh" for model, prompt in turns)
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ariamist_models WHERE name IN ('B','B2')").fetchone() == (0,)
+    turns.clear()
+    run("locked", db)
+    assert turns == [("A", "recovered")], turns
+    turns.clear()
+    run("auth", db)
+    assert turns == [("C", "401"), ("C", "unauthorized")], turns
+    assert all(token.encode() not in path.read_bytes() for path in Path(temp).rglob("*") if path.is_file())
+    server.shutdown()
+    thread.join()

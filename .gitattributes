@@ -1,0 +1,5 @@
+# Unified diff context lines use a single space for an empty source line.
+cmake/*.patch text eol=lf whitespace=-blank-at-eol
+*.sh text eol=lf
+platform/android/gradlew text eol=lf
+platform/linux/package/AppRun text eol=lf

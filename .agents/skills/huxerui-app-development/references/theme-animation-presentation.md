@@ -1,0 +1,78 @@
+# Theme, Animation, and Presentation
+
+## Theme
+
+`ThemeSpec` groups color, typography, shape, spacing, elevation, motion, interaction (focus ring), and semantic brightness. Built-in boundaries: `FlatTheme`, `FlatDarkTheme`, `MaterialTheme`, `MaterialDarkTheme`. Never use `ThemeDefinition{ThemeSpec}` to construct Flat or Material—it omits their component-style mappings.
+
+Customization order: built-in theme → customize built-in `ThemeSpec` tokens → override a complete typed component style → define a new typed style for a custom app component → build a new theme system. Read tokens with `UseTheme()` and avoid hardcoding Material visuals under Flat or custom themes.
+
+## System appearance
+
+`UseSystemThemeBrightness()` (`<huxerui/environment.h>`) reads and observes the host window's `ThemeBrightness::Light`/`Dark` preference during composition (no state slot, safe to call conditionally, defaults to `Light`). Keep follow-system vs override (`std::optional<ThemeBrightness>`) in app state:
+
+```cpp
+auto theme_override = UseState(std::optional<ThemeBrightness>{});
+const std::optional<ThemeBrightness>& selected = theme_override;
+const ThemeBrightness brightness = selected ? *selected : UseSystemThemeBrightness();
+ThemeSpec theme = brightness == ThemeBrightness::Dark
+    ? MaterialDarkThemeSpec() : MaterialLightThemeSpec();
+return MaterialTheme {
+  theme,
+  SettingsContent(theme_override),
+};
+```
+
+- Setting an override unsubscribes from host changes; resetting to `std::nullopt` resubscribes. Share across windows via an app model.
+- Changing `ThemeSpec::brightness` alone does not invert the palette—start from `FlatLightThemeSpec()`, `FlatDarkThemeSpec()`, `MaterialLightThemeSpec()`, or `MaterialDarkThemeSpec()`, edit tokens, and pass to `FlatTheme` or `MaterialTheme`.
+- Customize tonal pairs (`primary_container`/`on_primary_container`, `tertiary_container`/`on_tertiary_container`) together for light/dark contrast. `ThemeBrightness` is distinct from `SystemBarContentBrightness` (system icon/text contrast).
+
+## Typed component styles
+
+Component styles are typed `Environment` values (verify fields in active SDK headers):
+
+| Area | Styles | Header |
+| --- | --- | --- |
+| Text & controls | `TextStyle`, `ButtonStyle`, `IconButtonStyle`, `ChipStyle`, `DividerStyle`, `SegmentedButtonStyle`, `TabsStyle`, `TreeViewStyle`, `SelectStyle`, `TextFieldStyle` (contains `TextFieldVariantStyle`), `ComboBoxStyle`, `CheckboxStyle`, `RadioButtonStyle`, `SwitchStyle`, `ProgressCircleStyle`, `ProgressBarStyle`, `SliderStyle`, `DatePickerStyle`, `TimePickerStyle` | `text.h`, `theme.h` |
+| Scrolling | `ScrollBarStyle` | `modifier.h` |
+| Navigation | `NavigationStyle`, `TopAppBarStyle`, `NavigationBarStyle`, `NavigationPaneStyle`, `DrawerStyle` | `navigation.h` |
+| Presentation | `ToastStyle`, `SnackBarStyle`, `TooltipStyle`, `DialogStyle`, `BottomSheetStyle`, `PopupStyle`, `MenuStyle` | `presentation.h` |
+| System bars | `SystemBarsAppearance` | `window.h` |
+
+- Surface types: `VisualFill` (color/gradient/image fill), `Border` / `std::optional<Border>`, and `CornerRadii` (plain geometry, distinct from the `CornerRadius` modifier in [modifiers.md](modifiers.md#corner-radii-and-shadows)). Use `Color` for text, icons, indicators, dividers, scrims, and tracks. Preserve `TimePickerStyle`'s distinct active-field, AM/PM, and dial selection roles.
+- `ThemeDefinition::Set(value)` replaces the entire style (not a partial patch; `Style::Default()` is a generic light baseline, not Flat/Material). Under `FlatTheme`, most component styles are derived lazily from `ThemeSpec` rather than stored in `Environment`, so `UseEnvironment<XStyle>()` falls back to light `Style::Default()`—whenever you override a style with `ThemeDefinition::Set(style)` in a dark or custom theme, populate its surface, border, and text colors from `UseTheme().colors`.
+  - App-wide override: start from `MaterialThemeDefinition(tokens)` or `FlatThemeDefinition(tokens)`, call `.Set(...)`, wrap in `Theme { definition, AppContent() }`.
+  - Local subtree override: create an empty `ThemeDefinition overrides; overrides.Set(style);` and wrap in `Theme { overrides, Subtree() }` (inherits outer `ThemeSpec` and all unset styles). Never chain `.With(...)` or `.On<...>()` onto `Theme { ... }` itself—attach modifiers to the inner View.
+
+## Indication
+
+`Indication` controls transient focus, hover, press, and ripple layers (`IndicationLayer`, `RippleEffect`, `FocusRing`, `IndicationGeometry`); normal backgrounds/borders belong in component styles. Keep focus visible and disabled states clear.
+
+## Animation
+
+- Specs: `SnapSpec`, `TweenSpec`, `SpringSpec`, `KeyframeSpec`, `AnimationPlayback` (delay, iterations, restart/reverse).
+- Declarative presentation animation: `AnimateTo` with `Opacity`, `Offset`, `Scale`, `Rotation`, or `Transition` (does not change parent layout). Retained custom progression: `MotionController` driven from `FrameInfo`. Honor `FrameInfo::reduced_motion`; never drive animation via per-frame `State` writes.
+- Scene transitions (`UseSceneTransition()`): `RunFromView(view_handle, spec, mutation)`, `RunAt(window_point, spec, mutation)`, or `RunFromCurrentInteraction(spec, mutation)` inside synchronous Click/component/Menu/key/accessibility callbacks (throws `std::logic_error` outside that callback; async work captures geometry and calls `RunAt`). Custom effects are copied, equality-comparable values with pure `TransitionFrame Evaluate(const TransitionContext&) const` returning `TransitionSample` + `ClipShape` factories.
+
+```cpp
+Button("Next").OnClick([transition, page] {
+  transition.RunFromCurrentInteraction(
+      TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
+      [page] { page += 1; }
+  );
+});
+```
+
+- Page transitions: attach `.With(PageTransition{push, pop, replace})` to a `NavigationStack` page root (overrides `NavigationStyle::motion`; empty = immediate; `TransitionSpec::Reversed()` swaps samples and draw order).
+- Shared transitions (`<huxerui/animation.h>`): attach `.With(SharedElement(key))` (same content) or `.With(SharedBounds(key))` (crossfade inside moving bounds), plus optional `BoundsTransform(value)` (`Rect Evaluate(Rect, Rect, float) const`). `NavigationStack` pairs pages automatically; local mutations use `UseSharedTransition()`, `container.With(handle.Scope())`, and `handle.Run(AnimationSpec, sync_mutation)`. Keys must be unique per side and never match both ancestor and descendant. Local scopes block input during playback; missing, ancestor-clipped, native, external-texture, or unsupported-transform content skips pairing.
+
+## Presentation services
+
+- `UseToast()`: passive timed messages.
+- `UseSnackBar()`: single window-scoped actionable banner (`snack_bar.Show("Item deleted", "Undo", RestoreItem)`); newer calls atomically replace the current request.
+- `UseDialog()`: modal dialogs—standard 1-button `dialogs.Show(title, msg, positive, on_pos)` and 2-button `dialogs.Show(title, msg, positive, negative, on_pos, on_neg)`, or custom `DialogFactory` taking `DialogContext` with `.Dismiss()`. Custom factory dialogs do **not** auto-wrap in a themed card (style the surface with `Background`, `Padding`, `CornerRadius`, `Frame`, `Shadow`) and should call a `[[huxerui::composable]]` function when using `UseState`. Set `DialogOptions::initial_focus` to a bound [ViewHandle](modifiers.md#mounted-view-targets) inside the dialog for one focus attempt (falls back to first eligible control; closing restores prior focus).
+- `UseBottomSheet()`: bottom modal sheet.
+- `UsePopup()`: `Show(target, ...)` tracks a bound `ViewHandle` across layout/scroll/transforms; `ShowAtAnchor(target, local_bounds, ...)` + `UpdateAnchor(id, local_bounds)` tracks a node-local rect (`false` if stale or wrong mode); `ShowAt(window_point, ...)` uses fixed window DIPs. Set `PopupOptions::retain_anchor_focus` when non-focusable popup clicks must keep focus on an anchored editor.
+- `UseMenu()`: anchored menus (`menu.Show(target, {MenuItem("Rename", RenameItem), MenuItem("Delete", DeleteItem)})` or `ShowAt(window_point, ...)`).
+- `Tooltip`: modifier for hover/long-press help.
+
+Layers render outside the main tree but capture live `Environment` (following theme updates and retaining last values if the provider unmounts). Handles are window-bound and cannot present from an app task without a live window context. Style via `ToastStyle`, `SnackBarStyle`, `DialogStyle`, `BottomSheetStyle`, `PopupStyle`, `MenuStyle`, `TooltipStyle`.

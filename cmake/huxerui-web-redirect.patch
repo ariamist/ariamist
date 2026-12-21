@@ -1,0 +1,32 @@
+--- a/platform/web/web_http.cpp
++++ b/platform/web/web_http.cpp
+@@ -30,6 +30,7 @@
+ val MakeWebRequest(const HttpRequest& request, const std::string& method) {
+   val result = val::object();
+   result.set("url", request.url);
++  result.set("rejectRedirect", request.redirect_policy == HttpRedirectPolicy::Manual);
+   result.set("method", method);
+   result.set("streamUpload", HttpBodyAccess::Stream(request.body) != nullptr);
+ 
+@@ -140,6 +141,8 @@
+     }
+     const options = {
+       method: request.method,
++      // Fetch hides redirect responses. Fail closed for manual requests such as MCP.
++      redirect: request.rejectRedirect ? "error" : "follow",
+       headers,
+       signal: operation.controller.signal,
+     };
+@@ -305,10 +308,10 @@
+       });
+       return;
+     }
+-    if (request_.redirect_policy != HttpRedirectPolicy::Follow) {
++    if (request_.redirect_policy == HttpRedirectPolicy::FollowSameOriginOnly) {
+       FailImmediately(HttpError{
+           HttpErrorCode::Unsupported,
+-          "HuxerUI Web HTTP supports only Follow redirect policy in browser Fetch",
++          "HuxerUI Web HTTP cannot follow only same-origin redirects in browser Fetch",
+       });
+       return;
+     }

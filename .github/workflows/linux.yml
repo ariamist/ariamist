@@ -1,0 +1,249 @@
+name: Platform builds
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }} · ${{ matrix.config }} · modules ${{ matrix.modules }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image || '' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux, runner: ubuntu-24.04, config: Debug, modules: "ON", image: "registry.fedoraproject.org/fedora:44"}
+          - {target: linux, runner: ubuntu-24.04, config: Debug, modules: "OFF"}
+          - {target: linux, runner: ubuntu-24.04, config: Release, modules: "ON", image: "registry.fedoraproject.org/fedora:44"}
+          - {target: linux, runner: ubuntu-24.04, config: Release, modules: "OFF"}
+          - {target: windows, runner: windows-2022, config: Release, modules: "ON"}
+          - {target: macos, runner: macos-15, config: Release, modules: "OFF"}
+          - {target: web, runner: ubuntu-24.04, config: Release, modules: "OFF"}
+          - {target: android, runner: ubuntu-24.04, config: Debug, modules: "OFF"}
+          - {target: ios, runner: macos-15, config: Release, modules: "OFF"}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+      BUILD_PATH: build
+      TARGET: ${{ matrix.target }}
+      CONFIG: ${{ matrix.config }}
+      MODULES: ${{ matrix.modules }}
+    steps:
+      - name: Install Fedora module toolchain
+        if: matrix.image != ''
+        run: |
+          dnf install -y gcc-c++ cmake ninja-build git python3 pkgconf-pkg-config gtk4-devel libepoxy-devel \
+            libsoup3-devel libsecret-devel xorg-x11-server-Xvfb xorg-x11-xauth util-linux openssl jq rpm-build file cpio curl-minimal \
+            dejavu-sans-fonts which findutils tar gzip diffutils
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux build tools
+        if: runner.os == 'Linux' && !matrix.image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          if [[ "$TARGET" == linux ]]; then
+            sudo apt-get install -y gcc-14 g++-14 libgtk-4-dev libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq
+            echo CC=gcc-14 >> "$GITHUB_ENV"
+            echo CXX=g++-14 >> "$GITHUB_ENV"
+          fi
+      - name: Install the Linux packaging tool used by HuxerUI
+        if: matrix.target == 'linux' && matrix.config == 'Release'
+        run: |
+          # Ubuntu 24.04 ships 0.18, older than HuxerUI's minimum. Use the CLI's x86_64 archive and digest.
+          mkdir -p "$RUNNER_TEMP/patch"
+          cd "$RUNNER_TEMP/patch"
+          curl -fsSL --retry 3 https://github.com/NixOS/patchelf/releases/download/0.19.2/patchelf-0.19.2-x86_64.tar.gz -o tool.tar.gz
+          echo "2abdc34fbe949c995a1baa4ec310896a085588a45a99cd0d726851bdfac2a4bb  tool.tar.gz" | sha256sum -c -
+          tar -xzf tool.tar.gz
+          echo "$RUNNER_TEMP/patch/bin" >> "$GITHUB_PATH"
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Select Apple toolchain
+        if: runner.os == 'macOS'
+        run: |
+          if [[ -d /Applications/Xcode_26.2.app ]]; then
+            echo DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer >> "$GITHUB_ENV"
+          fi
+      - uses: mymindstorm/setup-emsdk@v14
+        if: matrix.target == 'web'
+        with:
+          version: '4.0.19'
+      - uses: actions/setup-java@v4
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android dependencies
+        if: matrix.target == 'android'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-36" "build-tools;35.0.0" \
+            "platform-tools" "emulator" "system-images;android-35;default;x86_64"
+          if [[ ! -w /dev/kvm ]]; then
+            if ! command -v setfacl >/dev/null; then sudo apt-get install -y acl; fi
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+      - name: Package desktop and build mobile shells with the upstream CLI
+        if: matrix.target != 'linux' && matrix.target != 'web'
+        run: |
+          temp="$RUNNER_TEMP"
+          if [[ "$TARGET" == windows ]]; then temp=$(cygpath -u "$temp"); fi
+          sdk="$temp/huxerui"
+          git clone --depth 1 https://github.com/HuxerUI/HuxerUI.git "$sdk"
+          cmake -S "$sdk/tools/huxerui_cli" -B "$temp/cli" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$temp/cli" --target huxerui_cli
+          cli=$(find "$temp/cli" -type f \( -name huxerui -o -name huxerui.exe \) -print -quit)
+          test -x "$cli"
+          mkdir -p evidence
+          git -C "$sdk" rev-parse HEAD > evidence/cli-sdk.txt
+          if [[ "$TARGET" == android ]]; then
+            "$cli" build android --sdk "$sdk" --abi x86_64 --config debug
+            cp platform/android/app/build/outputs/apk/debug/app-debug.apk evidence/ariamist-x86_64-debug.apk
+            "$cli" build android --sdk "$sdk" --abi arm64-v8a --config debug
+          elif [[ "$TARGET" == ios ]]; then
+            "$cli" package ios --sdk "$sdk" --format simulator --abi arm64 --config release
+          else
+            "$cli" package "$TARGET" --sdk "$sdk" --generator Ninja --config release
+            report=$(find .huxerui/build -name ariamist-build.txt -print -quit)
+            test -f "$report"
+            grep -Fx "modules=$MODULES" "$report"
+            echo "BUILD_PATH=$(dirname "$report")" >> "$GITHUB_ENV"
+            if [[ "$TARGET" == windows ]]; then
+              cp dist/windows/*-Setup-*.exe evidence/
+            else
+              hdiutil verify dist/macos/*.dmg
+              cp dist/macos/*.dmg evidence/
+            fi
+          fi
+      - name: Build desktop app and host tests
+        if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
+        run: |
+          package=()
+          if [[ "$TARGET" == linux && "$CONFIG" == Release ]]; then
+            package=(-DHUXERUI_PACKAGE=ON -DHUXERUI_LINUX_SYSTEM_PACKAGE=ON)
+          elif [[ "$TARGET" != linux ]]; then
+            # Reuse the exact sources and dependency revisions from the installer.
+            package=(-DARIAMIST_OFFLINE=ON)
+          fi
+          cmake -S . -B "$BUILD_PATH" -G Ninja -DCMAKE_BUILD_TYPE="$CONFIG" -DARIAMIST_USE_MODULES="$MODULES" -DARIAMIST_BUILD_TESTS=ON "${package[@]}"
+          cmake --build "$BUILD_PATH" --target ariamist ariamist_tests
+      - name: Run host tests
+        if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
+        run: |
+          command=(ctest --test-dir "$BUILD_PATH" --output-on-failure --no-tests=error --output-junit results.xml)
+          if [[ "$TARGET" == linux ]]; then
+            xvfb-run -a "${command[@]}"
+          else
+            echo "Running shared directory and authorization tests on $TARGET. Linux process and loopback fixtures are excluded." >> "$GITHUB_STEP_SUMMARY"
+            "${command[@]}"
+          fi
+      - name: Package and inspect the Linux release
+        if: matrix.target == 'linux' && matrix.config == 'Release'
+        run: |
+          plan=build/huxerui-integration/ariamist/Release/app.json
+          component=$(jq -er .installComponent "$plan")
+          version=$(jq -er .version "$plan")
+          mkdir -p evidence
+          cmake --install build --config Release --component "$component" --prefix "$RUNNER_TEMP/stage"
+          format=DEB
+          if [[ -f /etc/fedora-release ]]; then format=RPM; fi
+          cpack -G "$format" --config build/huxerui-package/LinuxCPack.cmake -B "$RUNNER_TEMP/package" \
+            -D "CPACK_INSTALLED_DIRECTORIES=$RUNNER_TEMP/stage;/" -D "CPACK_PACKAGE_VERSION=$version" \
+            -D "CPACK_PACKAGE_FILE_NAME=org.ariamist.app-$version"
+          if [[ "$format" == RPM ]]; then
+            cp "$RUNNER_TEMP"/package/*.rpm evidence/
+            rpm -K evidence/*.rpm
+            mkdir -p "$RUNNER_TEMP/unpacked"
+            rpm2cpio evidence/*.rpm | (cd "$RUNNER_TEMP/unpacked" && cpio -idm)
+          else
+            cp "$RUNNER_TEMP"/package/*.deb evidence/
+            dpkg-deb --info evidence/*.deb
+            dpkg-deb --extract evidence/*.deb "$RUNNER_TEMP/unpacked"
+          fi
+          app="$RUNNER_TEMP/unpacked/usr/lib/org.ariamist.app/bin/ariamist"
+          test -x "$app"
+          test -d "$app.resources"
+          ldd "$app" | tee evidence/runtime.txt
+          if grep -q 'not found' evidence/runtime.txt; then exit 1; fi
+      - name: Smoke test desktop startup and restart
+        if: matrix.config == 'Release' && (matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos')
+        run: |
+          if [[ "$TARGET" == linux ]]; then
+            xvfb-run -a python3 .github/scripts/smoke-desktop.py "$RUNNER_TEMP/unpacked/usr/lib/org.ariamist.app/bin/ariamist"
+          elif [[ "$TARGET" == windows ]]; then
+            python3 .github/scripts/smoke-desktop.py dist/windows/*-Setup-*.exe
+          else
+            python3 .github/scripts/smoke-desktop.py dist/macos/*.dmg
+          fi
+      - name: Verify Echo and cold restart on a fresh Pixel 5 emulator
+        if: matrix.target == 'android'
+        run: |
+          set -o pipefail
+          python3 .github/scripts/smoke-android.py evidence/ariamist-x86_64-debug.apk evidence | tee evidence/android.txt
+      - name: Boot an isolated iPhone simulator and launch the packaged app
+        if: matrix.target == 'ios'
+        run: |
+          device=$(xcrun simctl create AriamistTest com.apple.CoreSimulator.SimDeviceType.iPhone-16)
+          trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device"' EXIT
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" dist/ios/ariamist.app
+          xcrun simctl launch "$device" org.ariamist.app
+          data=$(xcrun simctl get_app_container "$device" org.ariamist.app data)
+          profile="$data/Library/Application Support/ariamist.sqlite3"
+          for attempt in {1..30}; do
+            if [[ -f "$profile" ]] && session=$(sqlite3 -readonly "$profile" "SELECT value FROM ariamist_settings WHERE key='last_session'") && [[ -n "$session" ]]; then
+              break
+            fi
+            sleep 1
+          done
+          test -n "${session:-}"
+          xcrun simctl terminate "$device" org.ariamist.app
+          xcrun simctl launch "$device" org.ariamist.app
+          sleep 5
+          test "$session" = "$(sqlite3 -readonly "$profile" "SELECT value FROM ariamist_settings WHERE key='last_session'")"
+          xcrun simctl io "$device" screenshot evidence/restart.png
+          xcrun simctl terminate "$device" org.ariamist.app
+      - name: Build Web app
+        if: matrix.target == 'web'
+        run: |
+          emcmake cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE="$CONFIG" -DARIAMIST_USE_MODULES=OFF
+          cmake --build build --target ariamist
+      - name: Collect build evidence
+        if: always()
+        run: |
+          mkdir -p evidence
+          cmake --version > evidence/host.txt
+          uname -sm >> evidence/host.txt
+          case "$TARGET" in
+            web) emcc --version >> evidence/host.txt ;;
+            android) java -version 2>> evidence/host.txt ;;
+            macos|ios) xcodebuild -version >> evidence/host.txt ;;
+          esac
+          if [[ "$TARGET" == android ]]; then
+            echo "The Android interaction check targets an API 35 x86_64 emulator. The arm64-v8a build requires a physical device check." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cp cmake/*.patch evidence/
+          if [[ -f "$BUILD_PATH/results.xml" ]]; then cp "$BUILD_PATH/results.xml" evidence/; fi
+          python3 .github/scripts/collect-build.py
+      - name: Exercise the deployed bundle in Chromium
+        if: matrix.target == 'web'
+        run: |
+          mkdir -p "$RUNNER_TEMP/www"
+          tar -xzf evidence/application.tar.gz -C "$RUNNER_TEMP/www"
+          npm install --prefix "$RUNNER_TEMP/browser" playwright
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          set -o pipefail
+          node tests/browser.cjs "$RUNNER_TEMP/www" | tee evidence/chromium.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.target }}-${{ matrix.config }}-modules-${{ matrix.modules }}
+          path: evidence/
+          if-no-files-found: error

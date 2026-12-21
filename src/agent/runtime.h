@@ -1,0 +1,202 @@
+#pragma once
+
+#include "agent/models.h"
+#include "agent/presets.h"
+#include "config/providers.h"
+
+#include <huxerui/agentkit/runtime.h>
+#include <huxerui/state.h>
+#include <huxerui/file.h>
+
+#include <set>
+
+namespace ariamist {
+
+struct Profile;
+class WorkspaceAccess;
+class McpDirectory;
+class Attachments;
+class Exchange;
+struct McpGrant;
+struct McpScope;
+struct McpServer;
+enum class McpAction;
+
+struct EditReview {
+  huxerui::agentkit::ArtifactRecord record;
+  huxerui::agentkit::InteractionId approval;
+  huxerui::agentkit::PlanId plan;
+  std::optional<huxerui::agentkit::ToolCallId> reverts;
+  std::string before;
+  std::string after;
+  std::string removed;
+  std::string inserted;
+  bool latest = false;
+};
+
+struct FolderStatus {
+  huxerui::agentkit::SessionId session;
+  huxerui::agentkit::WorkspaceId id;
+  huxerui::agentkit::ModelProviderRef model;
+  std::string path;
+  bool supported = false;
+  bool granted = false;
+  bool other_grant = false;
+  std::string endpoint;
+};
+
+/// Only installed adapters may advertise a capability.
+enum class HostCapability { Storage, Credentials, Workspace, Process, McpStdio };
+
+struct HostOptions {
+  std::function<huxerui::agentkit::AgentResult<huxerui::agentkit::ModelRegistration>()> model = EnvironmentModel;
+  std::function<bool(HostCapability)> available = [](HostCapability) { return false; };
+
+  std::optional<huxerui::File> database;
+  Credentials credentials;
+  std::function<void(std::shared_ptr<huxerui::agentkit::AgentRuntime>, huxerui::agentkit::AgentId)> bind_selection;
+
+  /// Check the same capability at request time as at presentation time.
+  huxerui::agentkit::AgentResult<void> Require(HostCapability capability) const;
+};
+
+enum class ModelNotice { None, Testing, Cancelled, Connected, Failed, Saved, MemoryOnly };
+
+enum class Phase { Idle, Starting, Failed, Ready, Closing, Closed };
+
+/// One service per application. All methods and observations belong to the app thread.
+class AgentAppState final : public std::enable_shared_from_this<AgentAppState> {
+public:
+  AgentAppState(huxerui::TaskScope tasks, HostOptions options);
+
+  /// Coalesce pending starts. A failed start can be retried.
+  void Start();
+  void NewChat();
+  huxerui::Task<bool> CanRestartAsync() const;
+  std::vector<Preset> Presets() const;
+  std::string AgentLabel(const huxerui::agentkit::AgentRef& ref) const;
+  bool CanStartPreset(const Preset& p) const;
+  bool UsingPreset() const { return current_preset_.has_value(); }
+  void StartPreset(huxerui::agentkit::AgentId id, bool in_folder);
+  void SavePreset(Preset preset);
+  bool CanOpenFolder() const;
+  huxerui::agentkit::Async<std::vector<huxerui::agentkit::SkillSummary>> ListSkills();
+  bool CanUseImages() const;
+  std::shared_ptr<Attachments> Images() const { return images_; }
+  bool CanLaunchMcp() const;
+  bool CanGrantMcp() const;
+  std::vector<McpServer> McpServers() const;
+  void AddMcp(McpGrant grant);
+  void UpdateMcp(std::string id, McpAction action);
+  huxerui::State<std::optional<huxerui::agentkit::ErrorCode>> mcp_error{std::nullopt};
+  void OpenFolder(std::string path);
+  huxerui::agentkit::Async<EditReview> ReadReview(huxerui::agentkit::ArtifactRef ref);
+  huxerui::agentkit::Async<void> PrepareReview(huxerui::agentkit::ArtifactRef ref,
+                                             std::optional<std::string> replacement);
+  std::optional<FolderStatus> Folder() const;
+  void SetFolderRead(FolderStatus expected, bool allow);
+  void ForgetFolder(FolderStatus expected);
+  huxerui::State<bool> folder_unavailable{false};
+  void Open(huxerui::agentkit::SessionId session);
+  void LoadMore();
+  void TestConnection(ModelVersion model, std::string key);
+  void CancelTest();
+  huxerui::State<bool> testing{false};
+  huxerui::State<bool> side_chat_needs_restart{false};
+  void SaveModel(ModelVersion model, std::string key);
+  void SetModelEnabled(huxerui::agentkit::ModelId id, bool enabled);
+  void DeleteModel(huxerui::agentkit::ModelId id);
+  bool Disabled(const huxerui::agentkit::ModelId& id) const;
+  bool MissingSelection() const;
+  std::optional<ModelVersion> MissingKey() const;
+  std::optional<ModelVersion> RejectedKey() const;
+  bool UseTemporaryKey(const huxerui::agentkit::ModelProviderRef& ref, std::string key);
+  void SelectModel(huxerui::agentkit::ModelId id, bool for_session);
+  void SelectOnce(std::optional<huxerui::agentkit::ModelProviderRef> ref);
+  bool HasOverride() const;
+  void SetPreference(std::string key, std::string value);
+  std::string Preference(const std::string& key) const;
+  std::vector<ModelVersion> Models(bool include_disabled = false) const;
+  std::string Describe(const huxerui::agentkit::ModelProviderRef& ref) const;
+  huxerui::State<huxerui::agentkit::UserRunOptions> next{huxerui::agentkit::UserRunOptions{}};
+  huxerui::State<ModelNotice> notice{ModelNotice::None};
+  huxerui::agentkit::ModelCapabilities tested_capabilities{};
+  huxerui::agentkit::ErrorCode test_error{};
+  huxerui::State<int> settings_revision{0};
+  void Update(const huxerui::agentkit::SessionSummary& session, huxerui::agentkit::SessionMetadataChange change);
+  /// Consume native requests while draining outstanding work, then reissue close once.
+  bool RequestClose(std::function<void()> finish);
+
+  huxerui::State<Phase> phase{Phase::Idle};
+  huxerui::State<std::optional<huxerui::agentkit::AgentError>> error{std::nullopt};
+  huxerui::State<std::string> model_label{""};
+  huxerui::State<std::shared_ptr<huxerui::agentkit::Conversation>> conversation{std::shared_ptr<huxerui::agentkit::Conversation>{}};
+  huxerui::State<huxerui::agentkit::SessionId> active{huxerui::agentkit::SessionId{}};
+  using Rows = std::vector<huxerui::agentkit::SessionSummary>;
+  bool Collaborative() const;
+  Rows Recipients() const;
+  void Share(huxerui::agentkit::SessionId to, std::string text, huxerui::agentkit::Duration duration);
+  void WithdrawRequest(huxerui::agentkit::CollaborationMessageId id);
+  void DecideRequest(huxerui::agentkit::CollaborationMessageId id, bool accept);
+  huxerui::agentkit::Async<huxerui::agentkit::CollaborationRecord> ReadRequest(huxerui::agentkit::CollaborationMessageId id);
+  huxerui::State<Rows> sessions{Rows{}};
+  huxerui::State<bool> has_more{false};
+  huxerui::State<bool> busy{false};
+
+private:
+  using Chat = std::shared_ptr<huxerui::agentkit::Conversation>;
+
+  huxerui::agentkit::AgentResult<void> RegisterPresets();
+  bool CanUseModel(const Preset& p) const;
+  std::map<huxerui::agentkit::AgentId, Preset> presets_;
+  std::set<huxerui::agentkit::AgentId> registered_presets_;
+  std::optional<huxerui::agentkit::AgentId> current_preset_;
+  huxerui::agentkit::Async<void> StartAsync();
+  huxerui::agentkit::Async<Chat> RestoreAsync();
+  huxerui::agentkit::Async<Chat> CreateConversationAsync(
+      std::optional<huxerui::agentkit::WorkspaceId> folder = {}, std::optional<huxerui::agentkit::AgentId> agent = {});
+  huxerui::agentkit::Async<Chat> OpenAsync(huxerui::agentkit::SessionId session);
+  huxerui::agentkit::Async<void> ObserveDirectoryAsync();
+  void RefreshDirectory();
+  huxerui::Task<void> RefreshDirectoryAsync();
+  huxerui::agentkit::AgentResult<huxerui::agentkit::ModelRegistration> Configured(const ModelVersion& model);
+  huxerui::agentkit::Async<void> PublishAsync(ModelVersion model, std::string key);
+  huxerui::agentkit::Async<void> DeleteModelAsync(huxerui::agentkit::ModelId id);
+  void RefreshSelection();
+  void BindSideChat(const huxerui::agentkit::ModelId& model);
+  void StoreSetting(std::string key, std::string value, bool session);
+  void Switch(std::optional<huxerui::agentkit::SessionId> session);
+  void FinishOperation();
+  huxerui::Task<void> ReleaseAsync();
+  huxerui::Task<void> CloseAsync();
+
+  std::stop_source probe_;
+  huxerui::TaskScope tasks_;
+  HostOptions options_;
+  std::shared_ptr<huxerui::agentkit::AgentRuntime> runtime_;
+  std::shared_ptr<Profile> profile_;
+  std::shared_ptr<WorkspaceAccess> folders_;
+  std::shared_ptr<McpDirectory> mcp_;
+  std::shared_ptr<Attachments> images_;
+  std::shared_ptr<Exchange> exchange_;
+  void ChangeRequest(huxerui::agentkit::Async<void> operation);
+  bool McpCapable(const huxerui::agentkit::ModelProviderRef& model) const;
+  void ChangeMcp(huxerui::agentkit::Async<void> operation);
+  std::map<std::string, std::string> temporary_keys_;
+  std::set<std::string> inaccessible_keys_;
+  std::set<huxerui::agentkit::ModelId> side_chat_models_;
+  std::map<std::string, std::string> transient_preferences_;
+  struct Override {
+    huxerui::agentkit::ModelProviderRef ref;
+    std::optional<huxerui::agentkit::Subscription> subscription;
+  };
+  std::map<huxerui::agentkit::SessionId, Override> overrides_;
+  std::optional<huxerui::agentkit::Subscription> directory_;
+  std::optional<huxerui::agentkit::SessionId> pending_open_;
+  std::size_t directory_limit_ = 50;
+  bool refreshing_ = false;
+  bool dirty_ = false;
+  std::function<void()> finish_close_;
+};
+
+} // namespace ariamist

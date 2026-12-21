@@ -1,0 +1,19 @@
+#pragma once
+
+#include "workspace/access.h"
+#include "workspace/arguments.h"
+
+namespace ariamist::desktop {
+inline constexpr std::size_t limit = 64 * 1024;
+std::string Digest(std::string_view text);
+std::optional<Directory> InspectDirectory(std::string path);
+std::optional<FileSnapshot> InspectFile(Directory directory, std::string path, std::stop_token stop);
+huxerui::agentkit::AgentResult<std::string> Replace(Directory directory, Replacement patch, std::stop_token stop);
+bool Absent(Directory directory, std::string name);
+huxerui::agentkit::AgentResult<std::string> RunCommand(Directory directory, CommandPlan plan, std::stop_token stop);
+
+// Count each entry against the budget, even if hidden or ineligible for reading.
+enum class Kind { Skip, Directory, File };
+using Visitor = std::function<bool(std::string_view, Kind)>;
+bool Visit(const Directory& directory, const std::string& path, const Visitor& visitor);
+} // namespace ariamist::desktop

@@ -1,0 +1,252 @@
+"""Verify file access through the actual tool loop and inspect what reaches the model."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import closing
+
+if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    sys.exit(77)
+
+token = secrets.token_hex(32)
+paths = {"valid": "docs/example.txt", "outside": "../outside.txt", "symlink": "escape.txt"}
+calls = {name: ("read_file", {"path": path}) for name, path in paths.items()}
+calls["search"] = ("search_files", {"query": "green"})
+for action in ("deny", "cancel", "approve", "conflict", "crash"):
+    calls[action] = ("edit_file", {"path": "docs/edit.txt", "old_text": "green", "new_text": "violet"})
+calls["code"] = ("edit_file", {"path": "docs/source.cpp", "old_text": "red", "new_text": "blue"})
+calls["report"] = ("edit_file", {"path": "docs/report.csv", "old_text": "red", "new_text": "blue"})
+calls["undo"] = ("revert_edit", {"path": "docs/edit.txt"})
+calls["unknown-command"] = ("run_command", {"command": "unknown", "path": "marker"})
+calls["outside-command"] = ("run_command", {"command": "mkdir", "path": "../marker"})
+calls["deny-command"] = calls["make"] = ("run_command", {"command": "mkdir", "path": "marker"})
+calls["count"] = ("run_command", {"command": "wc_lines", "path": "docs/lines.txt"})
+calls["before"] = calls["after"] = ("read_file", {"path": "docs/edit.txt"})
+calls["external"] = ("", {"action": "reviewed"})
+external_methods = []
+calls["use-skill"] = ("agentkit_read_skill", {})
+prompts = set(calls) | {"ordinary", "revoked", "unsupported", "stale-skill", "revoked-skill"}
+turns = []
+errors = []
+
+
+def event(delta, finish=None):
+    data = {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+    return ("data: " + json.dumps(data) + "\n\n").encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        try:
+            if self.path == "/v1/external":
+                assert not self.headers.get("Authorization")
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                external_methods.append(body["method"])
+                assert body["method"] == "tools/list"
+                tool = {"name": "sample", "description": "external operation", "inputSchema": {"type": "object"}}
+                response = json.dumps({"jsonrpc": "2.0", "id": body["id"],
+                                       "result": {"resultType": "complete", "tools": [tool]}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(response)))
+                self.end_headers()
+                self.wfile.write(response)
+                return
+            assert self.path == "/v1/chat/completions"
+            assert self.headers.get("Authorization") == "Bearer " + token
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            body = json.loads(data)
+            messages = body["messages"]
+            prompt = next(m["content"] for m in reversed(messages)
+                          if m["role"] == "user" and m["content"] in prompts)
+            result = messages[-1]["role"] == "tool"
+            tools = [item["function"]["name"] for item in body.get("tools", [])]
+            turns.append((prompt, result, tools))
+            assert b"workspace-outside" not in data
+            if prompt not in calls:
+                assert b"workspace-alpha" not in data
+            assert b"unselected-guidance" not in data
+            expected = ["read_file", "search_files", "edit_file", "revert_edit", "run_command"] if prompt in calls else []
+            if prompt == "use-skill":
+                expected.append("agentkit_read_skill")
+                line = next(line for m in messages if m["role"] == "system"
+                            for line in m["content"].splitlines() if "selected-markdown" in line)
+                ref = json.loads(line)["ref"]
+                assert ref["source"] == "workspace.skills" and ref["id"] == "format" and int(ref["version"])
+                calls[prompt][1].update(ref, path="references/sample.md")
+                assert (b"skill-reference" in data) == result
+            else:
+                assert b"selected-markdown" not in data
+            if prompt == "external":
+                alias = next(item["function"]["name"] for item in body["tools"]
+                             if item["function"]["description"] == "external operation")
+                calls[prompt] = (alias, calls[prompt][1])
+                expected.append(alias)
+            assert sorted(tools) == sorted(expected)
+            if prompt in calls and not result:
+                name, arguments = calls[prompt]
+                call = {"index": 0, "id": "call_" + prompt, "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(arguments)}}
+                response = event({"role": "assistant", "tool_calls": [call]}) + event({}, "tool_calls")
+            else:
+                if result:
+                    assert messages[-1]["tool_call_id"] == "call_" + prompt
+                    assert ("workspace-alpha" in messages[-1]["content"]) == (prompt == "valid")
+                    if prompt in ("before", "after"):
+                        expected_color = "green" if prompt == "before" else "violet"
+                        assert "color: " + expected_color in messages[-1]["content"]
+                    if prompt == "search":
+                        assert "docs/edit.txt:1" in messages[-1]["content"] and "escape.txt" not in messages[-1]["content"]
+                    if prompt == "count":
+                        assert json.loads(messages[-1]["content"])["output"] == "2"
+                    if prompt == "approve":
+                        calls["undo"][1]["call_id"] = json.loads(messages[-1]["content"])["call_id"]
+                response = event({"content": "OK"}) + event({}, "stop")
+            response += b"data: [DONE]\n\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+        except Exception as error:
+            errors.append((type(error).__name__, error.__traceback__.tb_lineno))
+            self.send_error(400)
+
+
+with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    root = Path(temp, "A")
+    (root / "docs").mkdir(parents=True)
+    (root / "docs/example.txt").write_text("workspace-alpha")
+    (root / "docs/edit.txt").write_text("color: green")
+    (root / "docs/lines.txt").write_text("a\nb\n")
+    outside = Path(temp, "outside.txt")
+    outside.write_text("workspace-outside")
+    refs = root / "skills/format/references"
+    refs.mkdir(parents=True)
+    (refs.parent / "SKILL.md").write_text("# selected-markdown")
+    (refs / "sample.md").write_text("old reference")
+    (refs / "escape.md").symlink_to(outside)
+    (root / "skills/unselected").mkdir()
+    (root / "skills/unselected/SKILL.md").write_text("unselected-guidance")
+    (root / "skills/link").symlink_to(refs.parent)
+    (root / "escape.txt").symlink_to(outside)
+    (root / "link").symlink_to(temp)
+    (root / "hard.txt").hardlink_to(outside)
+    (root / ".env").write_text("hidden")
+    (root / "invalid").write_bytes(b"\xff")
+    (root / "binary").write_bytes(b"abc\0")
+    (root / "limit").write_bytes(b"a" * 65536)
+    (root / "oversize").write_bytes(b"a" * 65537)
+    os.mkfifo(root / "pipe")
+
+    original = Path(temp, "test.sqlite3")
+    crash = Path(temp, "crash.sqlite3")
+    unknown = Path(temp, "unknown.sqlite3")
+
+    def run(mode, folder, profile=original):
+        env = dict(os.environ, ARIAMIST_TEST_TOKEN=token, ARIAMIST_TEST_MODE=mode,
+                   ARIAMIST_TEST_URL=f"http://127.0.0.1:{server.server_port}/v1",
+                   ARIAMIST_TEST_FOLDER=str(folder), ARIAMIST_TEST_PROFILE=str(profile),
+                   ARIAMIST_MODEL="", ARIAMIST_BASE_URL="", ARIAMIST_API_KEY="",
+                   no_proxy="127.0.0.1", NO_PROXY="127.0.0.1", XDG_DATA_HOME=temp)
+        if mode == "crash":
+            with subprocess.Popen([sys.argv[1], "protocols"], env=env, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL) as proc:
+                try:
+                    deadline = time.monotonic() + 10
+                    with closing(sqlite3.connect(profile)) as observer:
+                        while observer.execute("SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit'").fetchone() != (3,):
+                            if proc.poll() is not None or time.monotonic() > deadline:
+                                raise RuntimeError(f"Missed receipt, turns={turns}, errors={errors}")
+                            time.sleep(0.01)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                assert proc.wait(timeout=5) != 0
+            return
+        proc = subprocess.run([sys.argv[1], "protocols"], env=env, capture_output=True, timeout=20)
+        output = proc.stdout + proc.stderr
+        assert token.encode() not in output
+        if proc.returncode or errors:
+            print(output[-1200:].decode(errors="replace"))
+            raise RuntimeError(f"{mode}, status={proc.returncode}, turns={turns}, errors={errors}")
+
+    if sys.argv[2:] == ["review"]:
+        (root / "docs/source.cpp").write_text('auto color = "red";')
+        (root / "docs/report.csv").write_text("color,count\nred,2")
+        run("review", root)
+        assert (root / "docs/edit.txt").read_text() == "color: blue"
+        run("review-restored", root)
+        assert (root / "docs/edit.txt").read_text() == "external"
+        assert (root / "docs/source.cpp").read_text() == 'auto color = "blue";'
+        assert (root / "docs/report.csv").read_text() == "color,count\nblue,2"
+        assert [(prompt, result) for prompt, result, _ in turns] == [
+            (prompt, result) for prompt in ("approve", "code", "report") for result in (False, True)]
+        server.shutdown()
+        thread.join()
+        sys.exit(0)
+
+    run("folder", root)
+    with sqlite3.connect(Path(temp, "test.sqlite3")) as db:
+        assert db.execute("SELECT removed,inserted FROM ariamist_file_receipts WHERE operation='edit' ORDER BY rowid").fetchall() == [
+            ("green", "violet"), ("violet", "green")]
+    assert (root / "docs/edit.txt").read_text() == "external"
+    assert not list(root.rglob(".ariamist-*"))
+    assert (root / "marker").is_dir() and not Path(temp, "marker").exists()
+    # Hold the AgentKit commit after the host has durably recorded the replacement.
+    with closing(sqlite3.connect(original)) as db, closing(sqlite3.connect(crash)) as copy:
+        db.backup(copy)
+        copy.executescript("""
+            CREATE TRIGGER pause_result BEFORE INSERT ON agentkit_store_commits
+            WHEN (SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit') = 3 BEGIN
+                SELECT (WITH RECURSIVE delay(n) AS (
+                    VALUES(0) UNION ALL SELECT n+1 FROM delay WHERE n<100000000
+                ) SELECT max(n) FROM delay);
+            END;
+        """)
+    target = root / "docs/edit.txt"
+    target.write_text("color: green")
+    run("crash", root, crash)
+    assert target.read_text() == "color: violet"
+    modified = target.stat()
+    with closing(sqlite3.connect(crash)) as db, closing(sqlite3.connect(unknown)) as copy:
+        db.execute("DROP TRIGGER pause_result")
+        db.backup(copy)
+        copy.execute("DELETE FROM ariamist_file_receipts WHERE rowid=(SELECT max(rowid) FROM ariamist_file_receipts)")
+        copy.commit()
+    run("verified", root, crash)
+    run("unknown", root, unknown)
+    assert target.stat().st_ino == modified.st_ino and target.stat().st_ctime_ns == modified.st_ctime_ns
+    run("unsupported", root)
+    moved = root.rename(Path(temp, "moved"))
+    root.mkdir()
+    run("moved", moved)
+    with closing(sqlite3.connect(original)) as db:
+        assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (4,)
+    run("forgotten", moved)
+    with closing(sqlite3.connect(original)) as db:
+        assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (0,)
+    assert "tools/list" in external_methods and "tools/call" not in external_methods
+    assert [(prompt, result) for prompt, result, _ in turns] == [
+        ("ordinary", False), ("use-skill", False), ("use-skill", True), ("valid", False), ("valid", True),
+        ("outside", False), ("outside", True), ("symlink", False), ("symlink", True),
+        ("search", False), ("search", True), ("deny", False), ("deny", True), ("cancel", False),
+        ("before", False), ("before", True), ("approve", False), ("approve", True),
+        ("after", False), ("after", True), ("external", False), ("external", True), ("undo", False), ("undo", True),
+        ("conflict", False), ("conflict", True), ("unknown-command", False), ("unknown-command", True),
+        ("outside-command", False), ("outside-command", True), ("deny-command", False), ("deny-command", True),
+        ("make", False), ("make", True), ("count", False), ("count", True), ("revoked", False), ("crash", False), ("unsupported", False)]
+    server.shutdown()
+    thread.join()

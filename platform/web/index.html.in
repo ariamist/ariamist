@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="icon" type="image/svg+xml" href="./@HUXERUI_WEB_FAVICON_FILE@">
+  <link rel="apple-touch-icon" href="./@HUXERUI_WEB_APPLE_TOUCH_ICON_FILE@">
+  <title>ariamist</title>
+  <style>
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+    }
+
+    #huxerui-root {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="huxerui-root"></div>
+  <script type="module">
+    import createHuxerUIApp from "./@HUXERUI_WEB_MODULE_FILE@";
+
+    const root = document.querySelector("#huxerui-root");
+    const chinese = navigator.language.startsWith("zh");
+    const storageKey = "@HUXERUI_WEB_STORAGE_KEY@";
+    // IDBFS restores a page-local copy. Acquire the writer lock before mounting
+    // so a second tab cannot restore and later overwrite an older snapshot.
+    try {
+      await navigator.locks.request(storageKey, {ifAvailable: true}, async lock => {
+        if (!lock) {
+          root.textContent = chinese ? "请关闭另一个 Ariamist 标签页后刷新。" :
+              "Close the other Ariamist tab and reload.";
+          return;
+        }
+        const module = await createHuxerUIApp({huxeruiStorageKey: storageKey});
+        if (!module.huxerUIFileSystem?.ready) throw new Error("Storage unavailable");
+        await document.fonts.ready;
+        const session = module.mountHuxerUI("#huxerui-root");
+        if (!session) throw new Error("Could not mount the application");
+        await new Promise(resolve => window.addEventListener("pagehide", resolve, {once: true}));
+      });
+    } catch {
+      root.textContent = chinese ? "无法启动。请检查 HTTPS、浏览器存储权限及可用空间，然后刷新。" :
+          "Could not start. Check HTTPS, browser storage permissions and free space, then reload.";
+    }
+    window.addEventListener("pageshow", event => {
+      if (event.persisted) location.reload();
+    });
+  </script>
+</body>
+</html>

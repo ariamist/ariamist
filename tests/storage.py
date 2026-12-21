@@ -1,0 +1,143 @@
+"""Exercise separate app processes against a temporary profile."""
+import os
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import closing
+from pathlib import Path
+
+executable, scenario = sys.argv[1:]
+
+
+def run(mode, path):
+    return subprocess.check_output([executable, mode, str(path)], text=True, timeout=10).strip()
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    db = root / "profile.sqlite3"
+    if scenario == "restart":
+        first = run("write", db)
+        assert first and first == run("read", db) == run("read", db)
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT count(*) FROM ariamist_models").fetchone() == (1,)
+            assert conn.execute("SELECT value FROM ariamist_settings WHERE key='last_session'").fetchone() == (first,)
+    elif scenario == "locale":
+        run("locale", db)
+        run("localized", db)
+    elif scenario == "models":
+        token = secrets.token_hex(32)
+        os.environ["ARIAMIST_TEST_TOKEN"] = token
+        output = run("configure", db)
+        output += run("configured", db)
+        del os.environ["ARIAMIST_TEST_TOKEN"]
+        assert token not in output
+        assert all(token.encode() not in path.read_bytes() for path in root.iterdir() if path.is_file())
+    elif scenario == "side-chat":
+        archived = run("side-chat", db)
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE ariamist_settings SET value=? WHERE key='last_session'", (archived,))
+        run("after-side-chat", db)
+        assert all(b"temporary followup" not in path.read_bytes() for path in root.iterdir() if path.is_file())
+    elif scenario == "recovery":
+        for mode in ("limited", "timeout", "partial"):
+            run(mode, root / (mode + ".sqlite3"))
+    elif scenario == "retry-input":
+        run("retry-input", db)
+        run("retried", db)
+    elif scenario == "metadata":
+        archived = run("archive", db)
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE ariamist_settings SET value=? WHERE key='last_session'", (archived,))
+        run("unarchive", db)
+        run("deleted", db)
+    elif scenario == "store":
+        run("store", db)
+    elif scenario == "interrupted":
+        run("store", db)
+        # Hold the real CommitAsync transaction between receipt insertion and revision publication.
+        # Force uncommitted dirty pages into the WAL so the parent observes a write before killing it.
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+            conn.executescript("""
+                CREATE TABLE spill (data BLOB);
+                CREATE TRIGGER interrupt AFTER INSERT ON agentkit_store_commits
+                WHEN NEW.commit_id = 'interrupted' BEGIN
+                    INSERT INTO spill VALUES(zeroblob(8388608));
+                    SELECT (WITH RECURSIVE delay(n) AS (
+                        VALUES(0) UNION ALL SELECT n+1 FROM delay WHERE n<100000000
+                    ) SELECT max(n) FROM delay);
+                END;
+            """)
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        wal = Path(str(db) + "-wal")
+        with subprocess.Popen([executable, "interrupt", str(db)]) as writer:
+            try:
+                deadline = time.monotonic() + 8
+                while not wal.exists() or wal.stat().st_size < 1048576:
+                    if writer.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError("Failed to observe uncommitted WAL frames")
+                    time.sleep(0.005)
+                with closing(sqlite3.connect(db)) as reader:
+                    assert reader.execute("SELECT revision FROM agentkit_store_meta").fetchone() == (1,)
+                    assert reader.execute("SELECT record_key FROM agentkit_store_records ORDER BY record_key").fetchall() == [("a",), ("b",)]
+            finally:
+                if writer.poll() is None:
+                    writer.kill()
+            assert writer.wait(timeout=5) != 0
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert conn.execute("SELECT commit_id FROM agentkit_store_commits").fetchall() == [("initial",)]
+            assert not conn.execute("SELECT 1 FROM spill").fetchall()
+        run("store", db)
+    elif scenario == "upgrade":
+        session = run("write", db)
+        # Recreate the phase-one profile before additive attachment and edit tables.
+        additions = ("ariamist_images", "ariamist_image_models", "ariamist_file_receipts")
+        with closing(sqlite3.connect(db)) as conn, conn:
+            for table in additions:
+                conn.execute(f"DROP TABLE {table}")
+            conn.executemany("INSERT OR REPLACE INTO ariamist_settings VALUES (?,?)",
+                             [("appearance", "light"), ("language", "zh")])
+            conn.execute("PRAGMA user_version=0")  # Deliberate schema/version mismatch.
+        run("invalid", db)
+        backup, = root.glob("*.bak")
+        db.rename(root / "failed.sqlite3")
+        assert not list(root.glob("profile.sqlite3-*"))
+        shutil.copyfile(backup, db)
+        with closing(sqlite3.connect(db)) as conn, conn:
+            assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert conn.execute("PRAGMA user_version").fetchone() == (0,)
+            # Only this generated fixture is known to have a v1 schema.
+            conn.execute("PRAGMA user_version=1")
+        assert session == run("read", db) == run("read", db)
+        with closing(sqlite3.connect(db)) as conn:
+            settings = dict(conn.execute("SELECT key,value FROM ariamist_settings"))
+            assert settings["last_session"] == session and settings["default_model"] == "ariamist.echo"
+            assert settings["language"] == "zh" and settings["appearance"] == "light"
+            assert set(additions) <= {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    elif scenario == "migration":
+        with sqlite3.connect(db) as conn:
+            conn.execute("CREATE TABLE ariamist_models (legacy INTEGER)")
+            conn.execute("INSERT INTO ariamist_models VALUES (42)")
+        run("invalid", db)
+        backup, = root.glob("*.bak")
+        for file in (db, backup):
+            with sqlite3.connect(file) as conn:
+                assert conn.execute("PRAGMA user_version").fetchone() == (0,)
+                assert conn.execute("SELECT * FROM ariamist_models").fetchone() == (42,)
+                assert not conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'agentkit_%'").fetchall()
+        with sqlite3.connect(db) as conn:
+            conn.execute("ALTER TABLE ariamist_models RENAME TO legacy")
+        run("write", db)
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+            assert conn.execute("SELECT * FROM legacy").fetchone() == (42,)
+        damaged = root / "damaged.sqlite3"
+        damaged.write_bytes(b"malformed database")
+        run("invalid", damaged)
+        assert damaged.read_bytes() == b"malformed database"
