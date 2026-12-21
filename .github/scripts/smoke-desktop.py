@@ -51,7 +51,7 @@ def installed(package, env, root):
     if env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise RuntimeError("Run Windows and macOS installer checks on a fresh hosted runner")
     if sys.platform == "win32":
-        executable = Path(env["ProgramFiles"]) / "ariamist/ariamist.exe"
+        executable = Path(env["PROGRAMFILES"]) / "ariamist/ariamist.exe"
         data = Path(env["LOCALAPPDATA"]) / "ariamist/data"
         if executable.parent.exists() or data.exists() or not package.match("*-Setup-*.exe"):
             raise RuntimeError("Expected a fresh Windows installation and one WiX bundle")
