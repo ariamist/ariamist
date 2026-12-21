@@ -57,7 +57,7 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 
 | Runner | Work |
 | --- | --- |
-| Ubuntu 24.04 · Linux | Build once with Clang 20, clang-scan-deps and Ninja. Run CTest, create deb and RPM from the same installation tree, inspect both and run each extracted app twice on Ubuntu. |
+| Ubuntu 24.04 · Linux | Build once with Clang 20, libc++, clang-scan-deps and Ninja. Run CTest, create deb and RPM from the same installation tree, inspect both and run each extracted app twice on Ubuntu. |
 | Windows 2022 | Build MSVC modules, run shared tests and check WiX installation, repair and restart. |
 | macOS 15 | Build the app and DMG, run shared tests and check startup from a copied app bundle. |
 | Ubuntu 24.04 · Web | Build Wasm, extract the deployment archive and exercise Chromium storage, Echo and MCP. |

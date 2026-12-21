@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.target }} · Release · C++ modules
+    name: ${{ matrix.target }} · Release
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -48,9 +48,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build
           if [[ "$TARGET" == linux ]]; then
-            sudo apt-get install -y clang-20 clang-tools-20 libgtk-4-dev libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq rpm rpm2cpio cpio
+            sudo apt-get install -y clang-20 clang-tools-20 libc++-20-dev libc++abi-20-dev libgtk-4-dev libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq rpm rpm2cpio cpio
             echo CC=clang-20 >> "$GITHUB_ENV"
             echo CXX=clang++-20 >> "$GITHUB_ENV"
+            echo CXXFLAGS=-stdlib=libc++ >> "$GITHUB_ENV"
           fi
       - name: Install the Linux packaging tool used by HuxerUI
         if: matrix.target == 'linux'
