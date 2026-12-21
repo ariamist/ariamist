@@ -5,7 +5,7 @@
 ## 工作入口
 
 - 开始修改前运行 `git status --short`，保留用户已有改动和未跟踪文件。未经明确要求，不提交、不打标签、不推送，不执行会丢失工作区内容的 Git 操作。
-- 从 `README.md` 了解构建与运行方式，从 `docs/development-plan.md` 确认阶段目标。只改当前任务涉及的内容，行为或构建方式变化时同步更新文档。
+- 从 `README.md` 快速开始，构建与测试详见 `docs/build.md`，从 `docs/development-plan.md` 确认阶段目标。只改当前任务涉及的内容，行为或构建方式变化时同步更新文档。
 - 构建与依赖见 `CMakeLists.txt`、`HuxerUIProject.cmake` 和 `cmake/Dependencies.cmake`。应用与界面见 `src/application.cpp`、`src/app.cpp` 和 `src/ui/`，运行时装配见 `src/agent/`，工作区权限与工具见 `src/workspace/`，MCP 连接见 `src/mcp/` 和 `platform/linux/mcp.cpp`，桌面更新见 `src/updates/`，离线发布工具见 `tools/release/`，模型配置与持久化见 `src/config/`、`src/storage/`，平台入口和打包配置见 `platform/<os>/`。
 - HuxerUI 开发按需查阅 `.agents/skills/huxerui-app-development/`。API 以本次构建实际解析版本的公开接口为准。
 
@@ -43,7 +43,7 @@ huxerui build linux
 git diff --check
 ```
 
-- 离线测试按 `README.md` 启用 `ARIAMIST_BUILD_TESTS=ON` 并运行 CTest，不使用开发机真实凭据。
+- 离线测试按 `docs/build.md` 启用 `ARIAMIST_BUILD_TESTS=ON` 并运行 CTest，不使用开发机真实凭据。
 - 模块接口或构建逻辑变化时，验证模块构建和头文件兼容路径，结束后恢复原构建选项。检查未跟踪的新文件，`git diff --check` 不覆盖它们。
 - 涉及 GUI 时运行 `huxerui run linux`，检查首屏和受影响的交互。报告已执行的验证、失败原因和未验证的平台，不把编译通过当作运行验证。
 - 本文件是仓库协作规则的唯一来源。`CLAUDE.md` 通过 `@AGENTS.md` 引用。目录、构建方式或阶段规范变化时同步维护，保持在 150 行、6,000 字符以内。

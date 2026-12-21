@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 500" preserveAspectRatio="none" fill="none">
+  <defs>
+    <linearGradient id="light">
+      <stop stop-color="#287dff" stop-opacity=".12"/>
+      <stop offset=".54" stop-color="#147bf6" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#00b59a" stop-opacity=".5"/>
+    </linearGradient>
+    <path id="arc" stroke="url(#light)" d="M-60 360C390 620 594 450 819 293S1184 36 1510 170"/>
+    <g id="lines">
+      <use href="#arc"/>
+      <use href="#arc" transform="translate(0 5)"/>
+      <use href="#arc" transform="translate(0 10)"/>
+      <use href="#arc" transform="translate(0 15)"/>
+      <use href="#arc" transform="translate(0 20)"/>
+    </g>
+  </defs>
+  <g opacity=".56">
+    <use href="#lines"/>
+    <use href="#lines" transform="translate(0 25)"/>
+    <use href="#lines" transform="translate(0 50)"/>
+    <use href="#lines" transform="translate(0 75)"/>
+    <use href="#lines" transform="translate(0 100)"/>
+    <use href="#lines" transform="translate(0 125)"/>
+  </g>
+  <path d="M-10 430C588 251 933 698 1450 139V500H-10Z" fill="#fff" opacity=".48"/>
+</svg>

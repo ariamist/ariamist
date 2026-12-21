@@ -2,7 +2,7 @@
 
 Ariamist 的首个交付目标是让用户在 Linux 上配置模型、管理多个会话，并在重启后继续对话。之后依次交付受审批的工具调用、多 Agent 协作与产物审阅，再完成六端发布验证。
 
-**当前进度**　Linux 本机已验证多会话工作台、模型版本、连接测试、密钥补录和本地真实模型对话。已验证工作区审批、MCP 授权恢复、技能版本、旁聊隔离与图片收发。已完成 Linux 启动异常恢复、角色委派、跨会话协作和版本审阅验收。阶段 4 已在 Linux 桌面、Chromium 和 Android 模拟器运行。各端构建、安装、升级记录和未验收项见[交付矩阵](release-matrix.md)。六端工作流已添加，远程执行待验证。只有开发任务和对应验收均完成，才勾选该项。
+**当前进度**　Linux 本机已验证多会话工作台、模型版本、连接测试、密钥补录和本地真实模型对话。已验证工作区审批、MCP 授权恢复、技能版本、旁聊隔离与图片收发。已完成 Linux 启动异常恢复、角色委派、跨会话协作和版本审阅验收。阶段 4 已在 Linux 桌面、Chromium 和 Android 模拟器运行。各端构建、安装、升级记录和未验收项见[交付矩阵](release-matrix.md)。六端工作流已启用，参见[运行记录](https://github.com/ariamist/ariamist/actions/workflows/linux.yml)。只有开发任务和对应验收均完成，才勾选该项。
 
 | 阶段 | 进入条件 | 交付结果 | 主要验证方式 |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ Ariamist 的首个交付目标是让用户在 Linux 上配置模型、管理多�
 - **尚未验证**　Windows、macOS、iOS 的构建和运行，Android 实机、远程 CI 与外部服务的多轮对话和工具调用。
 - **当前限制**　原生端使用 SQLite，Web 使用 IndexedDB，密钥仅在本次页面有效。桌面工作区会话可授权已保存的 Chat Completions 模型读取和搜索文件。修改、回滚、创建目录和统计换行数需要逐次审批。其他会话默认不开放工具。MCP 需另行按会话、模型版本和工具授权。新添加的模型在重启后启用旁聊。系统密钥库实测覆盖 Linux Secret Service 和 Android 模拟器。
 
-后续按 [协作规范](../AGENTS.md) 和 [构建说明](../README.md) 执行。业务优先使用命名模块，UI 受代码生成限制时保留普通 `.cpp`，仍可导入业务模块。当前业务模块包括 `ariamist.agent`、`ariamist.config`、`ariamist.storage`、[`ariamist.workspace`](../src/workspace/access.cppm)、[`ariamist.mcp`](../src/mcp/connection.cppm) 和桌面端的 [`ariamist.updates`](../src/updates/updates.cppm)。
+后续按 [协作规范](../AGENTS.md) 和 [构建说明](build.md) 执行。业务优先使用命名模块，UI 受代码生成限制时保留普通 `.cpp`，仍可导入业务模块。当前业务模块包括 `ariamist.agent`、`ariamist.config`、`ariamist.storage`、[`ariamist.workspace`](../src/workspace/access.cppm)、[`ariamist.mcp`](../src/mcp/connection.cppm) 和桌面端的 [`ariamist.updates`](../src/updates/updates.cppm)。
 
 | 位置 | 责任 | 约束 |
 | --- | --- | --- |
@@ -295,10 +295,10 @@ Linux 本地另以显式开启的 `live-probe` 完成一次外部 HTTPS Chat Com
 ### 4.0 构建与持续集成
 
 - [ ] 将 Linux CI 扩展为 GitHub Actions 矩阵，依次接入 Windows、macOS、Web、Android 和 iOS。记录 SDK、AgentKit 提交、编译器、生成器、架构和实际模块开关。
-- [ ] 对支持模块的桌面工具链验证模块构建，Linux 保留头文件兼容任务。缺少模块扫描的工具链使用同一份业务实现，并保持 C++23。共享测试在可执行的宿主运行，跨编译目标另做启动与交互验收。
+- [ ] 对支持模块的桌面工具链验证模块构建，Ubuntu 使用头文件兼容路径，Fedora 模块回归在本地执行。缺少模块扫描的工具链使用同一份业务实现，并保持 C++23。共享测试在可执行的宿主运行，跨编译目标另做启动与交互验收。
 - [ ] 验证 Release 构建。随构建产物保留框架和社区库的实际提交清单与补丁。上游更新后运行存储迁移、模型版本恢复、工具审批和 UI 回归。
 
-[九项构建任务](../.github/workflows/linux.yml) 已配置。Linux、Web、Android 在本机生成构建和依赖报告。Fedora Debug 的模块与头文件构建、Fedora Release 模块构建均通过 36 项测试。Ubuntu Release 头文件构建此前通过 35 项测试。Ubuntu 的 GCC 14.2 导入多个模块时存在声明冲突。Chromium 自动化从压缩包解出的静态文件启动，覆盖 Echo、刷新、多标签互斥、MCP 发现、跳转拦截、存储拒绝和配额耗尽后的恢复。Windows、macOS、iOS 及远程矩阵仍需原生执行记录。
+[六项 Release 构建任务](../.github/workflows/linux.yml) 已配置。Linux、Web、Android 在本机生成构建和依赖报告。Fedora Debug 的模块与头文件构建、Fedora Release 模块构建均通过 36 项测试。Ubuntu Release 头文件构建此前通过 35 项测试。Ubuntu 的 GCC 14.2 导入多个模块时存在声明冲突。Chromium 自动化从压缩包解出的静态文件启动，覆盖 Echo、刷新、多标签互斥、MCP 发现、跳转拦截、存储拒绝和配额耗尽后的恢复。Windows、macOS、iOS 及远程矩阵仍需原生执行记录。
 
 **验收**：从干净检出和空缓存构建各目标，不依赖开发机绝对路径或真实模型凭据。每个目标能查到构建结果、实际运行的测试和跳过原因。无可用设备时将运行结果标为待验证。
 
@@ -325,7 +325,7 @@ Linux 本地另以显式开启的 `live-probe` 完成一次外部 HTTPS Chat Com
 
 - [x] 桌面端接入 [Lib-DesktopUpdater](https://github.com/HuxerUI/Lib-DesktopUpdater)（本次验证 `3ea94ff`）和 Lib-Archive（`c010b7e`）。设置页显示项目版本，用户手动检查 GitHub 稳定版。开发构建仅检查版本，未配置验签公钥时禁止下载和安装。Web、Android、iOS 不注册桌面更新服务。
 - [x] 用 [ariamist.release](../tools/release/manifest.cppm) 生成各桌面包的签名内容，校验外部返回的签名并生成 GitHub 更新清单。[离线测试](../tests/release.py) 使用合成文件覆盖三端格式、重复目标、混合版本、缺少验签密钥、错误签名和包变动。版本及架构来自构建报告，仍需验证实际安装包和系统签名。
-- [ ] 为发布构建配置 `ARIAMIST_UPDATE_PUBLIC_KEY`，按[发布说明](../README.md#desktop-updates)准备签名清单及平台包。验证篡改包、错误签名、降级版本和取消重启均不替换应用。系统包使用原安装渠道更新。
+- [ ] 为发布构建配置 `ARIAMIST_UPDATE_PUBLIC_KEY`，按[发布说明](updates.md)准备签名清单及平台包。验证篡改包、错误签名、降级版本和取消重启均不替换应用。系统包使用原安装渠道更新。
 - [x] 在 Linux 隔离桌面用临时验签公钥和两份 Release AppImage 演练 0.1.0 → 0.1.1。设置页取消安装后原文件不变。人为移走待替换的临时文件，更新助手恢复原版。重新打开后显示回滚提示，再次安装成功并自动启动新版，核对版本、原会话、回复和偏好，确认备份与报告已清理。详见[交付矩阵](release-matrix.md#恢复与回滚)。
 - [ ] 在 Windows 安装包和 macOS 应用上分别演练安装、重启、健康确认和回滚。核对重启前无运行或排队任务，升级后保留会话与偏好，失败时可恢复原版。
 

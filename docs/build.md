@@ -1,0 +1,92 @@
+# Building Ariamist
+
+[Overview](../README.md) · [User guide](usage.md) · [Desktop updates](updates.md) · [Platform matrix](release-matrix.md)
+
+## Prerequisites
+
+- Git, network access for the first build and the `huxerui` CLI on `PATH` (CLI 0.8.0 tested).
+- CMake 3.20+ and a compiler supporting C++23 or later. For named modules on Linux, use CMake 3.28+, Ninja 1.11+, and GCC 15+ or Clang 16+ with `clang-scan-deps`.
+- For Linux, install GTK 4, GLib 2 with GIO, libepoxy, libsoup 3 and libsecret development packages. The [platform workflow](../.github/workflows/linux.yml) lists the Ubuntu packages. The Linux test suite also uses Python 3 with SQLite and the OpenSSL 3 CLI for temporary test signatures.
+- Linux packaging requires patchelf 0.19.0+ and binutils. Install `file` and `dpkg-dev` for deb. For RPM use `rpm-build` on Fedora or `rpm`, `rpm2cpio` and `cpio` on Ubuntu.
+- Check host readiness with `huxerui doctor <platform>`.
+
+Supported toolchains enable named modules by default. GCC 14.2 rejects shared declarations across the module interfaces, so GCC 14 defaults to the C++23 header path. GCC 16.2 is the tested module compiler. The UI stays in a regular `.cpp` file and imports `ariamist.agent`. Configure CMake with `-DARIAMIST_USE_MODULES=OFF` to use the same API through its header when module scanning is unavailable. Both paths require C++23.
+
+## Build and Run
+
+```bash
+huxerui build linux
+huxerui run linux
+```
+
+Replace `linux` with `windows`, `macos`, `web`, `android`, or `ios` on supported hosts.
+
+The workspace uses Huxer Design and follows the system light/dark setting. On desktops, minimize hides the window when a system tray is available. Activate the tray icon to restore it. The tray menu can also start a chat or quit. Closing the window drains the runtime and exits. Without a tray, minimize uses the native window manager.
+
+### Builds and deployment
+
+See the [platform matrix and recovery guide](release-matrix.md) for build results, platform limits and installation steps. CMake writes `ariamist-build.txt` and `ariamist-dependencies.txt` to the build directory. Keep both reports and the applicable patches with each artifact. Android and iOS use the same C++23 implementations with module scanning disabled.
+
+Deploy the Web archive as one unit over HTTPS or loopback HTTP. Open `ariamist.html`. Serve the Wasm file with `application/wasm`. The origin must provide IndexedDB and Web Locks. One tab at a time owns the profile. Reload after closing another tab. Changing origin or clearing site storage loses access to the previous profile. Full-profile saves require free browser quota and can be expensive for long histories. If a save fails, copy your unsent text, free space without clearing this site’s data, then reload before trying again. Use models and HTTP MCP servers with compatible CORS policies. Never ship provider keys in the deployment directory.
+
+HuxerUI's tested Web transport rejects manual redirects before sending a request. The [Web compatibility patch](../cmake/huxerui-web-redirect.patch) makes Fetch reject the redirect itself, preserving the MCP restriction. It only applies to the known transport implementation in the managed build tree.
+
+## Offline tests
+
+The tests run without external models or real credentials. All desktop jobs check directory access, version conflicts and authorization expiry. The Linux jobs run both module configurations. The signed updater test uses the OpenSSL 3 command line with an ephemeral signing key and a disposable installation. The native protocol, workspace, MCP and update tests use temporary loopback servers and skip with code 77 when no display is available. On a headless Linux host, install Xvfb and xauth and prefix the CTest command with `xvfb-run -a`.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DARIAMIST_BUILD_TESTS=ON -DARIAMIST_USE_MODULES=ON
+cmake --build build --target ariamist ariamist_tests
+ctest --test-dir build --output-on-failure --no-tests=error
+```
+
+To repeat the Linux handoff test with a locally built AppImage, run `python3 tests/signed_updates.py build/ariamist_tests 0.1.0 path/to/ariamist.AppImage` with a display. The updater replaces a temporary file and exercises rollback. This default test never executes the downloaded file.
+
+To exercise automatic restart, append `--relaunch` only for a trusted local Ariamist AppImage of the same version built with a verification public key. Use an empty, dedicated Xvfb display, a private D-Bus session and Python Xlib. The test signs its loopback feed with a disposable key and checks the staged digest against the selected file before launching it. The new app must restore the test profile and acknowledge the update. The test closes the window and checks the session ID, two Echo replies and language preference.
+
+To exercise a deployed Web archive, install Playwright and its Chromium browser in a separate tools directory, set `NODE_PATH` to that directory’s `node_modules` and run `node tests/browser.cjs path/to/extracted-bundle`. To exercise an upgrade, pass two extracted bundles with distinct Wasm binaries in order, as in `node tests/browser.cjs previous/ candidate/`. The test keeps the same origin, switches to the candidate, rolls back, then redeploys the candidate and checks the saved Echo replies after each switch.
+
+For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the API 35 default x86_64 AOSP image. Set `ANDROID_HOME`, then run `python3 .github/scripts/smoke-android.py path/to/app-release-unsigned.apk path/to/evidence`. The test signs a temporary copy and creates a disposable Pixel 5 on port 5584. It checks the emulator identity before using the AOSP image's privileged ADB mode to inspect only the synthetic Echo database. The app stays non-debuggable. The keystore, signed copy and database are temporary.
+
+## Continuous integration
+
+[Platform builds](../.github/workflows/linux.yml) runs six Release jobs. Changes limited to Markdown or the project site skip application builds. Keep Debug and the Fedora GCC module checks local.
+
+| Runner | Work |
+| --- | --- |
+| Ubuntu 24.04 · Linux | Build once with GCC 14 and the C++23 header path. Run CTest, create deb and RPM from the same installation tree, inspect both and run each extracted app twice on Ubuntu. |
+| Windows 2022 | Build MSVC modules, run shared tests and check WiX installation, repair and restart. |
+| macOS 15 | Build the app and DMG, run shared tests and check startup from a copied app bundle. |
+| Ubuntu 24.04 · Web | Build Wasm, extract the deployment archive and exercise Chromium storage, Echo and MCP. |
+| Ubuntu 24.04 · Android | Build an unsigned APK for arm64-v8a and x86_64, then check Echo and process recovery on the emulator. |
+| macOS 15 · iOS | Package the arm64 simulator app, install it and compare the stored session before and after relaunch. |
+
+The [project site](../site/) deploys separately through [GitHub Pages](../.github/workflows/pages.yml). The site's static files contain no provider configuration.
+
+## Project Layout
+
+- `CMakeLists.txt` / `HuxerUIProject.cmake` — CMake app configuration and HuxerUI integration.
+- `src/application.cpp` — Application and desktop window configuration.
+- `src/app.cpp` and `src/ui/` — Themed `AgentChat` workspace, custom title bar and tray.
+- `tests/` — Offline lifecycle, model and UI tests.
+- `src/agent/` — The `ariamist.agent` module exposes runtime setup, model registration, and conversation creation.
+- `src/config/` — The `ariamist.config` module creates model adapters and integrates the OS vault.
+- `src/updates/` — Desktop release checks, signature policy and installation handoff in `ariamist.updates`.
+- `tools/release/` — The `ariamist.release` module prepares and verifies signed desktop update manifests.
+- `src/workspace/` — The `ariamist.workspace` module checks folder permissions and registers file and command tools. Desktop search and skill discovery share `src/workspace/desktop.cpp`. Linux and macOS share descriptor-based operations in `src/workspace/posix.cpp`. OS-specific adapters live under `platform/<os>/`.
+- `src/mcp/` — The `ariamist.mcp` module connects AgentKit to HTTP and the Linux stdio adapter in `platform/linux/mcp.cpp`.
+- `src/storage/` — The `ariamist.storage` module migrates host tables and supplies the AgentKit session store.
+- `platform/` — Platform shells for `windows`, `macos`, `linux`, `web`, `android`, and `ios`.
+- `resources/` — Bundled application resources (namespace `app`).
+- `.agents/skills/` — HuxerUI skill installed by `huxerui create`.
+
+## Framework and community libraries
+
+Every online CMake configuration resolves the latest default branch of HuxerUI, Lib-Markdown, Lib-RichEditor, Lib-AgentKit and, on native targets, Lib-SQLite and Lib-SecureStorage. Desktop builds also resolve Lib-Archive and [Lib-DesktopUpdater](https://github.com/HuxerUI/Lib-DesktopUpdater). [Dependencies.cmake](../cmake/Dependencies.cmake) resolves each HEAD to a full commit for that build. The framework builds from source. The libraries use `huxerui_use_library` with HTTPS URLs. Registering Markdown and RichEditor first keeps AgentKit from selecting older revisions.
+
+Check `ariamist-dependencies.txt` in the build directory for resolved commits and compatibility patches. A failed refresh emits a warning and reuses the cached commit if available. To work offline after a successful online build, configure the same directory with `-DARIAMIST_OFFLINE=ON`. Set it back to `OFF` to resume updates.
+
+For AgentKit df67ebf only, CMake applies four common patches to the fetched copy in the build directory. [Huxer Design compatibility](../cmake/agentkit-huxer-design.patch) updates the button and text field style APIs. [Retry handling](../cmake/agentkit-retry.patch) reuses the original user message when the latest attempt failed before producing any output. Earlier attempts remain visible. [Optional catalogs](../cmake/agentkit-optional-catalog.patch) skips catalog discovery for text-only models while retaining explicit tool requirements, static tool and delegation checks. [Side chat attachments](../cmake/agentkit-side-attachments.patch) adds an isolated composer hook for opened ephemeral sessions and keeps selections for different assistants separate. On GCC 14, a [compiler compatibility patch](../cmake/agentkit-gcc14-headers.patch) names the request header vectors before suspending HTTP coroutines to avoid a compiler crash. A local `-DARIAMIST_AGENTKIT_PATH=/path/to/Lib-AgentKit` override must already support the framework, retries, optional catalogs and the side chat composer hook. Local checkouts are never patched.
+
+For Apple targets, SecureStorage revision `516315cd` needs `__STDC_WANT_LIB_EXT1__` before the first system header for `memset_s`. CMake applies this definition only to that library.

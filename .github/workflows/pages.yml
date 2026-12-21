@@ -1,0 +1,36 @@
+name: Project site
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'resources/images/ariamist.png'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stage public assets only
+        run: |
+          mkdir public
+          cp site/{index.html,en.html,style.css,workspace.png,flow.svg} resources/images/ariamist.png public/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: publish
+        uses: actions/deploy-pages@v4

@@ -13,7 +13,7 @@
 | macOS 12+，目标 arm64 | 已配置 AppleClang，关闭模块，待构建 | 待测原生窗口、托盘、钥匙串、目录拒绝及重新授权 | 已接入文件工作区。应用、DMG、签名、公证和升级待验收 |
 | iOS 15+，目标 arm64 | 已配置 Xcode 模拟器任务，关闭模块，待构建 | 待测安全区、键盘、挂起恢复及钥匙串 | 模拟器、签名设备包、实机升级均待验证 |
 
-[平台工作流](../.github/workflows/linux.yml) 在 Fedora 44 使用 GCC 16 模块构建和 RPM，在 Ubuntu 24.04 使用 GCC 14 头文件构建和 deb。两个环境均配置 Debug 和 Release 任务。工作流在 Windows 和 macOS 上构建并执行共享测试。所有桌面任务运行目录和授权测试。依赖 Linux 子进程或回环服务的专项场景只在 Linux 执行。Web 任务从上传用的归档解包后执行 [Chromium 测试](../tests/browser.cjs)。Android 任务构建 ARM64 及 x86_64 调试包，并在新建的 API 35 模拟器上运行 [Echo 和后台进程回收检查](../.github/scripts/smoke-android.py)。iOS 任务配置为安装到临时模拟器并检查重新启动，桌面 Release 任务检查初始会话和再次启动。Windows 任务从 WiX 安装程序静默安装、修复并卸载。macOS 任务挂载 DMG，将应用复制到含中文和空格的目录，卸载磁盘映像后从副本启动。自动化启动检查不能代替手动交互验收。工作流已用 actionlint 检查，未触发远程执行。
+[平台工作流](../.github/workflows/linux.yml) 只运行六项 Release 任务。Linux 在 Ubuntu 24.04 使用 GCC 14 头文件路径构建一次，从同一个安装目录生成 deb 和 RPM，分别解包检查并启动。Fedora 的模块构建和原生 RPM 安装测试保留在本地。工作流在 Windows 和 macOS 上构建并执行共享测试。所有桌面任务运行目录和授权测试。依赖 Linux 子进程或回环服务的专项场景只在 Linux 执行。Web 任务从上传用的归档解包后执行 [Chromium 测试](../tests/browser.cjs)。Android 任务构建包含 ARM64 和 x86_64 的未签名 Release 包，用临时签名副本测试，并在新建的 API 35 模拟器上运行 [Echo 和后台进程回收检查](../.github/scripts/smoke-android.py)。iOS 任务配置为安装到临时模拟器并检查重新启动，桌面 Release 任务检查初始会话和再次启动。Windows 任务从 WiX 安装程序静默安装、修复并卸载。macOS 任务挂载 DMG，将应用复制到含中文和空格的目录，卸载磁盘映像后从副本启动。自动化启动检查不能代替手动交互验收。各平台验证范围以实际的[运行记录](https://github.com/ariamist/ariamist/actions/workflows/linux.yml)为准。
 
 ### Windows 适配层验证范围
 
@@ -27,7 +27,7 @@
 | Windows | 在 MSVC 环境构建，使用 Windows 平台的 WiX 安装器。发行时签署可执行文件和安装包，保持升级标识 | `%LOCALAPPDATA%\ariamist\data` |
 | macOS | 用 Xcode 工具链构建应用，签名、公证后通过 DMG 分发。保持相同 Bundle ID 和签名团队 | `~/Library/Application Support/org.ariamist.app` |
 | Web | `huxerui build web --config release`。整组部署 HTML、JS、Wasm、data 和图标，访问 `ariamist.html`。保持 HTTPS 同源，开发可用回环 HTTP | 当前来源的 IndexedDB，挂载名 `/huxerui/org.ariamist.app`，数据文件 `ariamist.cbor` |
-| Android | `huxerui build android --abi x86_64 --config debug`。最低 API 23，目标 API 36。选择匹配 ABI 的 APK。发行版需外部签名，升级保持应用 ID、签名并递增 versionCode | 应用私有 `files/`。凭据由 Android Keystore 和独立的 no-backup 存储管理 |
+| Android | `huxerui build android --abi x86_64,arm64-v8a --config release`。最低 API 23，目标 API 36。选择匹配 ABI 的 APK。发行版需外部签名，升级保持应用 ID、签名并递增 versionCode | 应用私有 `files/`。凭据由 Android Keystore 和独立的 no-backup 存储管理 |
 | iOS | `huxerui package ios --format simulator --config release`。实机需要有效签名、描述文件和设备或发行渠道 | 应用沙盒 `Library/Application Support/` |
 
 原生端使用 `ariamist.sqlite3`，密钥单独保存在系统凭据服务中。不要把模型密钥写入构建参数、提示词、部署文件或测试数据。Web 只在当前页面保留密钥。浏览器必须允许 IndexedDB 和 Web Locks。第二个标签页会提示先关闭已打开的页面。浏览器保存完整快照，大型历史和附件需要足够的空间。模型与 MCP HTTP 服务还需允许当前来源、请求方法和自定义请求头。Web、Android、iOS 均不提供本地工作区、进程、stdio 或桌面更新。
@@ -45,7 +45,7 @@
 ## 恢复与回滚
 
 1. 升级前结束所有活动和排队任务，保存草稿并退出。备份整个应用数据目录，保留原安装包和对应系统凭据。SQLite 有 WAL 或 SHM 时一起保留。Web 升级前先在隔离来源用测试数据演练，回退时恢复完整静态包，避免混用旧 JS 与新 Wasm。
-2. 桌面自管理版本按照 [签名说明](../README.md#desktop-updates) 设置发布公钥。未配置公钥时只能检查版本。使用系统包管理器或移动商店安装的版本按原渠道更新。启动后核对版本、最近会话、默认模型、语言、外观和历史消息，确认没有自动重发。
+2. 桌面自管理版本按照 [签名说明](updates.md) 设置发布公钥。未配置公钥时只能检查版本。使用系统包管理器或移动商店安装的版本按原渠道更新。启动后核对版本、最近会话、默认模型、语言、外观和历史消息，确认没有自动重发。
 3. 数据迁移失败时保持程序关闭，另存异常目录。旧版非空 v0 库迁移前会生成 `ariamist.sqlite3.v0-*.bak`。对备份副本运行 SQLite 的 `PRAGMA integrity_check`。用与备份匹配的程序版本在独立目录试开，再以完整备份恢复。单独恢复数据库时移开故障库的 WAL 和 SHM，避免与恢复的文件混用。不要直接修改用户库版本号，勿清空站点数据或卸载移动应用来尝试恢复。
 4. [升级测试](../tests/storage.py) 在已知结构的临时库上制造版本冲突并从备份恢复。两次重启核对原会话、两轮回复、偏好和新增表。[更新助手测试](../tests/signed_updates.py) 使用临时签名密钥和可丢弃目标文件。先验证降级、错误签名、下载篡改和取消安装，再分别验证替换失败恢复原文件、替换成功后确认健康并清理备份。默认测试关闭自动拉起，由后续测试进程确认健康。另在独立 Xvfb 和 D-Bus 会话用 `--relaunch` 测试临时公钥构建的 0.1.0 AppImage。验证实际拉起中文界面、启动后清理备份和报告、关闭后保留同一会话 ID、两条 Echo 回复和语言偏好。测试源使用回环地址，原安装文件为占位内容，交付包未写入测试公钥。实际新版本若启动异常，保留现场和备份，按原渠道恢复兼容版本。
 5. 在独立 X11 桌面和含中文及空格的临时安装目录里启动 0.1.0 Release AppImage。仅旧版测试副本使用本机模拟 GitHub 发布源。两份测试包共用一次性验签公钥，用 [发布工具](../tools/release/manifest.cpp) 为 0.1.1 准备签名内容并验证外部签名。发送 Echo 后切换中文与浅色，在设置页检查、下载并取消安装，核对旧包内容未变。再次确认安装，在旧进程退出前移走更新助手的临时文件，验证报告为 `rolled_back` 且恢复的文件与旧包逐字节相同。手动打开旧版后可见回滚提示。重试后新版自动启动并显示更新成功，安装文件与新包逐字节相同，备份与报告均已清理。升级前后及新版退出后对比数据库，最近会话 ID、含对应 Echo 回复的三条记录键、语言及外观一致。应用源码版本仍为 0.1.0。
