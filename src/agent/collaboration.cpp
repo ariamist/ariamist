@@ -24,7 +24,7 @@ AgentAppState::Rows AgentAppState::Recipients() const {
 kit::Async<kit::CollaborationRecord> AgentAppState::ReadRequest(kit::CollaborationMessageId id) {
   using Result = kit::AgentResult<kit::CollaborationRecord>;
   auto session = active.Get();
-  if (phase != Phase::Ready || !Collaborative())
+  if (phase.Get() != Phase::Ready || !Collaborative())
     co_return Result::Failure({kit::ErrorCode::InvalidState, "Inactive conversation."});
   auto record = co_await runtime_->Collaboration().ReadMessageAsync(id);
   if (!record.Succeeded()) co_return record;
@@ -45,7 +45,7 @@ void AgentAppState::ChangeRequest(kit::Async<void> operation) {
 }
 
 void AgentAppState::Share(kit::SessionId to, std::string text, kit::Duration duration) {
-  if (busy || phase != Phase::Ready || !Collaborative()) return;
+  if (busy || phase.Get() != Phase::Ready || !Collaborative()) return;
   auto choices = Recipients();
   if (std::ranges::none_of(choices, [&](const auto& row) { return row.id == to; })) {
     error = kit::AgentError{kit::ErrorCode::PermissionDenied, "Recipient unavailable."};
@@ -68,12 +68,12 @@ kit::Async<void> Withdraw(kit::SessionCollaboration service, kit::SessionId sess
 } // namespace
 
 void AgentAppState::WithdrawRequest(kit::CollaborationMessageId id) {
-  if (busy || phase != Phase::Ready || !Collaborative()) return;
+  if (busy || phase.Get() != Phase::Ready || !Collaborative()) return;
   ChangeRequest(Withdraw(runtime_->Collaboration(), active.Get(), id));
 }
 
 void AgentAppState::DecideRequest(kit::CollaborationMessageId id, bool accept) {
-  if (busy || phase != Phase::Ready || !Collaborative()) return;
+  if (busy || phase.Get() != Phase::Ready || !Collaborative()) return;
   const auto& model = presets_.at(*current_preset_).model;
   if (accept && (Disabled(model) || MissingKey() || !next->model || next->model->id != model)) {
     error = kit::AgentError{kit::ErrorCode::PermissionDenied, "Restore the receiving model first."};

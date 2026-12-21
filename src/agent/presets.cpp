@@ -103,7 +103,7 @@ std::string AgentAppState::AgentLabel(const kit::AgentRef& ref) const {
 
 bool AgentAppState::CanStartPreset(const Preset& p) const {
   (void)settings_revision.Get();
-  return phase == Phase::Ready && !busy && registered_presets_.contains(p.Ref().id) && !Disabled(p.model);
+  return phase.Get() == Phase::Ready && !busy && registered_presets_.contains(p.Ref().id) && !Disabled(p.model);
 }
 
 bool AgentAppState::CanUseModel(const Preset& p) const {
@@ -150,7 +150,7 @@ Result AgentAppState::RegisterPresets() {
 }
 
 void AgentAppState::SavePreset(Preset p) {
-  if (busy || !profile_ || phase != Phase::Ready) return;
+  if (busy || !profile_ || phase.Get() != Phase::Ready) return;
   error = std::nullopt;
   if (p.family.empty() && !p.version) p.family = kit::NewCommandId().value;
   else if (!presets_.contains(p.Ref().id)) {
@@ -189,7 +189,7 @@ void AgentAppState::StartPreset(kit::AgentId id, bool in_folder) {
   tasks_.Launch([self = shared_from_this(), id, folder]() -> huxerui::Task<void> {
     auto chat = co_await self->CreateConversationAsync(folder, id);
     if (!chat.Succeeded()) self->error = chat.Error();
-    else if (self->phase == Phase::Ready && !self->pending_open_) self->conversation = chat.Value();
+    else if (self->phase.Get() == Phase::Ready && !self->pending_open_) self->conversation = chat.Value();
     self->FinishOperation();
   });
 }

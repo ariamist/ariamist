@@ -19,7 +19,7 @@ kit::Async<void> AgentAppState::ObserveDirectoryAsync() {
   kit::SessionFilter filter{.include_archived = true, .include_ephemeral = !profile_};
   auto subscription = co_await runtime_->Sessions().ObserveListAsync(filter, [weak = weak_from_this()](auto page) {
     auto self = weak.lock();
-    if (!self || self->phase == Phase::Closing || self->phase == Phase::Closed) return;
+    if (!self || self->phase.Get() == Phase::Closing || self->phase.Get() == Phase::Closed) return;
     if (!page.Succeeded()) {
       self->error = page.Error();
       return;
@@ -32,18 +32,18 @@ kit::Async<void> AgentAppState::ObserveDirectoryAsync() {
     }
   });
   if (!subscription.Succeeded()) co_return kit::AgentResult<void>::Failure(subscription.Error());
-  if (phase != Phase::Closing) directory_ = std::move(subscription).Value();
+  if (phase.Get() != Phase::Closing) directory_ = std::move(subscription).Value();
   co_return kit::AgentResult<void>::Success();
 }
 
 huxerui::Task<bool> AgentAppState::CanRestartAsync() const {
-  if (busy || phase != Phase::Ready || !runtime_) co_return false;
+  if (busy || phase.Get() != Phase::Ready || !runtime_) co_return false;
   auto runtime = runtime_;
   kit::SessionFilter filter{.include_archived = true, .include_ephemeral = true};
   std::optional<kit::PageCursor> cursor;
   do {
     auto page = co_await runtime->Sessions().ListAsync(filter, std::move(cursor));
-    if (!page.Succeeded() || busy || phase != Phase::Ready) co_return false;
+    if (!page.Succeeded() || busy || phase.Get() != Phase::Ready) co_return false;
     for (const auto& row : page.Value().sessions)
       if (row.active_run || row.queued_inputs) co_return false;
     cursor = std::move(page.Value().next);
@@ -52,13 +52,13 @@ huxerui::Task<bool> AgentAppState::CanRestartAsync() const {
 }
 
 void AgentAppState::LoadMore() {
-  if (phase != Phase::Ready || !has_more || refreshing_) return;
+  if (phase.Get() != Phase::Ready || !has_more || refreshing_) return;
   directory_limit_ += 50;
   RefreshDirectory();
 }
 
 void AgentAppState::RefreshDirectory() {
-  if (phase != Phase::Ready) return;
+  if (phase.Get() != Phase::Ready) return;
   dirty_ = true;
   if (refreshing_) return;
   refreshing_ = true;
@@ -69,7 +69,7 @@ huxerui::Task<void> AgentAppState::RefreshDirectoryAsync() {
   kit::SessionFilter filter{.include_archived = true, .include_ephemeral = !profile_};
   // Refresh all loaded pages together. Mixing cursors across ordering changes
   // can duplicate a moved session or drop the first row of the following page.
-  while (dirty_ && phase == Phase::Ready) {
+  while (dirty_ && phase.Get() == Phase::Ready) {
     dirty_ = false;
     std::set<kit::SessionId> ids;
     Rows rows;
@@ -77,7 +77,7 @@ huxerui::Task<void> AgentAppState::RefreshDirectoryAsync() {
     bool failed = false;
     do {
       auto page = co_await runtime_->Sessions().ListAsync(filter, std::move(cursor));
-      if (phase != Phase::Ready || dirty_) break;
+      if (phase.Get() != Phase::Ready || dirty_) break;
       if (!page.Succeeded()) {
         if (page.Error().code == kit::ErrorCode::CursorExpired) dirty_ = true;
         else error = page.Error();
@@ -89,17 +89,17 @@ huxerui::Task<void> AgentAppState::RefreshDirectoryAsync() {
       }
       cursor = std::move(page.Value().next);
     } while (cursor && rows.size() < directory_limit_);
-    if (!failed && !dirty_ && phase == Phase::Ready) {
+    if (!failed && !dirty_ && phase.Get() == Phase::Ready) {
       sessions = std::move(rows);
       has_more = cursor.has_value();
     }
   }
   refreshing_ = false;
-  if (phase == Phase::Closing && !busy) FinishOperation();
+  if (phase.Get() == Phase::Closing && !busy) FinishOperation();
 }
 
 void AgentAppState::Update(const kit::SessionSummary& session, kit::SessionMetadataChange change) {
-  if (phase != Phase::Ready || busy) return;
+  if (phase.Get() != Phase::Ready || busy) return;
   busy = true;
   error = std::nullopt;
   tasks_.Launch([self = shared_from_this(), id = session.id, expected = session.metadata_revision,
@@ -118,7 +118,7 @@ void AgentAppState::Update(const kit::SessionSummary& session, kit::SessionMetad
         if (!removed.Succeeded()) self->error = removed.Error();
       }
     }
-    if (self->phase == Phase::Ready) {
+    if (self->phase.Get() == Phase::Ready) {
       if (!result.Succeeded()) {
         self->error = result.Error();
         self->RefreshDirectory();
@@ -133,7 +133,7 @@ void AgentAppState::Update(const kit::SessionSummary& session, kit::SessionMetad
         }
         self->conversation = nullptr;
         auto next = co_await self->RestoreAsync();
-        if (self->phase == Phase::Ready && !self->pending_open_) {
+        if (self->phase.Get() == Phase::Ready && !self->pending_open_) {
           if (next.Succeeded()) self->conversation = next.Value();
           else self->error = next.Error();
         }

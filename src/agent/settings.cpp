@@ -67,7 +67,7 @@ std::optional<ModelVersion> AgentAppState::RejectedKey() const {
 }
 
 bool AgentAppState::UseTemporaryKey(const kit::ModelProviderRef& ref, std::string key) {
-  if (phase != Phase::Ready || busy || key.empty()) return false;
+  if (phase.Get() != Phase::Ready || busy || key.empty()) return false;
   auto model = MissingKey();
   if (!model || model->ref != ref) model = RejectedKey();
   if (!model || model->ref != ref) return false;
@@ -138,7 +138,7 @@ bool AgentAppState::HasOverride() const {
 }
 
 void AgentAppState::SelectOnce(std::optional<kit::ModelProviderRef> ref) {
-  if (!profile_ || phase != Phase::Ready || busy || !conversation.Get()) return;
+  if (!profile_ || phase.Get() != Phase::Ready || busy || !conversation.Get()) return;
   const auto id = active.Get();
   if (!ref) {
     overrides_.erase(id);
@@ -207,7 +207,7 @@ void AgentAppState::SetPreference(std::string key, std::string value) {
 }
 
 void AgentAppState::StoreSetting(std::string key, std::string value, bool session) {
-  if (phase != Phase::Ready || busy) return;
+  if (phase.Get() != Phase::Ready || busy) return;
   if (!profile_) {
     transient_preferences_[key] = value;
     ++settings_revision;
@@ -234,7 +234,7 @@ void AgentAppState::StoreSetting(std::string key, std::string value, bool sessio
 }
 
 void AgentAppState::TestConnection(ModelVersion model, std::string key) {
-  if (phase != Phase::Ready || busy) return;
+  if (phase.Get() != Phase::Ready || busy) return;
   error = std::nullopt;
   notice = ModelNotice::Testing;
   busy = true;
@@ -260,7 +260,7 @@ void AgentAppState::CancelTest() {
 }
 
 void AgentAppState::SaveModel(ModelVersion model, std::string key) {
-  if (phase != Phase::Ready || busy || !profile_) return;
+  if (phase.Get() != Phase::Ready || busy || !profile_) return;
   error = std::nullopt;
   notice = ModelNotice::None;
   busy = true;

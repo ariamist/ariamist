@@ -104,7 +104,7 @@ struct Fixture {
     Wait([&] { return closes > 0; });
     ui.Pump(std::chrono::seconds(3));
     Check(closes == 1 && !state->RequestClose(finish), "close did not finish exactly once");
-    Check(state->phase == ariamist::Phase::Closed && !state->conversation.Get(), "conversation retained after close");
+    Check(state->phase.Get() == ariamist::Phase::Closed && !state->conversation.Get(), "conversation retained after close");
     if (state->error->has_value()) throw std::runtime_error("runtime shutdown failed: " + state->error->value_or(kit::AgentError{}).message);
   }
 };
@@ -184,7 +184,7 @@ void RetryInputTest(const char* path, bool reopen) {
   auto script = std::make_shared<test::Script>();
   script->reject_first = 2;
   Fixture f(false, script, path);
-  f.Wait([&] { return f.state->phase == ariamist::Phase::Ready; });
+  f.Wait([&] { return f.state->phase.Get() == ariamist::Phase::Ready; });
   auto message = f.ui.Find(UiSelector::Key("agent-chat-retry"));
   auto prompt = f.ui.Find(UiSelector::Key(f.state->active->value)).Find(UiSelector::Text("unique question"));
   if (!reopen) {
@@ -209,7 +209,7 @@ void RecoveryTest(std::string_view mode, const char* path) {
                        : mode == "limited" ? "已触发限流，请稍后再点击重试。"
                                            : "连接超时，请检查接口地址和网络。";
   Fixture f(false, script, path);
-  f.Wait([&] { return f.state->phase == ariamist::Phase::Ready; });
+  f.Wait([&] { return f.state->phase.Get() == ariamist::Phase::Ready; });
   f.state->SetPreference("language", "zh");
   f.Wait([&] { return !f.state->busy && f.ui.Find(UiSelector::Text("新建对话")).Exists(); });
   f.Send("recover");
@@ -288,7 +288,7 @@ void LocaleTest(std::string_view mode, const char* path) {
   Fixture f(false, {}, path);
   auto state = f.state;
   auto& ui = f.ui;
-  f.Wait([&] { return state->phase == ariamist::Phase::Ready && !state->busy; });
+  f.Wait([&] { return state->phase.Get() == ariamist::Phase::Ready && !state->busy; });
   auto text = [&ui](const std::string& label) { return ui.Find(UiSelector::Text(label)); };
   auto key = [&ui](const std::string& id) { return ui.Find(UiSelector::Key(id)); };
   if (mode == "locale") {
@@ -404,7 +404,7 @@ void DeleteDialogTest() {
 void ModelTest(std::string_view mode, const char* path) {
   Fixture f(false, {}, path);
   auto state = f.state;
-  f.Wait([&] { return state->phase == ariamist::Phase::Ready && !state->sessions->empty(); });
+  f.Wait([&] { return state->phase.Get() == ariamist::Phase::Ready && !state->sessions->empty(); });
   if (mode == "configure") {
     auto settings = f.ui.Find(UiSelector::Text("Settings"));
     f.Wait([&] { return settings.Exists(); });
@@ -426,7 +426,7 @@ void ModelTest(std::string_view mode, const char* path) {
     Check(!secret.One().value.has_value() && !f.ui.Find(UiSelector::Text(key)).Exists(), "exposed token");
     f.ui.Find(UiSelector::Text("Save")).Tap();
     f.Wait([&] { return !state->busy && state->Models().size() == 2; });
-    Check(state->notice == ariamist::ModelNotice::MemoryOnly, "missing memory-only notice");
+    Check(state->notice.Get() == ariamist::ModelNotice::MemoryOnly, "missing memory-only notice");
     auto edited = state->Models().back();
     Check(edited.ref.version == 1 && edited.endpoint.model == "model-a", "invalid initial model");
     state->SelectModel(edited.ref.id, false);
@@ -475,7 +475,7 @@ void SideChatTest(std::string_view mode, const char* path) {
   auto& ui = f.ui;
   auto key = [&](std::string name) { return ui.Find(UiSelector::Key(name)); };
   auto text = [&](std::string name) { return ui.Find(UiSelector::Text(name)); };
-  f.Wait([&] { return state->phase == ariamist::Phase::Ready && state->sessions->size() == (mode == "side-chat" ? 1 : 2); });
+  f.Wait([&] { return state->phase.Get() == ariamist::Phase::Ready && state->sessions->size() == (mode == "side-chat" ? 1 : 2); });
   const auto parent = state->active.Get();
   if (mode == "side-chat") f.Send("alpha outside");
   auto reply = text("Echo: alpha outside");
@@ -577,7 +577,7 @@ void SideChatTest(std::string_view mode, const char* path) {
 void MetadataTest(std::string_view mode, const char* path) {
   Fixture f(false, {}, path);
   auto state = f.state;
-  f.Wait([&] { return state->phase == ariamist::Phase::Ready && !state->sessions->empty(); });
+  f.Wait([&] { return state->phase.Get() == ariamist::Phase::Ready && !state->sessions->empty(); });
   const auto first = state->active.Get();
   auto find = [&](kit::SessionId id) -> std::optional<kit::SessionSummary> {
     for (const auto& row : state->sessions.Get()) if (row.id == id) return row;
@@ -619,13 +619,13 @@ void MetadataTest(std::string_view mode, const char* path) {
 
 void PersistenceTest(std::string_view name, const char* path) {
   Fixture f(false, {}, path);
-  f.Wait([&] { return !f.state->busy && f.state->phase != ariamist::Phase::Idle; });
+  f.Wait([&] { return !f.state->busy && f.state->phase.Get() != ariamist::Phase::Idle; });
   if (name == "invalid") {
-    Check(f.state->phase == ariamist::Phase::Failed && !f.state->conversation.Get(), "silent storage fallback");
+    Check(f.state->phase.Get() == ariamist::Phase::Failed && !f.state->conversation.Get(), "silent storage fallback");
     f.Wait([&] { return f.ui.Find(UiSelector::Text("Retry")).Exists(); });
     return;
   }
-  if (f.state->phase != ariamist::Phase::Ready) throw std::runtime_error(f.state->error->value_or(kit::AgentError{}).message);
+  if (f.state->phase.Get() != ariamist::Phase::Ready) throw std::runtime_error(f.state->error->value_or(kit::AgentError{}).message);
   f.Wait([&] { return f.ui.Find(UiSelector::Key("composer")).Exists(); });
   for (auto text : {"first", "second"}) {
     if (name == "write") f.Send(text);

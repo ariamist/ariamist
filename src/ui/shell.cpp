@@ -63,7 +63,7 @@ View WorkspaceTitleBar() {
 #if ARIAMIST_DESKTOP
   const auto tray = UseApplication().SystemTray();
   const auto updates = UseService<Updates>();
-  const bool ready = state->phase == Phase::Ready;
+  const bool ready = state->phase.Get() == Phase::Ready;
   Lifecycle([updates, ready] {
     if (ready) UseApplicationTaskScope().Launch(updates->Startup());
   }, ready);
@@ -122,7 +122,7 @@ View WorkspaceTitleBar() {
         .With(Foreground(theme.colors.on_surface_variant)),
     Button(app::strings::new_chat)
         .OnClick([state, workspace] { workspace->compact_list = false; state->NewChat(); })
-        .With(Enabled{state->phase == Phase::Ready && !state->busy}, Frame{.height = 32.0F}),
+        .With(Enabled{state->phase.Get() == Phase::Ready && !state->busy}, Frame{.height = 32.0F}),
   }.With(
       Padding(EdgeInsets::Symmetric(14.0F, 8.0F)),
       Spacing(10.0F),

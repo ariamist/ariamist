@@ -28,12 +28,12 @@ kit::Async<std::vector<kit::SkillSummary>> AgentAppState::ListSkills() {
 }
 
 bool AgentAppState::CanOpenFolder() const {
-  return phase == Phase::Ready && profile_ && folders_ && folders_->Available();
+  return phase.Get() == Phase::Ready && profile_ && folders_ && folders_->Available();
 }
 
 std::optional<FolderStatus> AgentAppState::Folder() const {
   (void)settings_revision.Get();
-  if (phase != Phase::Ready || !profile_ || !folders_ || !next->model) return {};
+  if (phase.Get() != Phase::Ready || !profile_ || !folders_ || !next->model) return {};
   std::optional<kit::WorkspaceId> id;
   for (const auto& row : sessions.Get()) if (row.id == active.Get()) id = row.workspace;
   if (!id && conversation.Get()) {
@@ -67,13 +67,13 @@ void AgentAppState::OpenFolder(std::string path) {
       auto value = directory->identity + "\n" + directory->path;
       auto saved = co_await self->profile_->set(key, value, false);
       if (!saved.Succeeded()) self->error = saved.Error();
-      else if (self->phase == Phase::Ready) {
+      else if (self->phase.Get() == Phase::Ready) {
         self->profile_->settings[key] = value;
         self->folders_->Bind(id, *directory);
         ++self->settings_revision;
         auto chat = co_await self->CreateConversationAsync(id);
         if (!chat.Succeeded()) self->error = chat.Error();
-        else if (self->phase == Phase::Ready && !self->pending_open_) self->conversation = chat.Value();
+        else if (self->phase.Get() == Phase::Ready && !self->pending_open_) self->conversation = chat.Value();
       }
     }
     self->FinishOperation();

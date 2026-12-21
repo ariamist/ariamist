@@ -24,7 +24,7 @@ bool AgentAppState::MissingSelection() const {
 }
 
 void AgentAppState::SetModelEnabled(kit::ModelId id, bool enabled) {
-  if (!profile_ || !id.value.starts_with("user-") || phase != Phase::Ready || busy) return;
+  if (!profile_ || !id.value.starts_with("user-") || phase.Get() != Phase::Ready || busy) return;
   if (!enabled && Preference("default_model") == id.value) {
     error = kit::AgentError{.code = kit::ErrorCode::Busy, .message = "Change the default model first.",
                             .provider_code = "default_model"};
@@ -35,7 +35,7 @@ void AgentAppState::SetModelEnabled(kit::ModelId id, bool enabled) {
 }
 
 void AgentAppState::DeleteModel(kit::ModelId id) {
-  if (!profile_ || !id.value.starts_with("user-") || !Disabled(id) || phase != Phase::Ready || busy) return;
+  if (!profile_ || !id.value.starts_with("user-") || !Disabled(id) || phase.Get() != Phase::Ready || busy) return;
   busy = true;
   notice = ModelNotice::None;
   error = std::nullopt;

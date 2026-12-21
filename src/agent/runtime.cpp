@@ -32,25 +32,25 @@ AgentAppState::AgentAppState(huxerui::TaskScope tasks, HostOptions options)
     : tasks_(std::move(tasks)), options_(std::move(options)) {}
 
 bool AgentAppState::CanUseImages() const {
-  if (phase != Phase::Ready || !images_ || !next->model || MissingSelection() || MissingKey()) return false;
+  if (phase.Get() != Phase::Ready || !images_ || !next->model || MissingSelection() || MissingKey()) return false;
   return std::ranges::any_of(Models(), [&](const auto& model) {
     return next->model == model.ref && model.image_input;
   });
 }
 
 bool AgentAppState::CanLaunchMcp() const {
-  return phase == Phase::Ready && options_.available(HostCapability::McpStdio);
+  return phase.Get() == Phase::Ready && options_.available(HostCapability::McpStdio);
 }
 
 void AgentAppState::Start() {
-  if (phase != Phase::Idle && phase != Phase::Failed) return;
+  if (phase.Get() != Phase::Idle && phase.Get() != Phase::Failed) return;
   phase = Phase::Starting;
   busy = true;
   error = std::nullopt;
   tasks_.Launch([self = shared_from_this()]() -> huxerui::Task<void> {
     auto started = co_await self->StartAsync();
     if (!started.Succeeded()) co_await self->ReleaseAsync();
-    if (self->phase != Phase::Closing) {
+    if (self->phase.Get() != Phase::Closing) {
       if (started.Succeeded()) {
         self->phase = Phase::Ready;
       } else {
@@ -185,15 +185,15 @@ kit::Async<void> AgentAppState::StartAsync() {
     }
   }
   if (mcp_) co_await mcp_->Restore();
-  if (phase == Phase::Closing) co_return kit::AgentResult<void>::Success();
+  if (phase.Get() == Phase::Closing) co_return kit::AgentResult<void>::Success();
   auto started = co_await runtime_->StartAsync();
-  if (!started.Succeeded() || phase == Phase::Closing) co_return started;
+  if (!started.Succeeded() || phase.Get() == Phase::Closing) co_return started;
   auto initial = co_await RestoreAsync();
   if (!initial.Succeeded()) co_return kit::AgentResult<void>::Failure(initial.Error());
-  if (phase != Phase::Closing) {
+  if (phase.Get() != Phase::Closing) {
     auto observed = co_await ObserveDirectoryAsync();
     if (!observed.Succeeded()) co_return observed;
-    if (phase != Phase::Closing) conversation = initial.Value();
+    if (phase.Get() != Phase::Closing) conversation = initial.Value();
   }
   co_return kit::AgentResult<void>::Success();
 }
@@ -252,7 +252,7 @@ kit::Async<AgentAppState::Chat> AgentAppState::OpenAsync(kit::SessionId session)
     if (!saved.Succeeded()) co_return kit::AgentResult<Chat>::Failure(saved.Error());
     profile_->last = session;
   }
-  if (phase != Phase::Closing && !pending_open_) {
+  if (phase.Get() != Phase::Closing && !pending_open_) {
     folder_unavailable = false;
     auto snapshot = opened.Value()->Snapshot();
     current_preset_.reset();
@@ -268,7 +268,7 @@ void AgentAppState::NewChat() {
 }
 
 void AgentAppState::Open(kit::SessionId session) {
-  if (phase == Phase::Ready && busy) {
+  if (phase.Get() == Phase::Ready && busy) {
     pending_open_ = std::move(session);
     return;
   }
@@ -276,13 +276,13 @@ void AgentAppState::Open(kit::SessionId session) {
 }
 
 void AgentAppState::Switch(std::optional<kit::SessionId> session) {
-  if (phase != Phase::Ready || busy) return;
+  if (phase.Get() != Phase::Ready || busy) return;
   busy = true;
   error = std::nullopt;
   tasks_.Launch([self = shared_from_this(), session = std::move(session)]() -> huxerui::Task<void> {
     auto task = session ? self->OpenAsync(*session) : self->CreateConversationAsync();
     auto opened = co_await std::move(task);
-    if (self->phase == Phase::Ready && !self->pending_open_) {
+    if (self->phase.Get() == Phase::Ready && !self->pending_open_) {
       if (opened.Succeeded()) self->conversation = opened.Value();
       else self->error = opened.Error();
     }
@@ -291,8 +291,8 @@ void AgentAppState::Switch(std::optional<kit::SessionId> session) {
 }
 
 bool AgentAppState::RequestClose(std::function<void()> finish) {
-  if (phase == Phase::Closed) return false;
-  if (phase == Phase::Closing) return true;
+  if (phase.Get() == Phase::Closed) return false;
+  if (phase.Get() == Phase::Closing) return true;
   phase = Phase::Closing;
   if (mcp_) mcp_->Stop();
   CancelTest();
@@ -307,9 +307,9 @@ bool AgentAppState::RequestClose(std::function<void()> finish) {
 
 void AgentAppState::FinishOperation() {
   busy = false;
-  if (phase == Phase::Ready && pending_open_) {
+  if (phase.Get() == Phase::Ready && pending_open_) {
     Switch(std::exchange(pending_open_, std::nullopt));
-  } else if (phase == Phase::Closing && !refreshing_) {
+  } else if (phase.Get() == Phase::Closing && !refreshing_) {
     tasks_.Launch([self = shared_from_this()] { return self->CloseAsync(); });
   }
 }

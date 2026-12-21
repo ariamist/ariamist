@@ -24,7 +24,7 @@ Task<void> Until(std::function<bool()> condition) {
 
 Task<void> Ready(Host host) {
   co_await Until([host] { return !host->busy; });
-  Require(host->phase == ariamist::Phase::Ready && !host->error->has_value(), "Host error: " + host->error->value_or(kit::AgentError{}).message);
+  Require(host->phase.Get() == ariamist::Phase::Ready && !host->error->has_value(), "Host error: " + host->error->value_or(kit::AgentError{}).message);
 }
 
 Task<void> Send(Host host, std::string prompt, bool wait = true) {
@@ -63,7 +63,7 @@ Task<void> TestBindings(std::string mode, const std::string& base, const std::st
   auto host = std::make_shared<ariamist::AgentAppState>(UseApplicationTaskScope(), std::move(options));
   host->Start();
   co_await Until([host] { return !host->busy; });
-  Require(host->phase == ariamist::Phase::Ready, "Startup failed: " + host->error->value_or(kit::AgentError{}).message);
+  Require(host->phase.Get() == ariamist::Phase::Ready, "Startup failed: " + host->error->value_or(kit::AgentError{}).message);
   auto chat = host->conversation.Get();
   auto sub = co_await chat->ObserveAsync([](auto) {});
   Require(sub.Succeeded(), "Cannot observe saved chat");

@@ -62,7 +62,7 @@ Task<void> TestUpdates(std::string base) {
   using enum ariamist::UpdateStep;
   auto service = UseService<du::DesktopUpdater>();
   auto updates = UseService<ariamist::Updates>();
-  if (updates->step != Idle || !base.starts_with("http://127.0.0.1:"))
+  if (updates->step.Get() != Idle || !base.starts_with("http://127.0.0.1:"))
     throw std::runtime_error("Unexpected test updater setup");
   du::UpdaterConfig config{
       .current_version = du::SemVer::Parse(ARIAMIST_VERSION).value(),
@@ -74,12 +74,12 @@ Task<void> TestUpdates(std::string base) {
       ? CheckOnly : Managed;
   for (const auto expected : {Current, RateLimited, VerificationError, newer}) {
     co_await updates->Check();
-    if (updates->step != expected) throw std::runtime_error("Unexpected result from update feed");
+    if (updates->step.Get() != expected) throw std::runtime_error("Unexpected result from update feed");
   }
   if (updates->version.Get() != "99.0.0") throw std::runtime_error("Wrong release version");
   if (newer == CheckOnly) {
     co_await updates->Download();
-    if (updates->step != CheckOnly || co_await updates->Install({}))
+    if (updates->step.Get() != CheckOnly || co_await updates->Install({}))
       throw std::runtime_error("Unsigned build initiated an update");
   }
   // A feed with a valid digest and no signature cannot pass the distribution policy.
@@ -87,7 +87,7 @@ Task<void> TestUpdates(std::string base) {
   config.verification.public_keys.emplace_back();
   if (!service->Configure(std::move(config)).Succeeded()) throw std::runtime_error("Cannot configure signed test feed");
   co_await updates->Check();
-  if (updates->step != VerificationError) throw std::runtime_error("Accepted an unsigned release");
+  if (updates->step.Get() != VerificationError) throw std::runtime_error("Accepted an unsigned release");
 }
 
 Task<void> TestSignedUpdate(std::string mode, std::string base, std::string key) {
@@ -96,11 +96,11 @@ Task<void> TestSignedUpdate(std::string mode, std::string base, std::string key)
   auto service = UseService<du::DesktopUpdater>();
   ariamist::Updates updates(service, key);
   auto parsed = du::Ed25519PublicKey::FromBase64(key);
-  if (!parsed || updates.step != Idle || !base.starts_with("http://127.0.0.1:"))
+  if (!parsed || updates.step.Get() != Idle || !base.starts_with("http://127.0.0.1:"))
     throw std::runtime_error("Invalid signed update fixture");
   if (mode == "update-health" || mode == "update-rollback") {
     co_await updates.Startup();
-    if (updates.step != (mode == "update-health" ? Updated : RolledBack))
+    if (updates.step.Get() != (mode == "update-health" ? Updated : RolledBack))
       throw std::runtime_error("Missing post-update report");
     co_return;
   }
@@ -120,19 +120,19 @@ Task<void> TestSignedUpdate(std::string mode, std::string base, std::string key)
   if (mode == "update-rejections") {
     for (auto result : {Current, VerificationError, Available, Available}) {
       co_await updates.Check();
-      if (updates.step != result) throw std::runtime_error("Unexpected signed manifest result");
+      if (updates.step.Get() != result) throw std::runtime_error("Unexpected signed manifest result");
       if (result != Available) continue;
       co_await updates.Download();
       if (updates.version.Get() == "99.0.1") {
-        if (updates.step != VerificationError) throw std::runtime_error("Accepted damaged download");
+        if (updates.step.Get() != VerificationError) throw std::runtime_error("Accepted damaged download");
       } else {
-        if (updates.step != Ready) throw std::runtime_error("Valid signed download was rejected");
+        if (updates.step.Get() != Ready) throw std::runtime_error("Valid signed download was rejected");
         bool called = false;
         bool installed = co_await updates.Install([&called]() -> Task<bool> {
           called = true;
           co_return false;
         });
-        if (!called || installed || updates.step != Ready) throw std::runtime_error("Ignored restart cancellation");
+        if (!called || installed || updates.step.Get() != Ready) throw std::runtime_error("Ignored restart cancellation");
       }
     }
     co_return;

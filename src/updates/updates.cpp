@@ -38,7 +38,7 @@ Updates::Updates(std::shared_ptr<du::DesktopUpdater> updater, std::string_view k
 }
 
 Task<void> Updates::Startup() {
-  if (started_ || !signed_build_ || step != UpdateStep::Idle) co_return;
+  if (started_ || !signed_build_ || step.Get() != UpdateStep::Idle) co_return;
   started_ = true;
   const auto report = updater_->LastUpdateReport();
   if (report.status == du::PostUpdateStatus::Succeeded && report.to_version == du::SemVer::Parse(ARIAMIST_VERSION)) {
@@ -53,8 +53,9 @@ Task<void> Updates::Startup() {
 
 Task<void> Updates::Check() {
   using enum UpdateStep;
-  if (step == Unsupported || step == InvalidKey || step == Checking || step == Downloading ||
-      step == Ready || step == Installing) co_return;
+  const auto current = step.Get();
+  if (current == Unsupported || current == InvalidKey || current == Checking || current == Downloading ||
+      current == Ready || current == Installing) co_return;
   step = Checking;
   release_.reset();
   staged_.reset();
@@ -86,7 +87,7 @@ Task<void> Updates::Check() {
 }
 
 Task<void> Updates::Download() {
-  if (!signed_build_ || step != UpdateStep::Available || !release_ || !updater_->Capabilities().can_download)
+  if (!signed_build_ || step.Get() != UpdateStep::Available || !release_ || !updater_->Capabilities().can_download)
     co_return;
   percent = 0;
   step = UpdateStep::Downloading;
@@ -103,7 +104,7 @@ Task<void> Updates::Download() {
 }
 
 Task<bool> Updates::Install(std::function<Task<bool>()> can_restart) {
-  if (!signed_build_ || step != UpdateStep::Ready || !staged_ || !updater_->Capabilities().can_install ||
+  if (!signed_build_ || step.Get() != UpdateStep::Ready || !staged_ || !updater_->Capabilities().can_install ||
       !can_restart) co_return false;
   step = UpdateStep::Installing;
   // Let the normal window close path drain AgentKit and SQLite after handoff.

@@ -163,7 +163,7 @@ Task<void> TestPresets(std::string base, std::string token) {
   host->Start();
   if (mode == "invalid") {
     co_await Until([host] { return !host->busy; });
-    Require(host->phase == ariamist::Phase::Failed && host->error->value().provider_code == "invalid_preset",
+    Require(host->phase.Get() == ariamist::Phase::Failed && host->error->value().provider_code == "invalid_preset",
             "Unknown delegate accepted");
     co_return;
   }

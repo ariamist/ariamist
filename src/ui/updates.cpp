@@ -15,7 +15,7 @@ using namespace huxerui;
 namespace {
 
 bool CanRestart(const AgentAppState& host) {
-  if (host.busy || host.phase != Phase::Ready) return false;
+  if (host.busy || host.phase.Get() != Phase::Ready) return false;
   for (const auto& session : host.sessions.Get())
     if (session.active_run || session.queued_inputs) return false;
   return true;
