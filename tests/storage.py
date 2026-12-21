@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as directory:
     if scenario == "restart":
         first = run("write", db)
         assert first and first == run("read", db) == run("read", db)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn:
             assert conn.execute("SELECT count(*) FROM ariamist_models").fetchone() == (1,)
             assert conn.execute("SELECT value FROM ariamist_settings WHERE key='last_session'").fetchone() == (first,)
     elif scenario == "locale":
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert all(token.encode() not in path.read_bytes() for path in root.iterdir() if path.is_file())
     elif scenario == "side-chat":
         archived = run("side-chat", db)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("UPDATE ariamist_settings SET value=? WHERE key='last_session'", (archived,))
         run("after-side-chat", db)
         assert all(b"temporary followup" not in path.read_bytes() for path in root.iterdir() if path.is_file())
@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as directory:
         run("retried", db)
     elif scenario == "metadata":
         archived = run("archive", db)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("UPDATE ariamist_settings SET value=? WHERE key='last_session'", (archived,))
         run("unarchive", db)
         run("deleted", db)
@@ -121,20 +121,20 @@ with tempfile.TemporaryDirectory() as directory:
             assert settings["language"] == "zh" and settings["appearance"] == "light"
             assert set(additions) <= {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     elif scenario == "migration":
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("CREATE TABLE ariamist_models (legacy INTEGER)")
             conn.execute("INSERT INTO ariamist_models VALUES (42)")
         run("invalid", db)
         backup, = root.glob("*.bak")
         for file in (db, backup):
-            with sqlite3.connect(file) as conn:
+            with closing(sqlite3.connect(file)) as conn:
                 assert conn.execute("PRAGMA user_version").fetchone() == (0,)
                 assert conn.execute("SELECT * FROM ariamist_models").fetchone() == (42,)
                 assert not conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'agentkit_%'").fetchall()
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("ALTER TABLE ariamist_models RENAME TO legacy")
         run("write", db)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn:
             assert conn.execute("PRAGMA user_version").fetchone() == (1,)
             assert conn.execute("SELECT * FROM legacy").fetchone() == (42,)
         damaged = root / "damaged.sqlite3"
