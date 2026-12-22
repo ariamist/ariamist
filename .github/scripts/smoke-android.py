@@ -94,31 +94,60 @@ def start():
     return pid
 
 
-def exercise():
-    adb("wait-for-device", timeout=120)
-    if adb("emu", "avd", "name").decode().splitlines()[0] != avd:
+def check_avd():
+    if adb("emu", "avd", "name").decode().splitlines()[:1] != [avd]:
         raise RuntimeError("Another emulator owns the selected port")
-    wait_for(lambda: shell("getprop", "sys.boot_completed") == "1", timeout=180)
-    if "1080x2340" not in shell("wm", "size"):
-        raise RuntimeError("Unexpected Pixel 5 geometry")
     # Only the AOSP test emulator created below, never a connected phone. The
     # production APK stays non-debuggable and keeps its normal sandbox.
     if shell("getprop", "ro.kernel.qemu") != "1" or shell("getprop", "ro.debuggable") != "1":
         raise RuntimeError("Expected the disposable AOSP test emulator")
-    adb("root")
-    adb("wait-for-device")
-    if shell("id", "-u") != "0":
-        raise RuntimeError("Cannot inspect the AOSP test profile")
+
+
+def wait_for_test_profile():
+    # adbd can close its connection before answering the restart request.
+    # Check the reconnected daemon itself before trying again.
+    for attempt in range(3):
+        check_avd()
+        if shell("id", "-u") == "0":
+            return
+        adb("root", check=False)
+        adb("wait-for-device", timeout=60)
+        try:
+            wait_for(lambda: shell("id", "-u", check=False) == "0", timeout=10)
+        except TimeoutError:
+            print(f"Test emulator profile unavailable after attempt {attempt + 1}")
+            continue
+        check_avd()
+        return
+    raise RuntimeError("Cannot inspect the AOSP test profile")
+
+
+def exercise():
+    adb("wait-for-device", timeout=120)
+    wait_for(lambda: shell("getprop", "sys.boot_completed") == "1", timeout=180)
+    if "1080x2340" not in shell("wm", "size"):
+        raise RuntimeError("Unexpected Pixel 5 geometry")
+    wait_for_test_profile()
     shell("input", "keyevent", "82")
     with TemporaryDirectory() as signing:
         adb("install", sign_for_emulator(Path(signing)), timeout=120)
     if "DEBUGGABLE" in shell("dumpsys", "package", package):
         raise RuntimeError("Expected a non-debuggable Release package")
     first = start()
-    shell("input", "tap", "310", "1930")
-    time.sleep(1)
-    shell("input", "text", "resumecheck")
+    # The send button moves when the IME appears. A cold AVD can take several
+    # seconds to focus the editor and finish laying out the keyboard.
+    for _ in range(3):
+        shell("input", "tap", "310", "1930")
+        try:
+            wait_for(lambda: "mInputShown=true" in shell("dumpsys", "input_method"), timeout=5)
+            break
+        except TimeoutError:
+            continue
+    else:
+        raise RuntimeError("Android composer did not open the keyboard")
     time.sleep(0.5)
+    shell("input", "text", "resumecheck")
+    time.sleep(1)
     shell("input", "tap", "959", "1306")
     original = wait_for(committed)
     time.sleep(1)
