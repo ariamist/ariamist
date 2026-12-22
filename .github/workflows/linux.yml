@@ -52,6 +52,15 @@ jobs:
               libgtk-4-dev libpulse-dev libgtk-4-media-gstreamer libgstreamer1.0-dev \
               libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-libav \
               libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq rpm rpm2cpio cpio
+            # LLVM's libunwind-20-dev replaces libunwind-dev without its pkg-config
+            # metadata. GStreamer's private dependency still needs it for --cflags.
+            if ! pkg-config --exists libunwind; then
+              mkdir -p "$RUNNER_TEMP/unwind"
+              (cd "$RUNNER_TEMP/unwind" && apt-get download libunwind-dev && dpkg-deb -x libunwind-dev_*.deb .)
+              export PKG_CONFIG_PATH="$RUNNER_TEMP/unwind/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+              echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
+            fi
+            pkg-config --cflags --libs gstreamer-app-1.0 gstreamer-audio-1.0 gstreamer-video-1.0
             echo CC=clang-20 >> "$GITHUB_ENV"
             echo CXX=clang++-20 >> "$GITHUB_ENV"
             echo CXXFLAGS=-stdlib=libc++ >> "$GITHUB_ENV"

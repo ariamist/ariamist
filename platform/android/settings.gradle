@@ -2,9 +2,14 @@ import groovy.json.JsonSlurper
 
 pluginManagement {
     repositories {
-        gradlePluginPortal()
         google()
+        // Hosted runners share Maven Central's rate limit. The plugin portal
+        // also redirects Central requests, so try Google's mirror first in CI.
+        if (System.getenv("GITHUB_ACTIONS") == "true") {
+            maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+        }
         mavenCentral()
+        gradlePluginPortal()
     }
 }
 
@@ -95,6 +100,9 @@ dependencyResolutionManagement {
             maven { url = uri(repository) }
         }
         google()
+        if (System.getenv("GITHUB_ACTIONS") == "true") {
+            maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+        }
         mavenCentral()
     }
 }

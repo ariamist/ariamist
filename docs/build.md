@@ -6,7 +6,7 @@
 
 - Git, network access for the first build and the `huxerui` CLI on `PATH` (CLI 0.8.0 tested).
 - CMake 3.20+ and a compiler supporting C++23 or later. For named modules on Linux, use CMake 3.28+, Ninja 1.11+, and GCC 15+ or Clang 16+ with `clang-scan-deps`.
-- For Linux, install GTK 4, GLib 2 with GIO, libepoxy, libsoup 3, libsecret, libpulse and GStreamer 1.24+ (app, audio, video) development packages. The optional title-bar effect uses the [GTK GStreamer backend](https://packages.ubuntu.com/noble/libgtk-4-media-gstreamer), MP4 demuxing and an H.264 decoder. The static icon remains available if playback fails. The [platform workflow](../.github/workflows/linux.yml) lists the Ubuntu packages. The Linux test suite also uses Python 3 with SQLite and the OpenSSL 3 CLI for temporary test signatures.
+- For Linux, install GTK 4, GLib 2 with GIO, libepoxy, libsoup 3, libsecret, libpulse and GStreamer 1.24+ (app, audio, video) development packages. The optional title-bar effect uses the [GTK GStreamer backend](https://packages.ubuntu.com/noble/libgtk-4-media-gstreamer), MP4 demuxing and an H.264 decoder. The static icon remains available if playback fails. The [platform workflow](../.github/workflows/linux.yml) lists the Ubuntu packages. On Ubuntu 24.04 with LLVM 20, the workflow extracts the missing `libunwind.pc` metadata from `libunwind-dev` into a temporary search path. Check `pkg-config --cflags --libs gstreamer-app-1.0 gstreamer-audio-1.0 gstreamer-video-1.0` before building. The Linux test suite also uses Python 3 with SQLite and the OpenSSL 3 CLI for temporary test signatures.
 - Linux packaging requires patchelf 0.19.0+ and binutils. Install `file` and `dpkg-dev` for deb. For RPM use `rpm-build` on Fedora or `rpm`, `rpm2cpio` and `cpio` on Ubuntu.
 - Check host readiness with `huxerui doctor <platform>`.
 
@@ -61,7 +61,7 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 | Windows 2022 | Build MSVC modules, run shared tests and check WiX installation, repair and restart. |
 | macOS 15 | Build the app and DMG, run shared tests and check startup from a copied app bundle. |
 | Ubuntu 24.04 · Web | Build Wasm, extract the deployment archive and exercise Chromium storage, Echo and MCP. |
-| Ubuntu 24.04 · Android | Build an unsigned APK for arm64-v8a and x86_64, then check Echo and process recovery on the emulator. |
+| Ubuntu 24.04 · Android | Try Google’s Maven Central mirror before Central on GitHub-hosted runners to reduce rate limiting. Build an unsigned APK for arm64-v8a and x86_64, then check Echo and process recovery on the emulator. |
 | macOS 15 · iOS | Package the arm64 simulator app, install it and compare the stored session before and after relaunch. |
 
 ## Project site
@@ -93,6 +93,6 @@ Check `ariamist-dependencies.txt` in the build directory for resolved commits an
 
 For AgentKit df67ebf only, CMake applies four common patches to the fetched copy in the build directory. [Huxer Design compatibility](../cmake/agentkit-huxer-design.patch) updates the button and text field style APIs. [Retry handling](../cmake/agentkit-retry.patch) reuses the original user message when the latest attempt failed before producing any output. Earlier attempts remain visible. [Optional catalogs](../cmake/agentkit-optional-catalog.patch) skips catalog discovery for text-only models while retaining explicit tool requirements, static tool and delegation checks. [Side chat attachments](../cmake/agentkit-side-attachments.patch) adds an isolated composer hook for opened ephemeral sessions and keeps selections for different assistants separate. On GCC 14, a [compiler compatibility patch](../cmake/agentkit-gcc14-headers.patch) names the request header vectors before suspending HTTP coroutines to avoid a compiler crash. A local `-DARIAMIST_AGENTKIT_PATH=/path/to/Lib-AgentKit` override must already support the framework, retries, optional catalogs and the side chat composer hook. Local checkouts are never patched.
 
-With MSVC and RichEditor revision `17a9bb17`, CMake splits long SweetLine JSON strings into adjacent literals in a build-local include. The original syntax data and upstream checkout remain unchanged.
+When RichEditor builds SweetLine on Apple platforms, CMake includes `<locale>` for its C++ sources so libc++ declares `std::wstring_convert`. With MSVC, CMake detects SweetLine’s generated raw JSON strings and splits them into adjacent literals in a build-local include. The original syntax data and upstream checkout remain unchanged.
 
 For Apple targets, SecureStorage revision `516315cd` needs `__STDC_WANT_LIB_EXT1__` before the first system header for `memset_s`. CMake applies this definition only to that library.
