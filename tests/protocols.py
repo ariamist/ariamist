@@ -11,9 +11,9 @@ import tempfile
 import threading
 import time
 
-if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-    print("A display or xvfb-run is required for the native HTTP runtime")
-    sys.exit(77)
+from virtual_display import isolate_display
+
+isolate_display()
 
 token = secrets.token_hex(32)
 received = set()

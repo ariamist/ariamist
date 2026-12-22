@@ -148,11 +148,14 @@ kit::AgentResult<std::string> Replace(Directory directory, Replacement patch, st
 }
 
 bool Absent(Directory directory, std::string name) {
-  if (!WorkspaceAccess::ValidPath(name) || name.contains('/')) return false;
+  if (!WorkspaceAccess::ValidPath(name)) return false;
   Descriptor root(OpenRoot(directory.path));
   struct stat info{};
-  return IdentifyRoot(directory.path, root.value) == directory &&
-         fstatat(root.value, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT;
+  if (IdentifyRoot(directory.path, root.value) != directory) return false;
+  auto slash = name.rfind('/');
+  Descriptor parent(slash == std::string::npos ? dup(root.value) : OpenBelow(root.value, name.substr(0, slash), true));
+  return parent.value >= 0 &&
+         fstatat(parent.value, name.substr(slash + 1).c_str(), &info, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT;
 }
 
 kit::AgentResult<std::string> RunCommand(Directory directory, CommandPlan plan, std::stop_token stop) {

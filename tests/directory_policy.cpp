@@ -1,6 +1,7 @@
 #include "workspace/access.h"
 
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 namespace test {
@@ -116,5 +117,39 @@ Task<void> DesktopPolicy() {
   auto bytes = path.generic_u8string();
   co_await TestPolicy(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
   RequirePolicy(fs::is_empty(path), "Policy checks modified the workspace");
+  auto access = std::make_shared<ariamist::WorkspaceAccess>(ariamist::DesktopDirectories(), [] { return true; });
+  auto directory = co_await access->Inspect(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+  RequirePolicy(directory.has_value(), "Missing rule root");
+  auto id = access->Identify(*directory);
+  access->Bind(id, *directory);
+  const kit::SessionId session{"scope"};
+  kit::ModelProviderRef model{{"model"}, 1};
+  access->SetModel(model, true);
+  ariamist::ProjectTree tree;
+  auto project = tree.Add({}, "Project", false);
+  tree.Attach(project, id.value, "app");
+  tree.Assign(session.value, project, id.value);
+  access->Sync(tree);
+  fs::create_directories(path / "src" / "ui");
+  fs::create_directories(path / "tests");
+  std::ofstream(path / "AGENTS.md") << "root";
+  std::ofstream(path / "src/ui/AGENTS.md") << "ui";
+  std::ofstream(path / "tests/AGENTS.md") << "sibling";
+  auto preview = [&]() -> Task<std::string> {
+    co_await access->Preview(session, model, "@app/src/ui/view.cpp");
+    co_return access->PreviewText(session, model);
+  };
+  RequirePolicy((co_await preview()).find("AGENTS.md") == std::string::npos, "Unauthorized rule source");
+  RequirePolicy(co_await access->Allow(session, id, model), "Cannot grant rule access");
+  auto info = co_await preview();
+  RequirePolicy(info.contains("app/src/AGENTS.md · missing") && info.contains("app/src/ui/AGENTS.md · 2 B") &&
+                !info.contains("tests") && !info.contains("sibling"), "Incorrect rule walk");
+  std::ofstream(path / "src/AGENTS.md") << "src";
+  info = co_await preview();
+  RequirePolicy(info.contains("app/src/AGENTS.md · 3 B"), "Did not refresh a missing rule");
+  fs::remove(path / "src/AGENTS.md");
+  RequirePolicy((co_await preview()).contains("app/src/AGENTS.md · missing"), "Did not drop deleted rule");
+  access->Revoke(session);
+  RequirePolicy(access->PreviewText(session, model).empty(), "Preview survived revocation");
 }
 } // namespace test

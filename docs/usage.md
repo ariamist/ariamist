@@ -48,6 +48,28 @@ Create a recipient agent with **Allow text requests between chats** enabled. Cre
 
 In the receiving chat, open **Collaboration** to check the source and deadline. **Accept** runs the recipient agent’s default model with the shared text and the recipient chat’s own history. Use **Review reply** to edit and confirm the response or decline. Only confirmed text returns to the original request. The sender can check the status and request ID under **Collaboration**. Both conversations and held requests use the local profile. Stopping the sender’s wait does not cancel independent work that the recipient already accepted.
 
+## Projects and folders
+
+Use **+** next to **Chats** to create a group or a project. Open a group’s **…** menu to add subgroups and projects. Use **Move to**, **Move up** and **Move down** to reorganize the list. You can also drag a group or project into another group and drop a chat on a project. **Collapse all** saves the collapsed state. Search shows matching branches temporarily. **Recent** lists the latest 50 matching chats with their project paths.
+
+Use **New chat** from a project menu to start inside it. The title-bar button creates an unassigned chat. Use the chat menu to change its project. Finish active work and approvals first. Moving a chat keeps its ID, messages and receipts, and removes its old folder access. Removing a group promotes its direct children. Removing a project returns its chats to **Unassigned**. Neither operation deletes disk files. Archive and restore keep project membership.
+
+On desktop, select **Add folder** in the project menu. Give each root a short alias such as `app` or `kit`. Aliases use ASCII letters, digits, hyphens and underscores. Overlapping roots are rejected. The star marks the primary folder for new chats. Set a different primary before removing it if other roots remain. **Locate again** requires the same physical directory. If the directory was replaced, remove the old link and add the new one explicitly.
+
+Switch folders using the alias next to the path above the composer. **Allow access** applies to that folder, chat and model version. Grant access separately to each folder the model should use. Selecting a different folder keeps the other grants active. Revoke each one when finished. **Remove link** only affects the current project. **Forget folder** disconnects all references to that location. Reopening the app restores selections without restoring grants.
+
+For a task spanning repositories, include space-separated targets such as `@app/src/view.cpp @kit/src/config.cpp`. In tool calls, `folder` is the alias and `path` is relative to that root. With multiple grants the alias is mandatory except for search, which can query all granted roots. Check the alias, file version and diff before approving a change.
+
+### Instructions by path
+
+Use **Settings → Global instructions** and **… → Project instructions** for shared text. The folder selector’s **Rule sources** panel shows source paths, byte counts and skipped files. Enter targets and refresh to preview a specific task. User and project instructions are stored locally and sent to the selected model. Keep secrets out of them and repository rules.
+
+For each authorized target, the app checks `AGENTS.md` from its root down to the containing directory. For example, `@app/src/ui/view.cpp` uses the root, `src` and `src/ui` files in that order. A deeper rule wins within its own subtree. Groups, siblings and parent directories outside the root contribute no rules. If a tool discovers a different path, the next model decision receives that path’s rules. A changed rule invalidates the previous approval preview. Request a new preview before retrying.
+
+A source can contain up to 16,384 UTF-8 bytes, with 32,768 bytes total, at most 32 targets and 128 distinct candidate files per request. Missing files are skipped. Unsafe links, unreadable or malformed files and excess bytes block dependent edits. Repository instructions are added to the outgoing request without appending a chat message. They cannot authorize access or approve actions.
+
+Click the title-bar logo to play a one-second transparent animation. The bundled clip has no audio track and uses the system’s reduced-motion preference.
+
 ## Desktop folder chats
 
 Choose **New chat in folder** in the sidebar. Selecting a folder creates a separate chat and stores its location in the local profile. To share files, choose a saved Chat Completions model that supports function calls, select **Allow access**, then verify the model version, endpoint and directory. The connection test checks text streaming only. Echo, environment models, other protocols and side chats have no file tools.

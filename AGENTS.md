@@ -6,7 +6,7 @@
 
 - 开始修改前运行 `git status --short`，保留用户已有改动和未跟踪文件。未经明确要求，不提交、不打标签、不推送，不执行会丢失工作区内容的 Git 操作。
 - 从 `README.md` 快速开始，构建与测试详见 `docs/build.md`，从 `docs/development-plan.md` 确认阶段目标。只改当前任务涉及的内容，行为或构建方式变化时同步更新文档。
-- 构建与依赖见 `CMakeLists.txt`、`HuxerUIProject.cmake` 和 `cmake/Dependencies.cmake`。应用与界面见 `src/application.cpp`、`src/app.cpp` 和 `src/ui/`，运行时装配见 `src/agent/`，工作区权限与工具见 `src/workspace/`，MCP 连接见 `src/mcp/` 和 `platform/linux/mcp.cpp`，桌面更新见 `src/updates/`，离线发布工具见 `tools/release/`，模型配置与持久化见 `src/config/`、`src/storage/`，平台入口和打包配置见 `platform/<os>/`。
+- 构建与依赖见 `CMakeLists.txt`、`HuxerUIProject.cmake` 和 `cmake/Dependencies.cmake`。应用与界面见 `src/application.cpp`、`src/app.cpp` 和 `src/ui/`，运行时装配见 `src/agent/`，项目树与迁移见 `src/projects/` 和 `src/agent/projects.cpp`，工作区权限、分层规范与工具见 `src/workspace/`，MCP 连接见 `src/mcp/` 和 `platform/linux/mcp.cpp`，桌面更新见 `src/updates/`，离线发布工具见 `tools/release/`，模型配置与持久化见 `src/config/`、`src/storage/`，平台入口和打包配置见 `platform/<os>/`。
 - HuxerUI 开发按需查阅 `.agents/skills/huxerui-app-development/`。API 以本次构建实际解析版本的公开接口为准。
 
 ## C++23 与模块
@@ -25,6 +25,7 @@
 - 使用 CMake 单一构建系统。HuxerUI 和社区库默认跟随各自上游默认分支的最新提交。配置时通过 HTTPS 解析 HEAD，记录到构建目录的 `ariamist-dependencies.txt`。社区库用 `huxerui_use_library` 引入本次解析的完整提交，不在源码中固定旧版本。本地联调仅用 `-DARIAMIST_AGENTKIT_PATH=<path>`，不提交本机路径。
 - 优先复用 HuxerUI 和 AgentKit 的公开能力，不引用上游私有 `src/` 头文件。会话、Run、审批和工具调度由 AgentKit 管理，应用负责配置、存储、平台适配与界面。
 - 共享代码放在 `src/`。系统 API 留在平台适配层，通过能力开关隔离桌面文件工具、命令执行和 MCP stdio，避免 Web 和移动端误用。
+- 维护[阶段 5](docs/development-plan.md#阶段-5项目分组与多目录工作区)时，分组只负责组织项目。目录关联与会话授权分开管理，按目标路径解析的用户项目规范不得扩大权限或绕过审批。
 - 有外部副作用的工具默认使用 `AccessDecision::RequireConfirmation`。拒绝审批不得产生副作用。密钥与普通配置分离，不硬编码，不写入日志、测试夹具或版本库。
 
 ## UI 与异步任务

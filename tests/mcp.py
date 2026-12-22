@@ -11,6 +11,8 @@ import tempfile
 import threading
 import time
 
+from virtual_display import isolate_display
+
 
 def packets(request, case):
     assert request["jsonrpc"] == "2.0"
@@ -62,8 +64,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "stdio":
                 print(data[5:], flush=True)
     sys.exit(0)
 
-if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-    sys.exit(77)
+isolate_display()
 
 token = secrets.token_hex(32)
 observed = []

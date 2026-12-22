@@ -2,6 +2,7 @@
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import os
 import secrets
 import sqlite3
@@ -72,7 +73,10 @@ def snapshot():
                 count, = db.execute("SELECT count(*) FROM agentkit_store_records WHERE instr(data, ?)",
                                     (b"Echo: resumecheck",)).fetchone()
                 if settings.get("default_model") == "ariamist.echo" and settings.get("last_session"):
-                    return settings["last_session"], count
+                    tree = json.loads(settings.get("project_tree/v1", "{}"))
+                    if any(k.startswith("workspace/") for k in settings):
+                        raise RuntimeError("Unexpected desktop folder binding on Android")
+                    return settings["last_session"], count, tree
         except sqlite3.DatabaseError:
             return None  # Startup or a checkpoint may have overlapped the two reads.
 
@@ -126,7 +130,48 @@ def exercise():
     if first == second or wait_for(committed) != original:
         raise RuntimeError("Session or reply changed after process reclamation")
     (evidence / "restart.png").write_bytes(adb("exec-out", "screencap", "-p"))
-    print("Android API 35 x86_64 Echo, background process reclamation and cold restart passed")
+    # Pixel 5, portrait, English. Make a group, a nested project and a chat using touch menus.
+    def tap(x, y):
+        shell("input", "tap", str(x), str(y))
+        time.sleep(0.8)
+
+    def name(value):
+        shell("input", "text", value)
+        time.sleep(0.5)
+        tap(864, 902)
+
+    tap(246, 205)
+    tap(997, 369)
+    tap(819, 489)
+    name("mobile")
+    tap(990, 719)
+    tap(753, 952)
+    name("project")
+    tap(989, 826)
+    tap(750, 950)
+
+    def saved_project():
+        result = snapshot()
+        if not result or result[0] == original[0]:
+            return None
+        session, _, tree = result
+        nodes = {item["name"]: item for item in tree.get("nodes", [])}
+        if "project" not in nodes or "mobile" not in nodes or session not in tree.get("chats", {}):
+            return None
+        project = nodes["project"]
+        if (project["parent"] != nodes["mobile"]["id"] or project["roots"] or
+                tree["chats"][session]["project"] != project["id"]):
+            raise RuntimeError("Unexpected project hierarchy or folder binding")
+        return session, tree
+
+    saved = wait_for(saved_project)
+    shell("am", "force-stop", package)
+    start()
+    if wait_for(saved_project) != saved:
+        raise RuntimeError("Lost Android project after restart")
+    tap(246, 205)
+    (evidence / "projects.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    print("Android API 35 x86_64 Echo, project tree, background process reclamation and cold restart passed")
 
 
 with TemporaryDirectory() as tmp:

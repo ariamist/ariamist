@@ -11,8 +11,9 @@ import sys
 import tempfile
 import threading
 
-if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-    sys.exit(77)
+from virtual_display import isolate_display
+
+isolate_display()
 
 token = secrets.token_hex(32)
 image = Path(__file__).resolve().parents[1] / "resources/images/ariamist.png"

@@ -23,11 +23,17 @@ kit::ToolDefinition WorkspaceAccess::ReadFile(bool search) {
         if ((search ? path.empty() || path.size() > 256 || !Previewable(path) : !ValidPath(path)) || !context.actor.session || !context.actor.run ||
             !self->grants_.contains(*context.actor.session)) co_return Result::Failure(denied);
         const auto& grant = self->grants_.at(*context.actor.session);
-        if (!self->Granted(*context.actor.session, grant.workspace, grant.model)) co_return Result::Failure(denied);
+        const auto alias = Field(request.arguments, "folder");
+        const bool all = search && alias.empty();
+        auto selected = self->Resolve(*context.actor.session, alias);
+        if (!all && !selected) co_return Result::Failure(denied);
+        std::vector<kit::ToolResourceClaim> claims;
+        for (const auto& [name, root] : grant.roots)
+          if (all || root == selected->workspace) claims.push_back({{root.value + "/" + path}, kit::ResourceAccessMode::Read});
         Json::Object plan{{"session", Json{context.actor.session->value}}, {"grant", Json{grant.nonce}},
-                          {"run", Json{context.actor.run->value}}, {key, Json{path}}};
+                          {"folder", Json{alias}}, {"run", Json{context.actor.run->value}}, {key, Json{path}}};
         co_return Result::Success({.preview = {.title = search ? "Search files" : "Read file", .summary = path},
-            .conflict_keys = std::vector<kit::ToolResourceClaim>{{{grant.workspace.value + "/" + path}, kit::ResourceAccessMode::Read}},
+            .conflict_keys = std::move(claims),
             .execution_data = Json{std::move(plan)}, .undo_support = kit::UndoSupport::None});
       },
       .execute = [self = shared_from_this(), search, key](kit::ToolContext context, kit::PreparedToolCall call)
@@ -41,15 +47,26 @@ kit::ToolDefinition WorkspaceAccess::ReadFile(bool search) {
         auto permitted = [&] { return self->Permitted(session, run, nonce); };
         if (!permitted() || (!search && !ValidPath(path)) || Field(call.request.arguments, key) != path)
           co_return Result::Failure(denied);
-        const auto& grant = self->grants_.at(session);
-        const auto directory = self->directories_.at(grant.workspace);
-        std::optional<std::string> text;
-        if (search)
-          text = co_await huxerui::RunWorker(self->backend_.search, directory, path, context.StopToken(), grant.revocation.get_token());
-        else text = co_await huxerui::RunWorker(self->backend_.read, directory, path, context.StopToken());
-        if (context.StopToken().stop_requested()) co_return Result::Success({.outcome = kit::ToolOutcome::Cancelled});
-        if (!permitted() || !text) co_return Result::Failure(denied);
-        Json value{Json::Object{{key, Json{path}}, {search ? "matches" : "text", Json{std::move(*text)}}}};
+        const auto grant = self->grants_.at(session);
+        const auto alias = Field(plan, "folder");
+        auto selected = self->Resolve(session, alias);
+        if ((!search || !alias.empty()) && !selected) co_return Result::Failure(denied);
+        std::string result;
+        for (const auto& [name, id] : grant.roots) {
+          if (selected && id != selected->workspace) continue;
+          if (!permitted() || !self->Granted(session, id, grant.model)) co_return Result::Failure(denied);
+          const auto directory = self->directories_.at(id);
+          std::optional<std::string> text;
+          if (search)
+            text = co_await huxerui::RunWorker(self->backend_.search, directory, path, context.StopToken(), grant.revocation.get_token());
+          else text = co_await huxerui::RunWorker(self->backend_.read, directory, path, context.StopToken());
+          if (context.StopToken().stop_requested()) co_return Result::Success({.outcome = kit::ToolOutcome::Cancelled});
+          if (!permitted() || !text) co_return Result::Failure(denied);
+          if (!search) self->turns_[run].pending.emplace(name, path);
+          if (grant.roots.size() > 1) result += "\n[" + name + "]\n";
+          result += *text;
+        }
+        Json value{Json::Object{{key, Json{path}}, {search ? "matches" : "text", Json{std::move(result)}}}};
         co_return Result::Success({.outcome = kit::ToolOutcome::Succeeded, .model_value = std::move(value)});
       },
   };

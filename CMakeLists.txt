@@ -106,7 +106,7 @@ if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         if (ARIAMIST_USE_MODULES)
             set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES ON)
             target_sources(${target} PRIVATE FILE_SET CXX_MODULES FILES src/agent/runtime.cppm src/storage/profile.cppm
-                src/config/providers.cppm src/workspace/access.cppm src/mcp/connection.cppm)
+                src/projects/tree.cppm src/config/providers.cppm src/workspace/access.cppm src/mcp/connection.cppm)
             if (ARIAMIST_DESKTOP)
                 target_sources(${target} PRIVATE FILE_SET CXX_MODULES FILES src/updates/updates.cppm)
             endif ()
@@ -126,6 +126,11 @@ huxerui_add_resources(ariamist
 huxerui_configure_project_app(ariamist)
 
 # Select the ecosystem libraries before AgentKit requests its bundled revisions.
+ariamist_use_library(Media)
+ariamist_use_library(AlphaVideo)
+if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+    target_compile_definitions(ariamist PRIVATE ARIAMIST_ALPHA_VIDEO=1)
+endif ()
 ariamist_use_library(Markdown)
 ariamist_use_library(RichEditor)
 ariamist_adapt_richeditor()
@@ -228,7 +233,9 @@ if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
             set_tests_properties(ariamist.signed_updates PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
             add_test(NAME ariamist.review COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/workspace.py" $<TARGET_FILE:ariamist_tests> review)
-            set_tests_properties(ariamist.review PROPERTIES TIMEOUT 65 SKIP_RETURN_CODE 77)
+            add_test(NAME ariamist.projects COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/workspace.py" $<TARGET_FILE:ariamist_tests> projects)
+            set_tests_properties(ariamist.projects ariamist.review PROPERTIES TIMEOUT 65 SKIP_RETURN_CODE 77)
             foreach (scenario IN ITEMS protocols workspace updates mcp catalog images presets exchange web_profile)
                 add_test(NAME ariamist.${scenario} COMMAND "${Python3_EXECUTABLE}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/${scenario}.py" $<TARGET_FILE:ariamist_tests>)

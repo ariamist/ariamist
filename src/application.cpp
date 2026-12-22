@@ -1,3 +1,5 @@
+#include <huxerui/alphavideo.h>
+#include <huxerui/media_player.h>
 #include "ui/shell.h"
 
 #if ARIAMIST_HAS_VAULT
@@ -22,6 +24,7 @@ const huxerui::Application application{
         .show_debug_overlay = false,
         .single_instance = true,
         .application_hooks = {
+            huxerui::media::Install, huxerui::alphavideo::Install,
 #if ARIAMIST_HAS_VAULT
             huxerui::securestorage::Install,
 #endif

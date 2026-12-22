@@ -25,6 +25,8 @@ inline std::string Field(const Json& json, std::string_view name) {
 
 inline huxerui::agentkit::JsonSchema Fields(std::initializer_list<std::string> keys) {
   Json::Object properties;
+  properties.emplace("folder", Json{Json::Object{{"type", Json{std::string("string")}},
+      {"description", Json{std::string("Authorized folder alias. Required for multiple roots except search across all.")}}}});
   Json::Array required;
   for (const auto& key : keys) {
     properties.emplace(key, Json{Json::Object{{"type", Json{std::string("string")}}}});

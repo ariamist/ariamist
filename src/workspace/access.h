@@ -3,6 +3,7 @@
 #include <huxerui/agentkit/runtime.h>
 
 #include "receipt.h"
+#include "projects/tree.h"
 #include <set>
 
 namespace ariamist {
@@ -65,6 +66,12 @@ class WorkspaceAccess final : public huxerui::agentkit::SkillSource,
     Model model;
     std::string nonce;
     std::stop_source revocation;
+    std::map<std::string, WorkspaceId> roots;
+    std::optional<WorkspaceId> anchor;
+    std::string Alias() const {
+      for (const auto& [alias, root] : roots) if (root == workspace) return alias;
+      return {};
+    }
   };
 
 public:
@@ -83,6 +90,14 @@ public:
   huxerui::Task<bool> Allow(SessionId session, WorkspaceId id, Model model);
   bool HasGrant(const SessionId& session) const;
   void Revoke(const SessionId& session);
+  void Revoke(const SessionId& session, const WorkspaceId& id);
+  bool HasGrant(const SessionId& session, const WorkspaceId& id) const;
+  void Sync(const ProjectTree& projects);
+  void ModelChanged(const SessionId& session, const Model& model);
+  huxerui::agentkit::ModelRegistration WithRules(huxerui::agentkit::ModelRegistration model);
+  huxerui::Task<void> Preview(SessionId session, Model model, std::string targets);
+  std::string PreviewText(const SessionId& session, const Model& model) const;
+  bool Compatible(const ProjectNode& project, const Directory& directory) const;
   void RevokeModel(const huxerui::agentkit::ModelId& id);
   huxerui::agentkit::WorkspaceResolver Resolver();
   huxerui::agentkit::AccessPolicy Policy();
@@ -114,10 +129,36 @@ private:
   huxerui::Task<std::vector<SkillFiles>> ReadSkills(huxerui::agentkit::SkillSourceRequest request, std::string id);
   huxerui::agentkit::ToolDefinition ReadFile(bool search);
   huxerui::agentkit::ToolDefinition EditFile(bool revert, std::optional<std::string> replacement = {});
+  ProjectTree projects_;
+  using Run = huxerui::agentkit::RunId;
+  using Targets = std::set<std::pair<std::string, std::string>>;
+  using Versions = std::map<std::string, std::string>;
+  struct RuleSet {
+    std::string prompt, preview;
+    Versions versions;
+    bool valid = true;
+  };
+  struct Turn {
+    SessionId session;
+    Targets pending;
+    Versions delivered;
+    bool started = false;
+    std::optional<std::string> input;
+  };
+  std::map<Run, Turn> turns_;
+  std::map<SessionId, std::pair<Model, std::string>> previews_;
+  std::map<std::pair<Run, std::string>, Versions> plans_;
+  Targets ParseTargets(const SessionId& session, const Model& model, const std::string& text) const;
+  huxerui::Task<RuleSet> Rules(SessionId session, Model model, Targets targets);
+  huxerui::Task<bool> CheckRules(SessionId session, Run run, Grant grant, std::string call, std::string path, bool execute, bool review);
+  huxerui::Task<bool> Inject(huxerui::agentkit::ModelTurnRequest& request);
+  bool Anchored(const SessionId& session, std::optional<WorkspaceId> anchor, const Model& model) const;
+  std::optional<Grant> Resolve(const SessionId& session, const std::string& alias) const;
   struct ReviewIntent {
     huxerui::agentkit::CommandId command;
     huxerui::agentkit::ToolCallId original;
     std::string nonce;
+    WorkspaceId workspace;
     std::string path;
     std::optional<std::string> replacement;
     huxerui::agentkit::RunId run;

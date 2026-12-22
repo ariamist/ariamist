@@ -281,6 +281,48 @@ void PaginationTest() {
   std::set<kit::SessionId> ids;
   for (const auto& row : state->sessions.Get()) ids.insert(row.id);
   Check(ids.size() == 55 && state->sessions->size() == 55, "missing or duplicate session after reorder");
+  auto deep = state->sessions->back();
+  state->Update(deep, kit::RenameSession{"Nested needle"});
+  f.Wait([&] {
+    if (state->busy) return false;
+    for (const auto& row : state->sessions.Get())
+      if (row.id == deep.id) return row.title == "Nested needle";
+    return false;
+  });
+  auto tree = state->Projects();
+  auto top = tree.Add("", "HuxerUI", true);
+  auto middle = tree.Add(top, "Libraries", true);
+  auto bottom = tree.Add(middle, "Tools", true);
+  auto first = tree.Add(bottom, "First", false);
+  for (int i = 1; i < 50; ++i) tree.Add(bottom, "Project " + std::to_string(i), false);
+  Check(!tree.Move(top, bottom) && tree.Shift(first, 1), "cycle or sibling order");
+  Check(tree.Attach(first, "one", "app") && tree.Attach(first, "two", "kit") &&
+        !tree.Attach(first, "one", "other") && !tree.Attach(first, "three", "kit"), "duplicate folder or alias");
+  for (const auto& row : state->sessions.Get()) tree.Assign(row.id.value, first, {});
+  auto second = tree.nodes.back().id;
+  Check(tree.Attach(second, "two", "kit"), "cannot share a folder across projects");
+  Check(!tree.Detach(first, "one") && tree.Detach(first, "two") && tree.Find(second)->roots.size() == 1,
+        "primary removal or shared folder isolation");
+  tree.Find(top)->collapsed = true;
+  Check(ariamist::ProjectTree::Decode(tree.Encode()) == tree, "project metadata roundtrip failed");
+  state->SaveProjects(tree);
+  f.Wait([&] { return !state->busy; });
+  Check(state->Projects() == tree, "session assignment failed");
+  auto search = f.ui.Find(UiSelector::Key("project-search"));
+  f.Wait([&] { return search.Exists(); });
+  search.Tap();
+  search.ReplaceText("Nested needle");
+  auto match = f.ui.Find(UiSelector::Key("open-" + deep.id.value));
+  f.Wait([&] { return match.Exists() && f.ui.Find(UiSelector::Key("toggle-" + first)).Exists(); });
+  match.Tap();
+  f.Wait([&] { return !state->busy && state->active.Get() == deep.id; });
+  search.Tap();
+  search.ReplaceText("");
+  f.Wait([&] { return !f.ui.Find(UiSelector::Key("toggle-" + first)).Exists(); });
+  tree.Remove(middle);
+  Check(tree.Find(bottom)->parent == top && tree.Valid(), "group promotion");
+  tree.Remove(first);
+  Check(tree.chats.empty() && tree.Valid(), "orphaned sessions");
   f.Close();
 }
 
@@ -382,7 +424,7 @@ void DeleteDialogTest() {
   f.Wait([&] { return state->sessions->size() == 1; });
   auto id = state->active.Get();
   auto button = f.ui.Find(UiSelector::Key("actions-" + id.value));
-  auto confirm = f.ui.Find(UiSelector::Text("Delete"));
+  auto confirm = f.ui.Find(UiSelector::AllOf(UiSelector::Text("Delete"), UiSelector::Enabled(true)));
   auto cancel = f.ui.Find(UiSelector::Text("Cancel"));
   for (bool remove : {false, true}) {
     f.Wait([&] { return button.Exists(); });

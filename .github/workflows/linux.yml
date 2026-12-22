@@ -48,7 +48,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build
           if [[ "$TARGET" == linux ]]; then
-            sudo apt-get install -y clang-20 clang-tools-20 libc++-20-dev libc++abi-20-dev libgtk-4-dev libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq rpm rpm2cpio cpio
+            sudo apt-get install -y clang-20 clang-tools-20 libc++-20-dev libc++abi-20-dev \
+              libgtk-4-dev libpulse-dev libgtk-4-media-gstreamer libgstreamer1.0-dev \
+              libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-libav \
+              libepoxy-dev libsoup-3.0-dev libsecret-1-dev xvfb xauth openssl dpkg-dev file jq rpm rpm2cpio cpio
             echo CC=clang-20 >> "$GITHUB_ENV"
             echo CXX=clang++-20 >> "$GITHUB_ENV"
             echo CXXFLAGS=-stdlib=libc++ >> "$GITHUB_ENV"
@@ -151,7 +154,7 @@ jobs:
         run: |
           command=(ctest --test-dir "$BUILD_PATH" --output-on-failure --no-tests=error --output-junit results.xml)
           if [[ "$TARGET" == linux ]]; then
-            xvfb-run -a "${command[@]}"
+            ARIAMIST_TEST_USE_DISPLAY=1 GDK_BACKEND=x11 xvfb-run -a "${command[@]}"
           else
             echo "Running shared directory and authorization tests on $TARGET. Linux process and loopback fixtures are excluded." >> "$GITHUB_STEP_SUMMARY"
             "${command[@]}"

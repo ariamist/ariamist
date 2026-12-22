@@ -268,7 +268,7 @@ bool Visit(const Directory& directory, const std::string& path, const Visitor& v
 
 bool Absent(Directory directory, std::string name) {
   Path target;
-  return !name.contains('/') && target.Target(directory, name) && Missing(target);
+  return target.Target(directory, name) && Missing(target);
 }
 
 Result Replace(Directory directory, Replacement patch, std::stop_token stop) {

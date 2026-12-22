@@ -109,6 +109,42 @@ async function check(browser) {
     await send('redeployed');
     console.log('Same-origin upgrade, rollback and redeployment retained all Echo replies');
   }
+  // Create a nested project in the candidate and verify its membership survives a reload.
+  await click(222, 82);
+  await click(256, 133);
+  await page.keyboard.type('WebGroup');
+  await click(662, 425);
+  await click(220, 211);
+  await click(263, 294);
+  await page.keyboard.type('WebProject');
+  await click(660, 425);
+  await click(220, 251);
+  await click(266, 296);
+  await send('projectchat');
+  await page.reload();
+  await mount();
+  await page.waitForFunction(async () => {
+    const open = indexedDB.open('/huxerui/org.ariamist.app');
+    const db = await new Promise((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      const read = db.transaction('FILE_DATA').objectStore('FILE_DATA').getAll();
+      const files = await new Promise((resolve, reject) => {
+        read.onsuccess = () => resolve(read.result);
+        read.onerror = () => reject(read.error);
+      });
+      return files.some(file => {
+        const data = new TextDecoder().decode(file.contents);
+        return data.includes('WebGroup') && data.includes('WebProject') && data.includes('Echo: projectchat') &&
+               data.includes('"current":""') && data.includes('"roots":[]');
+      });
+    } finally {
+      db.close();
+    }
+  }, null, {timeout: 8000});
+
   // Let Chromium's cached write allowance expire after reducing the origin quota.
   // Observe the browser's own abort event without simulating a storage error.
   const cdp = await context.newCDPSession(page);
@@ -139,7 +175,7 @@ async function check(browser) {
 
   // Verify tool discovery sends the required headers and a 307 never forwards the body.
   await click(110, 730);
-  await click(535, 487);
+  await click(535, 510);
   await click(490, 378);
   await page.keyboard.type(new URL('/mcp', url).href);
   await page.waitForTimeout(250);
@@ -162,7 +198,7 @@ async function check(browser) {
   });
   await denied.goto(url);
   await denied.getByText(/Could not start.*storage/).waitFor();
-  console.log('Chromium ' + browser.version() + ' passed Echo, reload, tab lock, MCP, redirect, storage denial and quota recovery');
+  console.log('Chromium ' + browser.version() + ' passed Echo, project tree, reload, tab lock, MCP, redirect, storage denial and quota recovery');
 }
 
 (async () => {

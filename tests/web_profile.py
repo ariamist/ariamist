@@ -5,8 +5,9 @@ import subprocess
 import sys
 import tempfile
 
-if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-    sys.exit(77)
+from virtual_display import isolate_display
+
+isolate_display()
 
 with tempfile.TemporaryDirectory() as folder:
     path = Path(folder, "test.cbor")

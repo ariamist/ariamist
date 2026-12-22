@@ -78,6 +78,10 @@ huxeruiLibraryGraph.libraries.eachWithIndex { library, index ->
             huxeruiLibraries.add([target: library.target, coordinate: manifest.coordinate])
         } else if (!archives.isEmpty()) {
             huxeruiLibraries.add([target: library.target, archives: archives])
+        } else if (library.target == "HuxerUI::AlphaVideo" &&
+                   new File(libraryDirectory, "src/main/cpp").isDirectory()) {
+            // AlphaVideo's Android backend is compiled directly by the upstream CMake target.
+            return
         } else {
             throw new GradleException("Android library package is missing build.gradle: ${libraryDirectory}")
         }

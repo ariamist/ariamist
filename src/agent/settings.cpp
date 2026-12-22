@@ -128,6 +128,7 @@ void AgentAppState::RefreshSelection() {
   // A one-off choice belongs to the next primary input, never to a selection popup.
   BindSideChat(ref.id);
   if (auto it = overrides_.find(active.Get()); it != overrides_.end()) ref = it->second.ref;
+  if (folders_) folders_->ModelChanged(active.Get(), ref);
   next = kit::UserRunOptions{.model = ref};
   model_label = MissingSelection() ? std::string{} : Describe(ref);
 }
@@ -307,7 +308,7 @@ kit::Async<void> AgentAppState::PublishAsync(ModelVersion model, std::string key
   }
   if (!secure) temporary_keys_[model.credential_ref] = std::move(key);
   const auto tools = provider.Value().provider->Capabilities().tool_calls;
-  auto registered = runtime_->RegisterModel(std::move(provider).Value());
+  auto registered = runtime_->RegisterModel(folders_->WithRules(std::move(provider).Value()));
   if (!registered.Succeeded()) co_return registered;
   folders_->RevokeModel(model.ref.id);
   auto revoked = co_await mcp_->Revoke({}, model.ref.id, false);

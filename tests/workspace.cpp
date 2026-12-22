@@ -68,8 +68,24 @@ Task<void> ReviewEdit(Host host, std::string prompt, std::string expected) {
   auto& plan = std::get<kit::ToolApproval>(approval->body);
   Require(plan.preview.summary.contains("docs/edit.txt") && plan.preview.targets.size() == 1 &&
           plan.preview.targets.front().expected && plan.preview.title.contains("Ariamist") &&
-          plan.preview.summary.contains(prompt == "undo" ? "− violet" : "− green") &&
-          plan.preview.summary.contains(prompt == "undo" ? "+ green" : "+ violet"), "Incorrect edit preview");
+          plan.preview.summary.contains(prompt.starts_with("undo") ? "− violet" : "− green") &&
+          plan.preview.summary.contains(prompt.starts_with("undo") ? "+ green" : "+ violet"), "Incorrect edit preview");
+  if (prompt.starts_with("deny @")) {
+    auto tree = host->Projects();
+    auto session = host->active->value;
+    auto before_move = tree.Of(session);
+    tree.Assign(session, {}, {});
+    host->SaveProjects(tree);
+    co_await Until([host] { return !host->busy; });
+    Require(host->error->has_value() && host->error->value().provider_code == "project_busy" &&
+            host->Projects().Of(session) == before_move, "Moved a session with a pending approval");
+    host->error = std::nullopt;
+  }
+  if (prompt.starts_with("rule-change")) {
+    co_await RunWorker([](std::string root) {
+      std::ofstream(root + "/docs/AGENTS.md") << "app-docs-guidance changed";
+    }, folder);
+  }
   if (prompt == "conflict") {
     co_await RunWorker([](std::string root) {
       std::ofstream(root + "/docs/edit.txt") << "external";
@@ -80,7 +96,7 @@ Task<void> ReviewEdit(Host host, std::string prompt, std::string expected) {
     Require(result.Succeeded(), "Cannot cancel edit");
   } else {
     kit::InteractionReply reply{approval->id, approval->version,
-        prompt == "deny" ? kit::ApprovalDecision::Deny : kit::ApprovalDecision::Approve};
+        prompt.starts_with("deny") ? kit::ApprovalDecision::Deny : kit::ApprovalDecision::Approve};
     const auto command = kit::NewCommandId();
     auto result = co_await chat->SubmitAsync(command, reply);
     Require(result.Succeeded(), "Cannot submit approval");
@@ -93,8 +109,8 @@ Task<void> ReviewEdit(Host host, std::string prompt, std::string expected) {
   const auto snapshot = chat->Snapshot();
   auto& tool = snapshot->tools.back();
   using enum kit::ToolCallState;
-  const auto state = prompt == "cancel" ? Cancelled : prompt == "deny" ? Denied :
-                     prompt == "conflict" ? Conflict : Succeeded;
+  const auto state = prompt == "cancel" ? Cancelled : prompt.starts_with("deny") ? Denied :
+                     (prompt == "conflict" || prompt.starts_with("rule-change")) ? Conflict : Succeeded;
   Require(tool.id == plan.call && tool.state == state, "Unexpected tool outcome for " + prompt +
       " (" + std::to_string(static_cast<int>(tool.state)) + ")");
   if (state == Succeeded)
@@ -179,6 +195,169 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
   co_await Ready(host);
   if (mode == "review" || mode == "review-restored") {
     co_await TestReview(host, mode, base, token, path);
+    bool closed = false;
+    host->RequestClose([&closed] { closed = true; });
+    co_await Until([&closed] { return closed; });
+    co_return;
+  }
+  if (mode == "legacy-tree" || mode == "legacy-upgraded") {
+    if (mode == "legacy-tree") {
+      host->OpenFolder(path);
+      co_await Ready(host);
+      auto first = host->active.Get();
+      host->OpenFolder(path);
+      co_await Ready(host);
+      host->OpenFolder(path + "-other/A");
+      co_await Ready(host);
+      host->ForgetFolder(*host->Folder());
+      co_await Ready(host);
+      co_await Until([host] { return host->sessions->size() == 4; });
+      auto rows = host->sessions.Get();
+      for (const auto& row : rows) if (row.id == first) host->Update(row, kit::ArchiveSession{});
+      co_await Ready(host);
+    } else {
+      co_await Until([host] { return host->sessions->size() == 4; });
+      auto tree = host->Projects();
+      Require(tree.nodes.size() == 2 && tree.chats.size() == 3, "Wrong migrated project count");
+      int archived = 0;
+      for (const auto& row : host->sessions.Get()) {
+        if (row.lifecycle == kit::SessionLifecycle::Archived) ++archived;
+        const auto member = tree.Of(row.id.value);
+        Require(row.workspace ? member.current == row.workspace->value : member.project.empty(),
+                "Wrong migrated conversation identity");
+      }
+      Require(archived == 1 && host->Folder() && host->Folder()->path.empty() && !host->Folder()->granted,
+              "Legacy archive or disconnected selection lost");
+    }
+    bool closed = false;
+    host->RequestClose([&closed] { closed = true; });
+    co_await Until([&closed] { return closed; });
+    co_return;
+  }
+  if (mode == "projects" || mode == "projects-restored") {
+    auto chat = host->conversation.Get();
+    auto observation = co_await chat->ObserveAsync([](auto) {});
+    Require(observation.Succeeded(), "Cannot observe project conversation");
+    co_await Until([chat] { return chat->Snapshot() != nullptr; });
+    const auto session = host->active->value;
+    if (mode == "projects") {
+      ariamist::ModelVersion model{{}, {"openai", "workspace", "chat-completions", base}, ""};
+      host->SaveModel(model, token);
+      co_await Ready(host);
+      host->SelectModel(host->Models().back().ref.id, false);
+      co_await Ready(host);
+      auto tree = host->Projects();
+      auto group = tree.Add("", "Community", true);
+      auto sub = tree.Add(group, "Libraries", true);
+      auto project = tree.Add(sub, "Workspace", false);
+      tree.Assign(session, project, "");
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      host->OpenFolder(path, project);
+      co_await Ready(host);
+      host->OpenFolder(path + "/docs", project);
+      co_await Ready(host);
+      Require(host->folder_unavailable, "Nested root accepted");
+      host->OpenFolder(path + "-kit", project);
+      co_await Ready(host);
+      tree = host->Projects();
+      auto p = tree.Find(project);
+      Require(p && p->roots.size() == 2, "Cannot attach two roots");
+      p->roots[0].alias = "app";
+      p->roots[1].alias = "kit";
+      tree.rules = "user-guidance";
+      p->rules = "project-guidance";
+      const auto first = p->roots[0].folder, second = p->roots[1].folder;
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      Require(host->Folder() && !host->Folder()->granted, "Implicit folder grant");
+      host->SetFolderRead(*host->Folder(), true);
+      co_await Ready(host);
+      co_await Send(host, "only-app @app/docs/edit.txt", true);
+      tree.chats[session].current = second;
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      Require(!host->Folder()->granted, "Second directory inherited permissions");
+      host->SetFolderRead(*host->Folder(), true);
+      co_await Ready(host);
+      co_await Send(host, "both @app/docs/edit.txt @kit/docs/edit.txt", true);
+      co_await Send(host, "discover @app/docs/edit.txt", true);
+      co_await Send(host, "ambiguous", true);
+      co_await ReviewEdit(host, "deny @kit/docs/edit.txt", "color: green");
+      tree.chats[session].current = first;
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      Require(host->Folder()->granted, "First grant lost");
+      co_await ReviewEdit(host, "rule-change @app/docs/edit.txt", "color: green");
+      co_await ReviewEdit(host, "approve @app/docs/edit.txt", "color: violet");
+      co_await ReviewEdit(host, "undo @app/docs/edit.txt", "color: green");
+      host->SetFolderRead(*host->Folder(), false);
+      co_await Ready(host);
+      tree.chats[session].current = second;
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      Require(host->Folder()->granted, "Revoked the unrelated root");
+      co_await Send(host, "only-kit @kit/docs/edit.txt", true);
+      host->PreviewRules("@kit/docs/edit.txt");
+      co_await Ready(host);
+      Require(host->RulePreview().contains("kit/docs/AGENTS.md") && !host->RulePreview().contains("app/"),
+              "Incorrect rule preview");
+      for (int size : {16384, 16385, -1}) {
+        co_await RunWorker([](std::string file, int count) {
+          std::ofstream(file, std::ios::binary) << (count < 0 ? std::string("\xff") : std::string(count, 'z'));
+        }, path + "-kit/docs/AGENTS.md", size);
+        host->PreviewRules("@kit/docs/edit.txt");
+        co_await Ready(host);
+        Require(host->RulePreview().contains(size < 0 ? "invalid UTF-8" : size == 16384 ? "16384 B" : "limit exceeded"),
+                "Rule size or encoding check failed");
+      }
+    } else {
+      auto member = host->Projects().Of(session);
+      Require(host->Projects().Path(member.project) == "Community / Libraries / Workspace" &&
+              host->Folder() && host->Folder()->path == path + "-kit" && !host->Folder()->granted,
+              "Project restart lost selection or retained permissions");
+      auto tree = host->Projects();
+      auto p = tree.Find(member.project);
+      auto original = p->roots.front().folder;
+      auto shared = p->roots.back().folder;
+      auto other = tree.Add({}, "Another", false);
+      Require(tree.Attach(other, shared, "shared"), "Cannot share a directory");
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      host->SetFolderRead(*host->Folder(), true);
+      co_await Ready(host);
+      Require(host->Folder()->granted, "Reauthorization failed");
+      tree.Assign(session, other, {});
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      Require(host->Folder()->id.value == shared && !host->Folder()->granted, "Cross-project grant leak");
+      tree.Remove(other);
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      Require(!host->Folder() && host->active->value == session, "Removing project lost the conversation");
+      host->NewProjectChat(member.project);
+      co_await Ready(host);
+      Require(host->Folder()->id.value == original && !host->Folder()->granted, "Wrong primary folder");
+      auto existing = host->active.Get();
+      tree = host->Projects();
+      auto& roots = tree.Find(member.project)->roots;
+      std::swap(roots.front(), roots.back());
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      Require(host->Folder()->id.value == original, "Changing the primary changed an existing selection");
+      host->NewProjectChat(member.project);
+      co_await Ready(host);
+      Require(host->Folder()->id.value == shared && !host->Folder()->granted, "New primary not selected");
+      tree = host->Projects();
+      Require(tree.Detach(member.project, original) && tree.Of(existing.value).current.empty(),
+              "Removed directory silently redirected a chat");
+      host->SaveProjects(tree);
+      co_await Ready(host);
+      host->Open(existing);
+      co_await Ready(host);
+      Require(!host->Folder(), "Removed root remained selected");
+    }
+    observation.Value().Reset();
     bool closed = false;
     host->RequestClose([&closed] { closed = true; });
     co_await Until([&closed] { return closed; });

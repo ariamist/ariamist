@@ -12,8 +12,9 @@ import threading
 import time
 from contextlib import closing
 
-if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-    sys.exit(77)
+from virtual_display import isolate_display
+
+isolate_display()
 
 token = secrets.token_hex(32)
 paths = {"valid": "docs/example.txt", "outside": "../outside.txt", "symlink": "escape.txt"}
@@ -30,6 +31,14 @@ calls["deny-command"] = calls["make"] = ("run_command", {"command": "mkdir", "pa
 calls["count"] = ("run_command", {"command": "wc_lines", "path": "docs/lines.txt"})
 calls["before"] = calls["after"] = ("read_file", {"path": "docs/edit.txt"})
 calls["external"] = ("", {"action": "reviewed"})
+calls["only-app @app/docs/edit.txt"] = calls["both @app/docs/edit.txt @kit/docs/edit.txt"] = calls["search"]
+calls["only-kit @kit/docs/edit.txt"] = calls["search"]
+calls["discover @app/docs/edit.txt"] = ("read_file", {"folder": "kit", "path": "docs/edit.txt"})
+calls["ambiguous"] = calls["approve"]
+for action, alias in [("approve", "app"), ("deny", "kit"), ("undo", "app")]:
+    name, arguments = calls[action]
+    calls[f"{action} @{alias}/docs/edit.txt"] = (name, dict(arguments, folder=alias))
+calls["rule-change @app/docs/edit.txt"] = calls["approve @app/docs/edit.txt"]
 external_methods = []
 calls["use-skill"] = ("agentkit_read_skill", {})
 prompts = set(calls) | {"ordinary", "revoked", "unsupported", "stale-skill", "revoked-skill"}
@@ -73,6 +82,26 @@ class Handler(BaseHTTPRequestHandler):
             tools = [item["function"]["name"] for item in body.get("tools", [])]
             turns.append((prompt, result, tools))
             assert b"workspace-outside" not in data
+            if "@" in prompt or prompt == "ambiguous":
+                system = "\n".join(m["content"] for m in messages if m["role"] == "system")
+                assert system.index("user-guidance") < system.index("project-guidance")
+                if not result or prompt.startswith("discover"):
+                    roots = [alias for alias in ("app", "kit") if "@" + alias in prompt]
+                    if result:
+                        roots = ["kit"]
+                    for alias in ("app", "kit"):
+                        for level in ("root", "docs"):
+                            assert system.count(alias + "-" + level + "-guidance") == int(alias in roots)
+                        if alias in roots:
+                            assert system.index(alias + "-root-guidance") < system.index(alias + "-docs-guidance")
+                if result and calls[prompt][0] == "search_files":
+                    content = messages[-1]["content"]
+                    if prompt.startswith("both"):
+                        assert "[kit]" in content and "[app]" in content
+                    assert ("kit-only.txt" in content) == (not prompt.startswith("only-app"))
+                    assert ("app-only.txt" in content) == (not prompt.startswith("only-kit"))
+                if result and prompt.startswith("approve"):
+                    calls["undo @app/docs/edit.txt"][1]["call_id"] = json.loads(messages[-1]["content"])["call_id"]
             if prompt not in calls:
                 assert b"workspace-alpha" not in data
             assert b"unselected-guidance" not in data
@@ -183,6 +212,41 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
             print(output[-1200:].decode(errors="replace"))
             raise RuntimeError(f"{mode}, status={proc.returncode}, turns={turns}, errors={errors}")
 
+    if sys.argv[2:] == ["projects"]:
+        legacy = Path(temp, "legacy.sqlite3")
+        Path(temp, "A-other/A").mkdir(parents=True)
+        run("legacy-tree", root, legacy)
+        with closing(sqlite3.connect(legacy)) as db, db:
+            db.execute("DELETE FROM ariamist_settings WHERE key='project_tree/v1'")
+            last = db.execute("SELECT value FROM ariamist_settings WHERE key='last_session'").fetchone()[0]
+        upgraded = []
+        for _ in range(2):
+            run("legacy-upgraded", root, legacy)
+            with closing(sqlite3.connect(legacy)) as db:
+                settings = dict(db.execute("SELECT key,value FROM ariamist_settings"))
+                assert settings["last_session"] == last
+                upgraded.append(json.loads(settings["project_tree/v1"]))
+        assert upgraded[0] == upgraded[1]
+        kit = Path(temp, "A-kit")
+        (kit / "docs").mkdir(parents=True)
+        for alias, directory in [("app", root), ("kit", kit)]:
+            (directory / "docs/edit.txt").write_text("color: green")
+            (directory / f"{alias}-only.txt").write_text("green")
+            (directory / "AGENTS.md").write_text(alias + "-root-guidance")
+            (directory / "docs/AGENTS.md").write_text(alias + "-docs-guidance")
+        run("projects", root)
+        run("projects-restored", root)
+        for directory in (root, kit):
+            assert (directory / "docs/edit.txt").read_text() == "color: green"
+        with closing(sqlite3.connect(original)) as db:
+            for marker in (b"app-docs-guidance", b"kit-root-guidance", b"project-guidance"):
+                assert not db.execute("SELECT 1 FROM agentkit_store_records WHERE instr(data, ?)", (marker,)).fetchone()
+            assert db.execute("SELECT COUNT(*) FROM ariamist_file_receipts").fetchone() == (2,)
+            assert db.execute("SELECT COUNT(DISTINCT workspace) FROM ariamist_file_receipts").fetchone() == (1,)
+        server.shutdown()
+        thread.join()
+        sys.exit(0)
+
     if sys.argv[2:] == ["review"]:
         (root / "docs/source.cpp").write_text('auto color = "red";')
         (root / "docs/report.csv").write_text("color,count\nred,2")
@@ -229,7 +293,15 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     run("verified", root, crash)
     run("unknown", root, unknown)
     assert target.stat().st_ino == modified.st_ino and target.stat().st_ctime_ns == modified.st_ctime_ns
+    # Upgrade a real legacy folder chat without changing the AgentKit history or receipts.
+    with closing(sqlite3.connect(original)) as db, db:
+        db.execute("DELETE FROM ariamist_settings WHERE key='project_tree/v1'")
+        last = db.execute("SELECT value FROM ariamist_settings WHERE key='last_session'").fetchone()[0]
     run("unsupported", root)
+    with closing(sqlite3.connect(original)) as db:
+        tree = json.loads(db.execute("SELECT value FROM ariamist_settings WHERE key='project_tree/v1'").fetchone()[0])
+        assert len(tree["nodes"]) == 1 and tree["chats"][last]["current"] == tree["nodes"][0]["roots"][0]["folder"]
+        assert len(tree["chats"]) == 1
     moved = root.rename(Path(temp, "moved"))
     root.mkdir()
     run("moved", moved)

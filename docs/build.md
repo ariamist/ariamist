@@ -6,7 +6,7 @@
 
 - Git, network access for the first build and the `huxerui` CLI on `PATH` (CLI 0.8.0 tested).
 - CMake 3.20+ and a compiler supporting C++23 or later. For named modules on Linux, use CMake 3.28+, Ninja 1.11+, and GCC 15+ or Clang 16+ with `clang-scan-deps`.
-- For Linux, install GTK 4, GLib 2 with GIO, libepoxy, libsoup 3 and libsecret development packages. The [platform workflow](../.github/workflows/linux.yml) lists the Ubuntu packages. The Linux test suite also uses Python 3 with SQLite and the OpenSSL 3 CLI for temporary test signatures.
+- For Linux, install GTK 4, GLib 2 with GIO, libepoxy, libsoup 3, libsecret, libpulse and GStreamer 1.24+ (app, audio, video) development packages. The optional title-bar effect uses the [GTK GStreamer backend](https://packages.ubuntu.com/noble/libgtk-4-media-gstreamer), MP4 demuxing and an H.264 decoder. The static icon remains available if playback fails. The [platform workflow](../.github/workflows/linux.yml) lists the Ubuntu packages. The Linux test suite also uses Python 3 with SQLite and the OpenSSL 3 CLI for temporary test signatures.
 - Linux packaging requires patchelf 0.19.0+ and binutils. Install `file` and `dpkg-dev` for deb. For RPM use `rpm-build` on Fedora or `rpm`, `rpm2cpio` and `cpio` on Ubuntu.
 - Check host readiness with `huxerui doctor <platform>`.
 
@@ -35,7 +35,7 @@ HuxerUI's tested Web transport rejects manual redirects before sending a request
 
 ## Offline tests
 
-The tests run without external models or real credentials. All desktop jobs check directory access, version conflicts and authorization expiry. The Ubuntu job requires modules. Test both the module and header configurations locally on Fedora. The signed updater test uses the OpenSSL 3 command line with an ephemeral signing key and a disposable installation. The native protocol, workspace, MCP and update tests use temporary loopback servers and skip with code 77 when no display is available. On a headless Linux host, install Xvfb and xauth and prefix the CTest command with `xvfb-run -a`.
+The tests run without external models or real credentials. All desktop jobs check directory access, version conflicts and authorization expiry. The Ubuntu job requires modules. Test both the module and header configurations locally on Fedora. The signed updater test uses the OpenSSL 3 command line with an ephemeral signing key and a disposable installation. Linux protocol, workspace, MCP and updater tests use native GTK networking with local loopback servers. They share a private virtual display across each scenario’s subprocesses. Plain CTest uses `xvfb-run` with `xauth` or falls back to `gtk4-broadwayd` over private Unix sockets. If neither is installed, these cases skip with code 77. CI supplies a single Xvfb display for the full suite. Set `ARIAMIST_TEST_USE_DISPLAY=1` only to reuse a dedicated display or deliberately watch test windows on your desktop.
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DARIAMIST_BUILD_TESTS=ON -DARIAMIST_USE_MODULES=ON
@@ -43,7 +43,7 @@ cmake --build build --target ariamist ariamist_tests
 ctest --test-dir build --output-on-failure --no-tests=error
 ```
 
-To repeat the Linux handoff test with a locally built AppImage, run `python3 tests/signed_updates.py build/ariamist_tests 0.1.0 path/to/ariamist.AppImage` with a display. The updater replaces a temporary file and exercises rollback. This default test never executes the downloaded file.
+To repeat the Linux handoff test with a locally built AppImage, run `python3 tests/signed_updates.py build/ariamist_tests 0.1.0 path/to/ariamist.AppImage`. The updater replaces a temporary file and exercises rollback. This default test never executes the downloaded file.
 
 To exercise automatic restart, append `--relaunch` only for a trusted local Ariamist AppImage of the same version built with a verification public key. Use an empty, dedicated Xvfb display, a private D-Bus session and Python Xlib. The test signs its loopback feed with a disposable key and checks the staged digest against the selected file before launching it. The new app must restore the test profile and acknowledge the update. The test closes the window and checks the session ID, two Echo replies and language preference.
 
@@ -87,7 +87,7 @@ The bilingual [Astro site](../site/) deploys separately through [GitHub Pages](.
 
 ## Framework and community libraries
 
-Every online CMake configuration resolves the latest default branch of HuxerUI, Lib-Markdown, Lib-RichEditor, Lib-AgentKit and, on native targets, Lib-SQLite and Lib-SecureStorage. Desktop builds also resolve Lib-Archive and [Lib-DesktopUpdater](https://github.com/HuxerUI/Lib-DesktopUpdater). [Dependencies.cmake](../cmake/Dependencies.cmake) resolves each HEAD to a full commit for that build. The framework builds from source. The libraries use `huxerui_use_library` with HTTPS URLs. Registering Markdown and RichEditor first keeps AgentKit from selecting older revisions.
+Every online CMake configuration resolves the latest default branch of HuxerUI, [Lib-Media](https://github.com/HuxerUI/Lib-Media), [Lib-AlphaVideo](https://github.com/HuxerUI/Lib-AlphaVideo), Lib-Markdown, Lib-RichEditor, Lib-AgentKit and, on native targets, Lib-SQLite and Lib-SecureStorage. Desktop builds also resolve Lib-Archive and [Lib-DesktopUpdater](https://github.com/HuxerUI/Lib-DesktopUpdater). [Dependencies.cmake](../cmake/Dependencies.cmake) resolves each HEAD to a full commit for that build. The framework builds from source. The libraries use `huxerui_use_library` with HTTPS URLs. Registering Media before AlphaVideo selects the same player for both. On Android, AlphaVideo ships native C++ sources compiled by CMake without a separate Gradle module. Registering Markdown and RichEditor first keeps AgentKit from selecting older revisions.
 
 Check `ariamist-dependencies.txt` in the build directory for resolved commits and compatibility patches. A failed refresh emits a warning and reuses the cached commit if available. To work offline after a successful online build, configure the same directory with `-DARIAMIST_OFFLINE=ON`. Set it back to `OFF` to resume updates.
 

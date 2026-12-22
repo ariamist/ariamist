@@ -1,6 +1,7 @@
 #pragma once
 
 #include "agent/models.h"
+#include "projects/tree.h"
 #include "agent/presets.h"
 #include "config/providers.h"
 
@@ -89,7 +90,13 @@ public:
   void AddMcp(McpGrant grant);
   void UpdateMcp(std::string id, McpAction action);
   huxerui::State<std::optional<huxerui::agentkit::ErrorCode>> mcp_error{std::nullopt};
-  void OpenFolder(std::string path);
+  void OpenFolder(std::string path, std::string project = {}, std::string relocate = {});
+  void NewProjectChat(std::string project);
+  const ProjectTree& Projects() const { (void)settings_revision.Get(); return projects_; }
+  void SaveProjects(ProjectTree tree);
+  void LoadDirectory();
+  std::string RulePreview() const;
+  void PreviewRules(std::string targets);
   huxerui::agentkit::Async<EditReview> ReadReview(huxerui::agentkit::ArtifactRef ref);
   huxerui::agentkit::Async<void> PrepareReview(huxerui::agentkit::ArtifactRef ref,
                                              std::optional<std::string> replacement);
@@ -144,6 +151,9 @@ public:
   huxerui::State<bool> busy{false};
 
 private:
+  ProjectTree projects_;
+  huxerui::agentkit::Async<void> LoadProjects();
+  huxerui::agentkit::Async<void> StoreProjects(ProjectTree tree);
   using Chat = std::shared_ptr<huxerui::agentkit::Conversation>;
 
   huxerui::agentkit::AgentResult<void> RegisterPresets();
@@ -154,7 +164,7 @@ private:
   huxerui::agentkit::Async<void> StartAsync();
   huxerui::agentkit::Async<Chat> RestoreAsync();
   huxerui::agentkit::Async<Chat> CreateConversationAsync(
-      std::optional<huxerui::agentkit::WorkspaceId> folder = {}, std::optional<huxerui::agentkit::AgentId> agent = {});
+      std::optional<huxerui::agentkit::WorkspaceId> folder = {}, std::optional<huxerui::agentkit::AgentId> agent = {}, std::string project = {});
   huxerui::agentkit::Async<Chat> OpenAsync(huxerui::agentkit::SessionId session);
   huxerui::agentkit::Async<void> ObserveDirectoryAsync();
   void RefreshDirectory();

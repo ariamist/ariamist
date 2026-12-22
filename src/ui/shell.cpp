@@ -2,6 +2,9 @@
 #include "ui/workspace.h"
 
 #include <app_resources.h>
+#if ARIAMIST_ALPHA_VIDEO
+#include <huxerui/alphavideo.h>
+#endif
 #include <huxerui/huxerui.h>
 
 #if ARIAMIST_USE_MODULES
@@ -22,6 +25,26 @@ namespace ariamist {
 using namespace huxerui;
 
 namespace {
+
+[[huxerui::composable]]
+View BrandMark() {
+  auto mark = Image(app::images::ariamist).Fit(ImageFit::Contain).With(Frame{.width = 38.0F, .height = 38.0F});
+#if ARIAMIST_ALPHA_VIDEO
+  using namespace huxerui::alphavideo;
+  auto playing = UseState(false);
+  // The packaged clip has no audio track. Keep the GTK stream defaults before it opens.
+  return Stack {
+    std::move(mark).With(Padding(6.0F)),
+    playing ? AlphaVideo(AlphaVideoSource::FromResource(app::raw::spark_mp4, AlphaPacking::RgbLeftAlphaRight),
+                         AlphaVideoPlayback{.iterations = 1, .muted = false}, AlphaVideoViewOptions{.honor_reduced_motion = true})
+        .On<AlphaVideoEvents::Completed>([playing] { playing = false; })
+        .On<AlphaVideoEvents::Failed>([playing](const AlphaVideoError&) { playing = false; })
+        .With(Frame{.width = 38.0F, .height = 38.0F}) : View{},
+  }.With(Frame{.width = 38.0F, .height = 38.0F}).OnClick([playing] { playing = !playing; }).Key("spark");
+#else
+  return std::move(mark).With(Padding(6.0F));
+#endif
+}
 
 struct Shell {
   std::optional<WindowHandle> window;
@@ -110,7 +133,7 @@ View WorkspaceTitleBar() {
                      : state->next->model && state->next->model->id.value == "ariamist.echo" ?
                          UseString(app::strings::local_echo) : state->model_label.Get();
   return WindowTitleBar {
-    Image(app::images::ariamist).Fit(ImageFit::Contain).With(Frame{.width = 26.0F, .height = 26.0F}),
+    BrandMark(),
     Chip(app::strings::sidebar, shown).OnChanged([state, workspace, compact](bool show) {
       if (compact) workspace->compact_list = show;
       else state->SetPreference("sidebar", show ? "visible" : "hidden");

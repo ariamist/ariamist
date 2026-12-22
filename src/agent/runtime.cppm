@@ -3,6 +3,7 @@ module;
 #include "runtime.h"
 
 export module ariamist.agent;
+export import ariamist.projects;
 
 export namespace ariamist {
   using ariamist::AgentAppState;

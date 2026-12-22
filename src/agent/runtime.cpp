@@ -142,7 +142,7 @@ kit::Async<void> AgentAppState::StartAsync() {
       if (restored.Value().ref != saved.ref) co_return kit::AgentResult<void>::Failure(
           {kit::ErrorCode::NotFound, "Restore the missing model configuration before continuing."});
       folders_->SetModel(saved.ref, restored.Value().provider->Capabilities().tool_calls);
-      auto registered = runtime_->RegisterModel(std::move(restored).Value());
+      auto registered = runtime_->RegisterModel(folders_->WithRules(std::move(restored).Value()));
       if (!registered.Succeeded()) co_return registered;
     }
   } else {
@@ -155,15 +155,17 @@ kit::Async<void> AgentAppState::StartAsync() {
     if (!registered.Succeeded()) co_return registered;
     catalogs = mcp_->Ids();
   }
-  auto agent = runtime_->RegisterAgent({
-      .definition = {
-          .ref = {.id = kDefaultAgent, .version = 1},
-          .display_name = "Ariamist Assistant",
-          .instructions = "You are Ariamist, a concise cross-platform AI assistant.",
-          .model = model_id, .tool_catalogs = catalogs,
-      },
-  });
-  if (!agent.Succeeded()) co_return agent;
+  if (!profile_ || !folders_->Available()) {
+    auto agent = runtime_->RegisterAgent({
+        .definition = {
+            .ref = {.id = kDefaultAgent, .version = 1},
+            .display_name = "Ariamist Assistant",
+            .instructions = "You are Ariamist, a concise cross-platform AI assistant.",
+            .model = model_id, .tool_catalogs = catalogs,
+        },
+    });
+    if (!agent.Succeeded()) co_return agent;
+  }
   if (profile_) {
     auto registered = folders_->Register(*runtime_, model_id, std::move(catalogs));
     if (!registered.Succeeded()) co_return registered;
@@ -188,6 +190,8 @@ kit::Async<void> AgentAppState::StartAsync() {
   if (phase.Get() == Phase::Closing) co_return kit::AgentResult<void>::Success();
   auto started = co_await runtime_->StartAsync();
   if (!started.Succeeded() || phase.Get() == Phase::Closing) co_return started;
+  auto projects = co_await LoadProjects();
+  if (!projects.Succeeded()) co_return projects;
   auto initial = co_await RestoreAsync();
   if (!initial.Succeeded()) co_return kit::AgentResult<void>::Failure(initial.Error());
   if (phase.Get() != Phase::Closing) {
@@ -216,7 +220,7 @@ kit::Async<AgentAppState::Chat> AgentAppState::RestoreAsync() {
 }
 
 kit::Async<AgentAppState::Chat> AgentAppState::CreateConversationAsync(
-    std::optional<kit::WorkspaceId> folder, std::optional<kit::AgentId> agent) {
+    std::optional<kit::WorkspaceId> folder, std::optional<kit::AgentId> agent, std::string project) {
   kit::CreateSessionRequest request{
       .options = {.agent = agent.value_or(folder ? WorkspaceAccess::Assistant() : kDefaultAgent),
                   .workspace = folder,
@@ -240,6 +244,18 @@ kit::Async<AgentAppState::Chat> AgentAppState::CreateConversationAsync(
     co_return kit::AgentResult<Chat>::Failure(
         {.code = kit::ErrorCode::InvalidState, .message = "Session creation is awaiting approval.",
          .provider_code = "awaiting_approval"});
+  }
+  if (folder || !project.empty()) {
+    auto tree = projects_;
+    if (project.empty()) {
+      auto directory = folders_->Lookup(*folder);
+      auto path = directory ? directory->path : folder->value;
+      project = tree.ForFolder(folder->value, path.substr(path.find_last_of("/\\") + 1));
+    }
+    tree.Assign(session->session.value, project, folder ? folder->value : "");
+    if (auto node = tree.Find(project)) node->collapsed = false;
+    auto saved = co_await StoreProjects(std::move(tree));
+    if (!saved.Succeeded()) co_return kit::AgentResult<Chat>::Failure(saved.Error());
   }
   co_return co_await OpenAsync(session->session);
 }

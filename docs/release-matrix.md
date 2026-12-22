@@ -2,6 +2,22 @@
 
 本页记录本机测试与 GitHub Actions 构建结果。正式发布仍需原生平台验收、生产签名和升级验证。六端均使用 C++23。以各构建目录的 `ariamist-build.txt`、`ariamist-dependencies.txt` 为准，保留匹配的补丁和测试结果。在线配置会刷新默认分支，同版本号的不同构建可能解析到不同提交。
 
+## 阶段 5 工作区验收
+
+以下结果来自本地工作区，覆盖 HuxerUI `a6a739e4`、AlphaVideo `fcc525c1` 与 AgentKit `df67ebf0`。Media 在测试期间由 `154fd1c9` 更新至 `b01bebfe`。Linux 模块构建与动画复测使用后者，Linux 头文件、Web 和 Android 使用前者。之前的六端 CI 记录只代表当时提交。
+
+| 范围 | 本次验证 | 可复查的证据 |
+| --- | --- | --- |
+| Linux 桌面 | Fedora 44，GCC 16.2。隔离 X11 窗口点击标题栏图标，观察透明粒子覆盖图标并自动消失。通过菜单建立分组、子项目和会话，拖动未分配会话到项目，用方向键和回车打开分组弹窗，检查 1080 × 760 与 480 × 600 下的侧栏 | [标题栏](../src/ui/shell.cpp)、[项目菜单](../src/ui/projects.cpp) |
+| 5.0 迁移 | SQLite 原有会话 ID 和消息在首次树写入失败、重试和再次重启后保留。同一旧目录的两个会话共用一个项目，同名异地目录单列，归档、断开与未分配状态保留。两次重启的项目树一致。Web 同源升级后旧 Echo 对话仍可继续 | [restart](../tests/storage.py)、[workspace](../tests/workspace.py)、[浏览器测试](../tests/browser.cjs) |
+| 5.1 侧栏 | 3 层分组、50 个项目、55 个会话。覆盖循环拒绝、排序、分组移除、折叠后按标题搜索第二页会话并核对 ID、会话 ID 去重和归属持久化。待审批会话移动被拒绝 | [pagination](../tests/app_test.cpp)、[projects](../tests/workspace.cpp) |
+| 5.2–5.3 多目录 | 在普通聊天中添加两个目录，拒绝嵌套。先授权 app，再授权 kit。搜索只返回获准目录，双目录结果显示别名。不指定目标不能修改文件。拒绝 kit 的修改，批准 app 的修改并回滚。两份文件最终都恢复为 `color: green`，只有 app 产生两条回执。重启保留选择且不恢复授权。移到共享同一目录的另一个项目后再次核对权限。切换主目录只影响新建会话，移除当前目录后原会话等待重选 | [模拟服务和 SQLite 断言](../tests/workspace.py)、[宿主操作](../tests/workspace.cpp) |
+| 5.4 规则 | 实际模型请求断言用户、项目、根、子目录的标记顺序与次数。工具切换到 kit 后下一轮不带 app 标记。修改规则使旧预览冲突且不落盘。检查缺失后新增、删除、撤权、16 KiB 边界、无效 UTF-8 和会话历史中无规则标记 | [directory_policy](../tests/directory_policy.cpp)、[projects](../tests/workspace.py) |
+| Web | Emscripten 4.0.19 Release，Chromium 151。使用新旧 Wasm 同源部署、回退并重新部署，再创建嵌套项目和聊天，刷新后核对 IndexedDB 中的归属和消息。未注册桌面目录工具 | [browser.cjs](../tests/browser.cjs) |
+| Android | API 35 x86_64 Pixel 5 模拟器，Release 临时签名副本。触屏菜单新建分组、项目、会话，强制停止后重启，确认树和选中会话恢复。另验证 Echo 及后台进程回收 | [Android 冒烟测试](../.github/scripts/smoke-android.py) |
+
+还需在 Windows 和 macOS 原生运行多目录和规则场景，验证 iOS 的项目树与存储恢复，补做 Android ARM64 实机、其余桌面系统的拖放与完整键盘操作。Linux 已验证动画播放，其他平台只记录实际构建和交互覆盖。阶段 5 尚未六端签收。
+
 ## 验收结果
 
 [GitHub Actions 构建记录](https://github.com/ariamist/ariamist/actions/runs/50761764917) 对应提交 `27bdb28`。六项 Release 任务均通过并上传产物，使用 HuxerUI `76b69e08`。各端 CMake 报告均为 `modules=ON`，Android 的两种架构分别核对。以下记录区分自动化覆盖范围和仍需人工验证的项目。

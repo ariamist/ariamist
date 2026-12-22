@@ -1,4 +1,5 @@
 """Exercise separate app processes against a temporary profile."""
+import json
 import os
 import secrets
 import shutil
@@ -26,6 +27,21 @@ with tempfile.TemporaryDirectory() as directory:
         with closing(sqlite3.connect(db)) as conn:
             assert conn.execute("SELECT count(*) FROM ariamist_models").fetchone() == (1,)
             assert conn.execute("SELECT value FROM ariamist_settings WHERE key='last_session'").fetchone() == (first,)
+        # Simulate an old profile, abort its first whole-tree write and retry twice.
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.executescript("""
+                DELETE FROM ariamist_settings WHERE key='project_tree/v1';
+                CREATE TRIGGER fail_tree BEFORE INSERT ON ariamist_settings
+                WHEN NEW.key='project_tree/v1' BEGIN SELECT RAISE(ABORT, 'retry'); END;
+            """)
+        run("invalid", db)
+        with closing(sqlite3.connect(db)) as conn, conn:
+            assert conn.execute("SELECT value FROM ariamist_settings WHERE key='project_tree/v1'").fetchone() is None
+            conn.execute("DROP TRIGGER fail_tree")
+        assert run("read", db) == first == run("read", db)
+        with closing(sqlite3.connect(db)) as conn:
+            tree = json.loads(conn.execute("SELECT value FROM ariamist_settings WHERE key='project_tree/v1'").fetchone()[0])
+            assert tree["nodes"] == [] and tree["chats"] == {}
     elif scenario == "locale":
         run("locale", db)
         run("localized", db)

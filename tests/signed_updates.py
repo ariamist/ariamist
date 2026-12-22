@@ -9,12 +9,10 @@ import json
 import sqlite3
 import os
 import subprocess
-import sys
 import threading
 import time
 
-if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-    sys.exit(77)
+from virtual_display import isolate_display
 
 parser = argparse.ArgumentParser()
 parser.add_argument("runner")
@@ -30,6 +28,8 @@ if args.relaunch:
     xserver = display.Display()
     if any(window.get_attributes().map_state == X.IsViewable for window in xserver.screen().root.query_tree().children):
         parser.error("Use a fresh display for the relaunch test")
+else:
+    isolate_display()
 package = (args.package or Path("/usr/bin/true")).read_bytes()
 latest = "/repos/ariamist/ariamist/releases/latest"
 requests = []

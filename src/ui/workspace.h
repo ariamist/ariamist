@@ -45,6 +45,13 @@ inline auto InstallSelection(huxerui::ApplicationContext& context) {
 }
 
 huxerui::View Sidebar();
+huxerui::View ProjectActions(std::string id);
+huxerui::View ProjectFolders();
+huxerui::View RuleEditor(huxerui::DialogContext dialog, std::string id);
+void MoveChat(huxerui::DialogHandle dialogs, std::shared_ptr<class AgentAppState> state,
+              std::string chat, std::string project);
+std::vector<huxerui::MenuEntry> ChatDestinations(huxerui::DialogHandle dialogs,
+    std::shared_ptr<class AgentAppState> state, std::string chat);
 huxerui::View FolderBar();
 huxerui::View EditHistory();
 huxerui::View ReviewableChat(std::shared_ptr<huxerui::agentkit::Conversation> chat,

@@ -14,6 +14,8 @@ namespace kit = huxerui::agentkit;
 
 StringResource HostError(const kit::AgentError& error) {
   using enum kit::ErrorCode;
+  if (error.provider_code == "project_busy") return app::strings::project_busy;
+  if (error.provider_code == "project_invalid") return app::strings::project_invalid;
   if (error.provider_code == "invalid_preset") return app::strings::preset_invalid;
   if (error.provider_code == "preset_model") return app::strings::preset_model;
   if (error.provider_code == "default_model") return app::strings::switch_default;
@@ -286,6 +288,7 @@ View SettingsDialog(DialogContext dialog) {
     rows.empty() ? View(Text(state->next->model && state->next->model->id.value == "ariamist.echo" ?
                                 UseString(app::strings::local_echo) : state->model_label.Get()))
                  : Column(std::move(rows)).With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    Chip(app::strings::user_rules).OnClick([dialogs] { dialogs.Show([](DialogContext d) { return RuleEditor(d, {}); }); }),
     Chip(app::strings::mcp_servers).OnClick([dialogs] { dialogs.Show(McpDialog); }).Key("mcp-settings"),
 #if ARIAMIST_DESKTOP
     UpdateSettings(),

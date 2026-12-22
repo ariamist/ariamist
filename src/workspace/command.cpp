@@ -7,9 +7,10 @@ namespace {
 using namespace workspace;
 const auto denied = kit::AgentError{kit::ErrorCode::PermissionDenied, "Command unavailable or permission revoked."};
 
-kit::ToolExecutionResult Completed(const FileReceipt& record) {
+kit::ToolExecutionResult Completed(const FileReceipt& record, std::string alias = {}) {
   const bool mkdir = record.operation == "mkdir";
-  Json output{Json::Object{{"command", Json{record.operation}}, {"path", Json{record.path}},
+  if (alias.empty()) alias = record.workspace;
+  Json output{Json::Object{{"folder", Json{alias}}, {"version", Json{record.after}}, {"command", Json{record.operation}}, {"path", Json{record.path}},
                            {"output", Json{record.output}}, {"call_id", Json{record.call}}}};
   kit::ToolExecutionResult result{.outcome = kit::ToolOutcome::Succeeded, .model_value = std::move(output)};
   if (mkdir) {
@@ -39,12 +40,17 @@ kit::ToolDefinition WorkspaceAccess::Command() {
             !context.actor.run || !context.actor.session || !self->process_ || !self->process_() ||
             !self->grants_.contains(*context.actor.session) || context.readable.size() != 1)
           co_return Result::Failure(denied);
-        const auto& grant = self->grants_.at(*context.actor.session);
+        auto selected = self->Resolve(*context.actor.session, Field(request.arguments, "folder"));
+        if (!selected) co_return Result::Failure(denied);
+        const auto grant = *selected;
+        if (!(co_await self->CheckRules(*context.actor.session, *context.actor.run, grant, context.call.value, path, false, false)))
+          co_return Result::Failure({kit::ErrorCode::Conflict, "Workspace rules changed or unavailable. Request a fresh preview."});
         const auto& resource = context.readable.front();
         if (!self->Permitted(*context.actor.session, *context.actor.run, grant.nonce) ||
             resource.resource.value != grant.workspace.value + "/" + path || mkdir == resource.current.has_value())
           co_return Result::Failure(denied);
-        auto summary = self->directories_.at(grant.workspace).path + "\n" +
+        auto summary = grant.Alias() + " · " + (resource.current ? resource.current->version : "new") + "\n" +
+                       self->directories_.at(grant.workspace).path + "\n" +
 #if ARIAMIST_LINUX_WORKSPACE
             (mkdir ? "/usr/bin/mkdir -m 0700 -- " : "/usr/bin/wc -l · input ") + path;
 #else
@@ -54,7 +60,7 @@ kit::ToolDefinition WorkspaceAccess::Command() {
             .preview = {.title = mkdir ? "Ariamist · Create directory" : "Ariamist · Count newlines",
                         .summary = std::move(summary)},
             .execution_data = Json{Json::Object{{"session", Json{context.actor.session->value}},
-                {"run", Json{context.actor.run->value}}, {"grant", Json{grant.nonce}},
+                {"run", Json{context.actor.run->value}}, {"grant", Json{grant.nonce}}, {"folder", Json{grant.Alias()}},
                 {"command", Json{command}}, {"path", Json{path}},
                 {"baseline", Json{resource.current ? resource.current->version : std::string{}}}}},
             .undo_support = kit::UndoSupport::None};
@@ -73,7 +79,13 @@ kit::ToolDefinition WorkspaceAccess::Command() {
         if (!self->process_ || !self->process_() || !self->Permitted(session, run, nonce) ||
             call.call != context.CallId() || Field(call.request.arguments, "command") != command ||
             Field(call.request.arguments, "path") != path || !ValidPath(path)) co_return Result::Failure(denied);
-        const auto grant = self->grants_.at(session);
+        auto selected = self->Resolve(session, Field(plan, "folder"));
+        if (!selected) co_return Result::Failure(denied);
+        const auto grant = *selected;
+        if (!(co_await self->CheckRules(session, run, grant, call.call.value, path, true, false)))
+          co_return Result::Success({.outcome = kit::ToolOutcome::Failed,
+              .reason = kit::AgentError{kit::ErrorCode::Conflict, "Workspace rules changed. Request a fresh preview."}});
+        self->plans_.erase({run, call.call.value});
         if (command == "mkdir") {
           const auto grants = context.Resources();
           if (grants.size() != 1 || grants.front().mode != kit::ResourceAccessMode::Write ||
@@ -97,7 +109,7 @@ kit::ToolDefinition WorkspaceAccess::Command() {
             .path = path, .before = approved.baseline, .after = command == "mkdir" ? result.Value() : approved.baseline,
             .operation = command, .output = command == "mkdir" ? "created" : result.Value()};
         auto saved = co_await self->journal_.save(receipt);
-        auto observed = Completed(receipt);
+        auto observed = Completed(receipt, grant.Alias());
         if (!saved.Succeeded())
           observed.blocks.push_back({{}, kit::TextBlock{"Command finished. Receipt could not be saved.", false}});
         co_return Result::Success(std::move(observed));

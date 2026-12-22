@@ -50,7 +50,7 @@ kit::Async<void> WorkspaceAccess::VersionEdit(FileReceipt& edit) {
   auto chat = co_await runtime->Sessions().OpenAsync({edit.session});
   if (!chat.Succeeded()) co_return Result::Failure(chat.Error());
   auto snapshot = chat.Value()->Snapshot();
-  if (!snapshot || snapshot->summary.workspace != WorkspaceId{edit.workspace}) co_return Result::Failure(denied);
+  if (!snapshot || !HasGrant(snapshot->summary.id, {edit.workspace})) co_return Result::Failure(denied);
   kit::Revision latest = 0;
   for (const auto& ref : snapshot->artifacts)
     if (ref.id == id) latest = std::max(latest, ref.version);
@@ -157,7 +157,7 @@ kit::Async<void> WorkspaceAccess::PrepareReview(SessionId session, kit::Artifact
   const kit::ResourceRef current{{edit.workspace + "/" + edit.path}, edit.after};
   const kit::TargetBaseline target{current.id, current};
   const auto command = kit::NewCommandId();
-  pending_.emplace(session, ReviewIntent{command, *record->call, nonce, edit.path, std::move(replacement)});
+  pending_.emplace(session, ReviewIntent{command, *record->call, nonce, {edit.workspace}, edit.path, std::move(replacement)});
   // The transient replacement only exists until AgentKit has frozen the approval plan.
   if (pending_.at(session).replacement) {
     kit::ReworkRequest request{.session = session, .baseline = ref, .targets = {target},
@@ -176,15 +176,15 @@ kit::Async<void> WorkspaceAccess::PrepareReview(SessionId session, kit::Artifact
 
 kit::AccessDecision WorkspaceAccess::CheckReview(const kit::PolicyRequest& request) {
   using enum kit::AccessDecision;
-  if (!request.target.session || !request.workspace || request.actor.kind != kit::ActionParty::Kind::User ||
+  if (!request.target.session || request.actor.kind != kit::ActionParty::Kind::User ||
       request.actor.principal.value != "local-user" || !grants_.contains(*request.target.session)) return Deny;
   const auto& session = *request.target.session;
   const auto& grant = grants_.at(session);
-  if (!Granted(session, *request.workspace, grant.model)) return Deny;
+  if (!Anchored(session, request.workspace, grant.model)) return Deny;
   if (request.capability == kit::Capability::ReadArtifact || request.capability == kit::Capability::ReadContext)
     return Allow;
   if (!request.agent) return Deny;
-  if (request.agent->id != Assistant()) {
+  if (request.agent->id != Assistant() && request.agent->id.value != "ariamist.assistant") {
     const auto entry = presets_.find(request.agent->id);
     if (entry == presets_.end() || entry->second.ref != request.agent ||
         std::ranges::find(entry->second.tools, kit::ToolId{"edit_file"}) == entry->second.tools.end()) return Deny;
@@ -193,7 +193,7 @@ kit::AccessDecision WorkspaceAccess::CheckReview(const kit::PolicyRequest& reque
     return Allow;
   if (!request.invocation || !request.tool || request.tool->version != 1 || request.tool->catalog) return Deny;
   const auto& invocation = *request.invocation;
-  if (invocation.session != session || invocation.workspace != grant.workspace ||
+  if (invocation.session != session || invocation.workspace != grant.anchor ||
       invocation.tool != *request.tool || invocation.effect != kit::ToolEffect::WriteResource ||
       invocation.actor.kind != kit::ActionParty::Kind::User || invocation.actor.principal != request.actor.principal ||
       invocation.prepared_targets.size() != 1 || !invocation.prepared_targets.front().expected) return Deny;
@@ -203,7 +203,7 @@ kit::AccessDecision WorkspaceAccess::CheckReview(const kit::PolicyRequest& reque
     if (found != pending_.end() && command && found->second.command.value == *command) {
       auto& intent = found->second;
       if (intent.nonce != grant.nonce || (intent.replacement.has_value() != (request.tool->id.value == "agentkit/rework-write")) ||
-          invocation.prepared_targets.front().target.value != grant.workspace.value + "/" + intent.path) return Deny;
+          invocation.prepared_targets.front().target.value != intent.workspace.value + "/" + intent.path) return Deny;
       intent.run = invocation.run;
       intent.call = invocation.call;
       reading_.try_emplace(invocation.run, grant.nonce);
@@ -225,7 +225,10 @@ kit::Async<kit::PreparedChange> WorkspaceAccess::ReviewPlan(kit::ChangePrepareCo
   context.access.actor.session = session;
   context.access.actor.run = intent.run;
   auto tool = EditFile(true, std::move(intent.replacement));
-  kit::ToolRequest request{tool.id, Json{Json::Object{{"path", Json{intent.path}}, {"call_id", Json{original.value}}}}};
+  auto selected = grants_.at(session);
+  selected.workspace = intent.workspace;
+  if (selected.Alias().empty()) co_return Result::Failure(denied);
+  kit::ToolRequest request{tool.id, Json{Json::Object{{"folder", Json{selected.Alias()}}, {"path", Json{intent.path}}, {"call_id", Json{original.value}}}}};
   co_return co_await tool.prepare(std::move(context.access), std::move(request));
 }
 
