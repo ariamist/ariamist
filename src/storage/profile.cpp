@@ -46,14 +46,18 @@ db::Result<ModelVersion> DecodeModel(const db::RowView& row) {
   auto images = row.Get<std::int64_t>(7);
   if (!images) return images.Error();
   model.image_input = *images != 0;
+  auto effort = row.Get<std::string>(8);
+  if (!effort) return effort.Error();
+  model.reasoning_effort = *effort;
   return model;
 }
 
 db::Result<std::vector<ModelVersion>> Register(db::Transaction& txn, const ModelVersion& current) {
   auto models = txn.Query<ModelVersion>(
-      "SELECT model_id,version,provider,protocol,name,base_url,credential_ref,"
-      " EXISTS(SELECT 1 FROM ariamist_image_models i WHERE i.model_id=m.model_id AND i.version=m.version)"
-      " FROM ariamist_models m ORDER BY model_id,version",
+      "SELECT m.model_id,m.version,m.provider,m.protocol,m.name,m.base_url,m.credential_ref,"
+      " EXISTS(SELECT 1 FROM ariamist_image_models i WHERE i.model_id=m.model_id AND i.version=m.version),"
+      " COALESCE((SELECT r.effort FROM ariamist_model_reasoning r WHERE r.model_id=m.model_id AND r.version=m.version), '')"
+      " FROM ariamist_models m ORDER BY m.model_id,m.version",
       DecodeModel);
   if (!models) return models.Error();
   const auto& endpoint = current.endpoint;
@@ -61,7 +65,8 @@ db::Result<std::vector<ModelVersion>> Register(db::Transaction& txn, const Model
   auto previous = std::find_if(models->rbegin(), models->rend(), [&](const auto& m) { return m.ref.id == current.ref.id; });
   if (previous == models->rend() || previous->endpoint.provider != endpoint.provider ||
       previous->endpoint.protocol != endpoint.protocol || previous->endpoint.model != endpoint.model ||
-      previous->endpoint.base_url != endpoint.base_url || previous->credential_ref != current.credential_ref) {
+      previous->endpoint.base_url != endpoint.base_url || previous->credential_ref != current.credential_ref ||
+      previous->reasoning_effort != current.reasoning_effort) {
     auto next = current;
     if (previous != models->rend()) next.ref.version = previous->ref.version + 1;
     auto added = txn.Execute(
@@ -69,6 +74,9 @@ db::Result<std::vector<ModelVersion>> Register(db::Transaction& txn, const Model
         id, static_cast<std::int64_t>(next.ref.version), endpoint.provider, endpoint.protocol,
         endpoint.model, endpoint.base_url.value_or(""), current.credential_ref);
     if (!added) return added.Error();
+    auto effort = txn.Execute("INSERT INTO ariamist_model_reasoning(model_id,version,effort) VALUES(?,?,?)",
+                              id, static_cast<std::int64_t>(next.ref.version), next.reasoning_effort);
+    if (!effort) return effort.Error();
     models->push_back(std::move(next));
   }
   auto initial = txn.Execute("INSERT OR IGNORE INTO ariamist_settings VALUES('default_model',?)", id);
@@ -194,6 +202,9 @@ kit::Async<void> Publish(db::Database database, ModelVersion model) {
       auto flag = txn.Execute("INSERT INTO ariamist_image_models(model_id,version) VALUES(?,?)", model.ref.id.value, revision);
       if (!flag) return flag.Error();
     }
+    auto effort = txn.Execute("INSERT INTO ariamist_model_reasoning(model_id,version,effort) VALUES(?,?,?)",
+                              model.ref.id.value, revision, model.reasoning_effort);
+    if (!effort) return effort.Error();
     return {};
   });
   if (!saved) co_return agentkit_host::storage::StoreError<void>(saved.Error());
@@ -204,6 +215,8 @@ kit::Async<void> RemoveModel(db::Database database, std::string id) {
   auto removed = co_await database.TransactionAsync([&id](db::Transaction& txn) -> db::Result<void> {
     auto flags = txn.Execute("DELETE FROM ariamist_image_models WHERE model_id=?", id);
     if (!flags) return flags.Error();
+    auto effort = txn.Execute("DELETE FROM ariamist_model_reasoning WHERE model_id=?", id);
+    if (!effort) return effort.Error();
     auto rows = txn.Execute("DELETE FROM ariamist_models WHERE model_id=?", id);
     if (!rows) return rows.Error();
     auto prefs = txn.Execute("DELETE FROM ariamist_preferences WHERE model_id=?", id);
@@ -256,6 +269,10 @@ kit::Async<std::shared_ptr<Profile>> Initialize(const db::Database& database, co
       "CREATE TABLE IF NOT EXISTS ariamist_image_models(model_id TEXT NOT NULL, version INTEGER NOT NULL,"
       "PRIMARY KEY(model_id, version))");
   if (!features) co_return agentkit_host::storage::StoreError<std::shared_ptr<Profile>>(features.Error());
+  auto effort_table = co_await database.ExecuteAsync(
+      "CREATE TABLE IF NOT EXISTS ariamist_model_reasoning(model_id TEXT NOT NULL, version INTEGER NOT NULL,"
+      "effort TEXT NOT NULL, PRIMARY KEY(model_id, version))");
+  if (!effort_table) co_return agentkit_host::storage::StoreError<std::shared_ptr<Profile>>(effort_table.Error());
   auto models = co_await database.TransactionAsync([&current](db::Transaction& txn) { return Register(txn, current); });
   if (!models) co_return agentkit_host::storage::StoreError<std::shared_ptr<Profile>>(models.Error());
   auto settings = co_await database.QueryAsync<Pair>("SELECT key,value FROM ariamist_settings", DecodePair);

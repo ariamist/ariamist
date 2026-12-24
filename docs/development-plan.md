@@ -18,7 +18,7 @@ Ariamist 从可恢复的多会话工作台起步，逐步提供受审批的工�
 - [x] [ariamist.agent](../src/agent/runtime.cppm) 导出运行时接口。[运行时实现](../src/agent/runtime.cpp) 支持本地 Echo 和通过环境变量配置的 OpenAI 兼容 Chat Completions。[应用入口](../src/app.cpp) 挂载 `AgentChat` 并提供新建会话按钮。
 - [x] Linux Debug 已分别通过命名模块和头文件兼容构建，两种模式在 HuxerUI `a6a739e4` 上均通过 37 项本地离线测试。自动化见 [CTest 配置](../CMakeLists.txt) 与 [平台 CI](../.github/workflows/linux.yml)。Huxer Design 跟随系统明暗主题，Linux 实机已验证自定义标题栏、最小化到托盘、激活恢复及托盘退出。
 - **尚未验证**　Android 和 iOS 实机、生产签名升级，以及外部服务的多轮对话和工具调用。
-- **当前限制**　原生端使用 SQLite，Web 使用 IndexedDB，密钥仅在本次页面有效。桌面工作区会话可授权已保存的 Chat Completions 模型读取和搜索文件。修改、回滚、创建目录和统计换行数需要逐次审批。其他会话默认不开放工具。MCP 需另行按会话、模型版本和工具授权。新添加的模型在重启后启用旁聊。系统密钥库实测覆盖 Linux Secret Service 和 Android 模拟器。
+- **当前限制**　原生端使用 SQLite，Web 使用 IndexedDB，密钥仅在本次页面有效。桌面工作区会话可授权已保存的 Chat Completions 模型读取、搜索、创建和修改文件，以及在授权目录中运行 shell 命令。修改、回滚、创建文件、创建目录和 shell 命令均需要逐次审批；shell 输出上限 128 KiB，超时或取消时终止进程组。其他会话默认不开放工具。MCP 需另行按会话、模型版本和工具授权。新添加的模型在重启后启用旁聊。系统密钥库实测覆盖 Linux Secret Service 和 Android 模拟器。
 
 后续按 [协作规范](../AGENTS.md) 和 [构建说明](build.md) 执行。业务优先使用命名模块，UI 受代码生成限制时保留普通 `.cpp`，仍可导入业务模块。当前业务模块包括 `ariamist.agent`、[`ariamist.projects`](../src/projects/tree.cppm)、`ariamist.config`、`ariamist.storage`、[`ariamist.workspace`](../src/workspace/access.cppm)、[`ariamist.mcp`](../src/mcp/connection.cppm) 和桌面端的 [`ariamist.updates`](../src/updates/updates.cppm)。
 
@@ -92,12 +92,12 @@ Linux 本机的 `ariamist.pagination` 覆盖 55 条记录重排，`ariamist.swit
 已接入五种 AgentKit 工厂和 [SecureStorage](https://github.com/HuxerUI/Lib-SecureStorage)。Linux 验证分为三组。
 
 - [协议测试](../tests/protocols.py) 使用回环 HTTP 服务，验证 9 种协议与方言组合。每种覆盖两段流式响应、401、429、主动取消、流截断，共 45 个场景。检查请求路径、鉴权头、消息格式和错误映射。
-- [绑定测试](../tests/bindings.cpp) 验证 C → B → A 的选择顺序、v1 排队期间发布 v2、强制退出后按版本恢复、缺少 v1 时拒绝队列项且不向 v2 重放。停用和删除检查覆盖活动任务与两版凭据。模拟密钥库锁定及单次选择的 401，补录后只在用户主动重试时对原版本再发一次。
+- [绑定测试](../tests/bindings.cpp) 验证会话偏好 → 全局默认的选择顺序、v1 排队期间发布 v2、强制退出后按版本恢复、缺少 v1 时拒绝队列项且不向 v2 重放。停用和删除检查覆盖活动任务与两版凭据。模拟密钥库锁定及输出 401，补录后只在用户主动重试时对原版本再发一次。
 - `ariamist.models` 验证设置页、密钥遮蔽、内存回退、重启后的原版本补录与偏好恢复。测试使用临时生成的密钥，并检查临时文件和输出。Linux 实机拒绝创建新钱包后验证了内存回退。另在独立 D-Bus 会话和临时 GNOME Keyring 中实测保存、退出应用、重启并发起认证请求。发布第二版后停用模型并确认删除，密钥库条目从两条降至零，日志与 SQLite 未发现测试密钥。
 
 - [x] 设置页支持增删改 Provider、模型、Base URL、默认项和连接测试。先接入 `MakeChatCompletionsModel` 与 `MakeMessagesModel`，再补 `MakeResponsesModel`、`MakeGeminiGenerateContentModel`、`MakeGeminiInteractionsModel`。按工厂声明的能力展示选项。
 - [x] 为 Echo、环境变量配置和保存的模型分配独立稳定 ID。改变端点、协议或模型名时为原 ID 发布更高版本。保留恢复所需的旧配置；停用后禁止新选用，存在未完成引用时阻止物理删除并说明原因。
-- [x] 选择优先级为本次显式选择 → 会话偏好 → 全局默认。宿主保存偏好，`AgentChatRunControls::next` 只影响下一次新建或入队的 Run。分别展示当前任务的实际绑定和下次使用的模型。
+- [x] 选择优先级为会话偏好 → 全局默认。宿主保存偏好，`AgentChatRunControls::next` 只影响下一次新建或入队的 Run。分别展示当前任务的实际绑定和下次使用的模型。
 - [x] 桌面接入系统密钥库，评估 `Lib-SecureStorage`。密钥库不可用时仅在内存中使用凭据并提示用户。环境变量只用于当前进程。已选模型缺凭据或旧版本不可用时提示修复，禁止静默改用其他端点。
 
 **验收**
@@ -111,7 +111,7 @@ Linux 本机的 `ariamist.pagination` 覆盖 55 条记录重排，`ariamist.swit
 
 `ariamist.locale` 通过设置页切换中文，重启后核对深色、语言与侧栏偏好，切换到 480 × 600 窗口，测试跟随系统语言和回车发送。Linux 隔离桌面用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 运行 [SmolLM2 135M Instruct](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)，从空配置经设置页接入 OpenAI Chat Completions。完成三轮对话，追问时模型能引用第一轮提供的颜色。第四轮停止时服务端记录取消，随后可继续发送。已切换两个会话、归档与恢复，重启后核对当前会话、历史和默认模型。模型与推理服务仅用于本机验收。
 
-鉴权失败后从界面更新临时密钥，点击重试。原版 AgentKit 将同一输入再次加入界面和请求上下文。[兼容补丁](../cmake/agentkit-retry.patch) 只对构建目录中的 df67ebf 生效。最后一次请求未产生输出且没有追加输入时，重试保留独立的 Run 和原始用户消息。Linux 实测 401 和重试各携带 2 条消息，下一轮为 4 条。`ariamist.retry-input` 连续两次失败再成功，重启后仍只显示一个用户问题。已产生部分输出时保留上游行为。
+鉴权失败后从界面更新临时密钥，点击重试。原版 AgentKit 将同一输入再次加入界面和请求上下文。[兼容补丁](../cmake/agentkit-retry.patch) 只对构建目录中尚未包含该改动的 AgentKit 副本生效。最后一次请求未产生输出且没有追加输入时，重试保留独立的 Run 和原始用户消息。Linux 实测 401 和重试各携带 2 条消息，下一轮为 4 条。`ariamist.retry-input` 连续两次失败再成功，重启后仍只显示一个用户问题。已产生部分输出时保留上游行为。
 
 在 480 × 360 的 Linux 中文浅色窗口发现设置操作区超出窗口。已改为表单滚动、底部按钮固定，`ariamist.locale` 检查设置和添加模型弹窗的操作按钮位置。实机滚动至密钥输入框、关闭弹窗、回车发送并完成鉴权修复，首次请求和重试均携带 6 条消息。`ariamist.compact-stop` 在 480 × 360 窗口检查发送和停止按钮的位置，取消生成后再次发送成功。
 
@@ -164,9 +164,10 @@ Linux 本地另以显式开启的 `live-probe` 完成一次外部 HTTPS Chat Com
 
 **Linux 验收记录**
 
-- [文件工具](../src/workspace/edit.cpp) 按相对路径替换唯一匹配的文本，每侧不超过 4 KiB。搜索按字面量匹配，每个文件返回首个命中的行号。检查目录项、匹配结果、遍历时间分别以 512 项、8 KiB、2 秒为限。文件版本包含 inode、ctime 和 SHA-256。仅支持用户拥有且可写的普通文本文件，遇到特殊权限或不支持的扩展属性会拒绝修改。
+- [文件工具](../src/workspace/edit.cpp) 按相对路径替换一个或多个唯一匹配的文本片段，每个 hunk 每侧不超过 4 KiB，并支持创建不超过 64 KiB 的新 UTF-8 文件。搜索按字面量匹配，每个文件返回首个命中的行号。检查目录项、匹配结果、遍历时间分别以 512 项、8 KiB、2 秒为限。文件版本包含 inode、ctime 和 SHA-256。仅支持用户拥有且可写的普通文本文件，遇到特殊权限或不支持的扩展属性会拒绝修改。
 - 隔离 X11 桌面运行 `huxerui run linux`。用本地模拟模型查看文件路径、行号和差异，批准后样例由 `green` 变为 `violet`。回滚入口只填写可编辑草稿，反向修改再次审批后恢复 `green`。拒绝后内容不变。预览后外部写入 `external`，批准旧请求不会覆盖新内容，界面提示冲突并可起草新请求。临时密钥和重命名弹窗回车提交均已实测。
-- [命令适配](../platform/linux/command.h) 使用 GLib/GIO 的 `GSubprocessLauncher`。只允许在根目录下创建一个私有子目录或对文件快照统计换行数。固定程序与选项，不调用 shell，限时 3 秒，返回内容不超过 64 字节。界面实测审批 `wc -l`，样例返回 2。[本地测试](../tests/workspace.cpp) 记录被拒绝的创建请求启动 0 次，批准后启动 1 次。另以测试进程验证取消和超时后回收。
+- [命令适配](../platform/linux/command.h) 使用 GLib/GIO 的 `GSubprocessLauncher`。固定 `run_command` 仍只允许在根目录下创建私有子目录或统计换行数，固定程序与选项、不调用 shell、限时 3 秒、输出不超过 64 字节。`shell` 工具在授权目录中运行非交互命令，合并 stderr，输出截断到 128 KiB，按批准的超时和取消信号终止整个进程组，并在有副作用时把中断标记为待核对。界面实测审批 `wc -l`，样例返回 2；[本地测试](../tests/workspace.cpp) 覆盖 shell 非零退出、截断、超时、取消和子进程组回收，[集成测试](../tests/workspace.py) 覆盖 shell 拒绝/批准、多 hunk 编辑、创建文件及结果回执。
+- **边界**　`shell` 以当前用户身份运行并继承环境，不是沙箱；审批前核对完整命令。Linux 已实现进程组回收，Windows 使用 Job Object，macOS 使用 POSIX 进程组；macOS 与 Windows 的该路径尚未在本次 Linux 主机验证。
 - [恢复测试](../tests/workspace.py) 在写入完成、AgentKit 提交结果前终止进程。重启后按原调用 ID 核对回执，缺少证据时 Run 返回 `ResultUnknown` 并禁止重试。两种恢复都没有再次发送模型请求或改写文件。回执含逆向修改所需的片段，保存在本地 SQLite 中。忘记目录保留历史，删除会话后清除对应回执。
 - **边界**　使用建议锁、同目录临时文件、版本复核与原子重命名。最终复核和重命名是两次系统调用，其他进程忽略锁并在其间写入时仍可能产生竞争。避免多个写入者同时操作同一目标。
 

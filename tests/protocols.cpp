@@ -1,6 +1,7 @@
 #include "config/providers.h"
 #include "updates/updates.h"
 
+#include <huxerui/agentkit/providers.h>
 #include <huxerui/huxerui.h>
 
 #include <cstdlib>
@@ -156,6 +157,81 @@ Task<void> TestSignedUpdate(std::string mode, std::string base, std::string key)
   std::cin.get();
 }
 
+Task<bool> RunTurn(kit::ModelRegistration registration, bool structured) {
+  kit::ModelTurnRequest request{
+      .turn = {kit::NewCommandId().value},
+      .run = {kit::NewCommandId().value},
+      .provider = registration.ref,
+  };
+  request.items.emplace_back(kit::ModelContent{kit::ModelContent::Role::User, std::string("Reply with OK.")});
+  if (structured) request.output_schema = kit::JsonSchema{kit::JsonValue{true}};
+  auto stream = co_await registration.provider->StartTurnAsync(std::move(request));
+  if (!stream.Succeeded()) co_return false;
+  while (true) {
+    auto event = co_await stream.Value()->ReadAsync();
+    if (!event.Succeeded()) co_return false;
+    if (!event.Value()) break;
+    if (const auto* done = std::get_if<kit::ModelFinished>(&*event.Value()))
+      co_return done->reason == kit::ModelFinishReason::Completed;
+  }
+  co_return false;
+}
+
+Task<void> TestReasoningEfforts(const std::string& base, const std::string& token) {
+  struct EffortCase { const char* provider; const char* protocol; const char* effort; };
+  constexpr EffortCase cases[] = {
+      {"openai", "chat-completions", "none"}, {"openai", "chat-completions", "low"},
+      {"openai", "chat-completions", "medium"}, {"openai", "chat-completions", "high"},
+      {"deepseek", "chat-completions", "none"}, {"deepseek", "chat-completions", "low"},
+      {"deepseek", "chat-completions", "medium"},
+      {"zhipu", "chat-completions", "none"}, {"zhipu", "chat-completions", "medium"},
+      {"zhipu", "chat-completions", "high"},
+      {"google", "chat-completions", "medium"},
+      {"compatible", "chat-completions", "low"},
+      {"anthropic", "messages", "none"}, {"anthropic", "messages", "low"},
+      {"anthropic", "messages", "medium"}, {"anthropic", "messages", "high"},
+      {"openai", "responses", "none"}, {"openai", "responses", "low"}, {"openai", "responses", "high"},
+      {"google", "generate-content", "none"}, {"google", "generate-content", "low"},
+      {"google", "generate-content", "medium"}, {"google", "generate-content", "high"},
+      {"google", "interactions", "none"}, {"google", "interactions", "medium"},
+      {"google", "interactions", "high"},
+  };
+  for (const auto& item : cases) {
+    std::string mode = std::string("effort-") + item.effort;
+    std::string path = std::string(item.protocol) + "/" + item.provider + "/" + mode;
+    ariamist::ModelVersion model{{}, {item.provider, "fixture-model", item.protocol, base + "/" + path}, ""};
+    model.reasoning_effort = item.effort;
+    auto response = co_await ariamist::ProbeAsync(model, token, {});
+    if (!response.Succeeded() || response.Value().chunks != 2) {
+      throw std::runtime_error("Reasoning effort probe failed for " + path);
+    }
+  }
+  auto token_source = [token]() -> kit::Async<std::string> {
+    co_return kit::AgentResult<std::string>::Success(token);
+  };
+  auto summary = kit::MakeResponsesModel({.ref = {{"ariamist.effort-summary"}, 1}, .model = "fixture-model",
+      .base_url = base + "/responses/openai/effort-summary", .bearer_token = token_source,
+      .reasoning_summary = true, .reasoning_effort = "medium"});
+  if (!summary.Succeeded() || !co_await RunTurn(std::move(summary).Value(), false))
+    throw std::runtime_error("Responses summary and effort did not compose");
+
+  auto schema = kit::MakeMessagesModel({.ref = {{"ariamist.effort-schema"}, 1}, .model = "fixture-model",
+      .base_url = base + "/messages/anthropic/effort-schema", .api_key = token_source,
+      .output_format = kit::MessagesOutputFormat::JsonSchema, .reasoning_effort = "medium"});
+  if (!schema.Succeeded() || !co_await RunTurn(std::move(schema).Value(), true))
+    throw std::runtime_error("Messages format and effort did not compose");
+
+  ariamist::ModelVersion invalid{{}, {"openai", "fixture-model", "chat-completions", base + "/openai/invalid"}, ""};
+  invalid.reasoning_effort = "maximum";
+  auto rejected = co_await ariamist::ProbeAsync(invalid, token, {});
+  if (rejected.Succeeded() || rejected.Error().code != kit::ErrorCode::InvalidArgument)
+    throw std::runtime_error("Probe accepted an invalid reasoning effort");
+  auto factory = kit::MakeChatCompletionsModel({.ref = {{"ariamist.effort-invalid"}, 1}, .model = "fixture-model",
+      .base_url = base + "/invalid", .bearer_token = token_source, .reasoning_effort = "maximum"});
+  if (factory.Succeeded() || factory.Error().code != kit::ErrorCode::InvalidArgument)
+    throw std::runtime_error("Factory accepted an invalid reasoning effort");
+}
+
 Task<void> TestProtocols() {
   std::string base = std::getenv("ARIAMIST_TEST_URL");
   std::string token = std::getenv("ARIAMIST_TEST_TOKEN");
@@ -195,6 +271,7 @@ Task<void> TestProtocols() {
       }
     }
   }
+  co_await TestReasoningEfforts(base, token);
   status = 0;
 }
 

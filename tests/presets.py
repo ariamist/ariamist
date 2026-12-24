@@ -52,7 +52,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     assert "color: green" in messages[-1]["content"]
             elif not result:
-                assert set(functions) == {"agentkit_delegate", "read_file", "search_files", "edit_file", "revert_edit"}
+                assert set(functions) == {"agentkit_delegate", "read_file", "search_files", "create_file", "edit_file", "revert_edit"}
                 tool = "agentkit_delegate"
                 schema = functions[tool]["parameters"]["properties"]["requests"]["items"]
                 targets = schema["properties"]["agent"]["enum"]

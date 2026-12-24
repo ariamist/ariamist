@@ -22,15 +22,33 @@ On Linux, `ariamist_tests live-probe` runs the same short Chat Completions conne
 
 Use **Sidebar** to show or hide the chat list. Select a chat to switch. The row menu provides rename, archive, unarchive and delete actions. Deletion requires confirmation. Drafts stay in memory while you switch between chats.
 
-In a native build, select text in a message and choose **Quote** or **Side chat**. Side chats use a separate assistant without tools and follow the session model, ignoring one-off overrides. Their messages stay out of the sidebar and disappear on restart. AgentKit registers assistants at startup, so text selection actions for a newly added model require one restart. Normal chat works immediately.
+In a native build, select text in a message and choose **Quote** or **Side chat**. Side chats use a separate assistant without tools and follow the session model. Their messages stay out of the sidebar and disappear on restart. AgentKit registers assistants at startup, so text selection actions for a newly added model require one restart. Normal chat works immediately. The **Details** panel on the right hosts **Side chat**, **Context**, **Terminal**, **Browser** and **Files** as tabs. Choose **New tab** to add any of these types; each tab keeps its own state while open, and **×** closes it. **Terminal** opens a local shell where desktop shells are available. **Browser** uses the platform web engine with back, forward, reload and an address field. **Files** browses the session's granted folder and previews UTF-8 text in a read-only code editor or renders Markdown; it needs read access to the folder.
 
 Native builds use `ariamist.sqlite3` in the application data directory. AgentKit owns its session records. The host stores model versions, credential references, the last session, model preferences and appearance separately. An existing version-zero database is backed up before migration. Startup errors expose **Retry** and never silently create a replacement history. Web uses a browser-local profile in IndexedDB and retains API keys only in page memory. Re-enter the key after reloading. Keep sensitive text out of prompts, filenames and endpoint URLs.
 
-**Settings** saves the theme, language (system, English or Chinese) and global model. **Next** on the composer changes the session preference. Choose **Use once** to override it for the next accepted message or queue item. The active run keeps its original model and version.
+**Settings** saves the theme, language (system, English or Chinese) and global model. The model selector on the composer changes the model used by this conversation; choose **Use default** to follow the global model. The active run keeps its original model and version.
 
 Choose **Add model** and enter the protocol, base URL, model name and API key. **Test connection** sends a short `Reply with OK.` prompt to the configured endpoint without chat history. A provider can charge for this request. The adapters cover Chat Completions (OpenAI, DeepSeek, GLM, Gemini and generic compatible), Anthropic Messages, OpenAI Responses, Gemini GenerateContent and Gemini Interactions.
 
 Use **…** to edit or disable a saved model. Edits publish new revisions. To delete a model and its credentials, switch the global and session defaults away from it, finish or cancel outstanding work, disable the model and confirm deletion. This removes all revisions, including those needed to retry old requests.
+
+### Reasoning effort
+
+Each saved model revision has a **Reasoning effort** setting in **Add model**, **… → Edit** and the composer's model selector: **Default (provider)**, **Off / Minimal**, **Low**, **Medium** or **High**. These reasoning-effort labels stay in English in every UI language. The label and levels always appear in English, regardless of the interface language. Non-default effort appears as a badge on the model's row in **Settings → Models** and beside the composer selector. **Test connection** uses the selected effort, so you can check that the endpoint accepts it before saving. Local echo and environment-variable models do not send an effort field.
+
+Saving an effort change publishes a new model revision, following the same rules as endpoint or image-capability edits. Changing it from the composer reuses the saved credential reference without asking for the API key again. New turns that resolve the model use the latest selected revision; active or already queued runs, retries and historical runs keep their pinned model version and therefore its original effort. Both SQLite profiles and browser profiles store the setting per revision. Deleting a model also deletes its stored effort values. Default omits effort and thinking fields from the request body.
+
+| Protocol / dialect | Off / Minimal (`none`) | Low / Medium / High |
+| --- | --- | --- |
+| OpenAI Chat, Gemini Chat, Compatible | `reasoning_effort: "none"` | `reasoning_effort` = `"low"`, `"medium"` or `"high"` |
+| DeepSeek Chat | `thinking.type: "disabled"`, `reasoning_effort: "none"` | `thinking.type: "enabled"`, `reasoning_effort` = selected level (DeepSeek maps `medium` to its `high` effort) |
+| GLM Chat | `thinking.type: "disabled"` (no `reasoning_effort`) | `thinking.type: "enabled"`, `reasoning_effort` = `"low"` or `"high"`; **Medium** sends `"high"` because GLM accepts `low`/`high` across current levels |
+| Anthropic Messages | `thinking: {"type": "disabled"}` | `output_config.effort` = `"low"`, `"medium"` or `"high"` (merged with structured `format` when set) |
+| OpenAI Responses | `reasoning.effort: "none"` | `reasoning.effort` = selected level; preserves `reasoning.summary` and encrypted continuation fields |
+| Gemini GenerateContent | `generationConfig.thinkingConfig.thinkingLevel: "MINIMAL"` | `thinkingLevel` = `"LOW"`, `"MEDIUM"` or `"HIGH"` |
+| Gemini Interactions | `generation_config.thinking_level: "minimal"` | `generation_config.thinking_level` = `"low"`, `"medium"` or `"high"` |
+
+Supported levels depend on the specific model. Examples: GLM-5.3/5.4 reject disabling thinking; Gemini models differ on whether `MINIMAL` is available; non-reasoning models may reject effort fields entirely. When a model rejects a chosen effort, Ariamist reports the request failure normally and never silently substitutes another model or effort level. Choose **Default (provider)** to omit the fields for endpoints that reject them.
 
 The OS vault stores API keys on supported systems. If saving fails, the app warns you and retains the key in memory until exit. After restarting, enter the key again on the chat screen. After an authentication failure, **Update key** applies to the failed revision for this process. Choose **Retry** explicitly to send the request again. On native targets, conversation text and endpoint metadata live in ordinary SQLite, so keep credentials out of prompts and URLs.
 
@@ -40,7 +58,7 @@ Ariamist shows recovery guidance in English or Chinese. A rate-limited model req
 
 Open **Agents** in the sidebar on a native build. Set the name, instructions, default model, folder permissions, permitted delegates and per-task model and tool limits. Use a saved model with tool support for folder access or delegation. Restart to register new versions. Choose **Start chat**, or open a folder chat first and choose **Start in current folder** to create an independent conversation. Grant folder access separately in each chat. Select the agent name by the composer to inspect parent and child runs, approvals, usage and completion status.
 
-Existing chats and delegate links keep their original preset version. The current model revision is resolved for new work. A model referenced by a preset cannot be deleted. Only one level of delegation is allowed, with up to two concurrent children. Delegates use the same model ID and a subset of the parent’s tools. Custom agents can read, search and optionally propose edits and reverts. They cannot use commands, skills or MCP. Folder permissions expire at exit. Reject pending edits from an earlier launch and request a fresh preview.
+Existing chats and delegate links keep their original preset version. The current model revision is resolved for new work. A model referenced by a preset cannot be deleted. Only one level of delegation is allowed, with up to two concurrent children. Delegates use the same model ID and a subset of the parent’s tools. Custom agents can read, search and optionally propose file creation, edits and reverts. They cannot use commands, skills or MCP. Folder permissions expire at exit. Reject pending edits from an earlier launch and request a fresh preview.
 
 ## Cross-chat collaboration
 
@@ -57,6 +75,10 @@ Use **New chat** from a project menu to start inside it. The title-bar button cr
 On desktop, select **Add folder** in the project menu. Give each root a short alias such as `app` or `kit`. Aliases use ASCII letters, digits, hyphens and underscores. Overlapping roots are rejected. The star marks the primary folder for new chats. Set a different primary before removing it if other roots remain. **Locate again** requires the same physical directory. If the directory was replaced, remove the old link and add the new one explicitly.
 
 Switch folders using the alias next to the path above the composer. **Allow access** applies to that folder, chat and model version. Grant access separately to each folder the model should use. Selecting a different folder keeps the other grants active. Revoke each one when finished. **Remove link** only affects the current project. **Forget folder** disconnects all references to that location. Reopening the app restores selections without restoring grants.
+
+### Composer commands
+
+Type `/` in the composer to list matching commands. Continue typing to filter the list, then click a match or press Enter. `/new` starts a new conversation, `/compact` summarizes earlier turns into a cached context summary for later model requests, `/goal <objective>` activates a goal and starts its Run, and `/settings` opens Settings. Selecting `/goal` completes the command text so you can enter the objective. Commands are handled locally and are not sent as chat messages.
 
 For a task spanning repositories, include space-separated targets such as `@app/src/view.cpp @kit/src/config.cpp`. In tool calls, `folder` is the alias and `path` is relative to that root. With multiple grants the alias is mandatory except for search, which can query all granted roots. Check the alias, file version and diff before approving a change.
 
@@ -86,8 +108,10 @@ The model can search for a case-sensitive literal of up to 256 bytes. Search ret
 
 The following operations require a separate approval each time. Review the target and proposed change or command. Use **Deny** to decline or the stop button to cancel a running turn.
 
-- Replace a unique text fragment in an existing user-owned writable file. Each side of the change is limited to 4 KiB. **Draft rollback** inserts an editable request for the model. Send it and review the inverse change before approving. The original edit must belong to this conversation and the file must still match its recorded version.
-- Create one private directory directly under the root with `mkdir`, or count newlines in a validated file snapshot with `wc_lines`. Linux runs fixed executables under `/usr/bin` without a shell, with a three-second timeout and at most 64 bytes of output. Windows and macOS create the directory and count newlines in process. Neither action starts a child process on those platforms.
+- Replace one or more unique text fragments in an existing user-owned writable file. Each side of each hunk is limited to 4 KiB and the resulting file to 64 KiB. **Draft rollback** inserts an editable request for the model. Send it and review the inverse change before approving. The original edit must belong to this conversation and the file must still match its recorded version.
+- Create a new UTF-8 file of at most 64 KiB with `create_file`. The parent directory must exist, hidden paths and links are rejected, and the path must not already exist.
+- Run a non-interactive shell command with `shell` in the selected authorized folder. Output and stderr are combined, truncated at 128 KiB, and the process group is killed on cancellation or after the approved timeout (default 30 seconds, maximum 300 seconds). The command runs under your account with your environment and is not sandboxed; review the exact command before approving.
+- Create one private directory directly under the root with `mkdir`, or count newlines in a validated file snapshot with `wc_lines`. Linux runs these fixed executables under `/usr/bin` without a shell, with a three-second timeout and at most 64 bytes of output. Windows and macOS create the directory and count newlines in process. The legacy `run_command` tool remains limited to these fixed operations.
 
 If a file changes during review, use **Draft new request** to have the model read it again. Replacement checks the version and stages a file in the same directory. Linux and macOS use advisory locking and rename. Windows uses `ReplaceFileW` with metadata merging. Avoid concurrent writes during approval, since the last check and rename are separate operations. If a result is unknown after an interruption, inspect the target before requesting any other change.
 
@@ -107,7 +131,7 @@ When saving a Chat Completions, Gemini GenerateContent or Gemini Interactions mo
 
 Use **Add image**, paste an image or drop PNG and JPEG files into the main composer. Each image must be at most 2 MiB and 16 megapixels. Each message accepts up to four images totaling at most 3 MiB. Other input and history count toward the model context budget. Review the thumbnails before sending. Switching to a text-only model keeps the draft until you remove the images or select a compatible model.
 
-Draft images stay in memory. Submitting an image to a normal conversation stores its exact bytes in the local profile, including any embedded metadata. Click the image entry to preview it after restart. A normal follow-up does not automatically send the previous image again. Deleting the conversation removes the stored images. Side chats do not inherit images from the parent conversation. After the first side chat question you can paste or drop images into its separate composer when the session model accepts images and there is no one-off override. Side chat images live in memory until exit with a combined 16 MiB limit.
+Draft images stay in memory. Submitting an image to a normal conversation stores its exact bytes in the local profile, including any embedded metadata. Click the image entry to preview it after restart. A normal follow-up does not automatically send the previous image again. Deleting the conversation removes the stored images. Side chats do not inherit images from the parent conversation. After the first side chat question you can paste or drop images into its separate composer when the session model accepts images. Side chat images live in memory until exit with a combined 16 MiB limit.
 
 ## Workspace skills
 

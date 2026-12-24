@@ -9,6 +9,7 @@ struct ModelVersion {
   huxerui::agentkit::ModelEndpoint endpoint;
   std::string credential_ref;
   bool image_input = false;
+  std::string reasoning_effort;
 };
 
 using TokenSource = std::function<huxerui::agentkit::Async<std::string>()>;

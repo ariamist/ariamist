@@ -1,0 +1,65 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -284,6 +284,12 @@
+   std::optional<AgentChatRunControls> run_controls;
+   /// Optional handler enabling Ctrl+V / Cmd+V image & file paste and native file drag-and-drop onto the composer.
+   std::optional<AgentChatAttachmentImport> attachment_import;
++  /// Returns a host view rendered directly above the composer bubble.
++  std::function<View()> header;
++  /// Returns host controls rendered immediately before the send control.
++  std::function<View()> leading_actions;
++  /// Intercepts a composer submission when the host consumes the draft. Return false to send normally.
++  std::function<bool(const TextEditingValue&)> submit;
+ };
+ 
+ /// @brief Navigation state and review routing bindings for AgentChat().
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -2640,9 +2640,10 @@
+   };
+   const auto send = [tasks, conversation, draft, error, sending, stopping, enqueue, active, draft_sources, recovered, has_input,
+                      follow_sent_message, sequence = current->through_sequence, follow = layout_style.chat_bubbles && !side_chat,
+-                     controls = options.composer.run_controls, draft_skills] {
++                     controls = options.composer.run_controls, draft_skills, host_submit = options.composer.submit] {
+     if (stopping || sending.Get() || !has_input() || draft->composition ||
+         std::ranges::any_of(recovered.Get(), [](const auto& entry) { return !entry.reference; })) return;
++    if (host_submit && host_submit(draft.Get())) return;
+     const auto input = draft.Get();
+     sending = true;
+     if (follow && !enqueue) follow_sent_message = sequence;
+@@ -3366,6 +3367,10 @@
+   const auto& send_label = enqueue ? huxerui_agentkit::strings::ui_queue_message :
+       send_as_new ? huxerui_agentkit::strings::ui_send_as_new_task : huxerui_agentkit::strings::ui_send;
+   const auto send_key = enqueue ? "chat-send/Queue message" : send_as_new ? "chat-send/Send as new task" : "chat-send/Send";
++  if (options.composer.leading_actions) {
++    if (auto leading = options.composer.leading_actions())
++      actions.push_back(std::move(leading).Key("composer-leading-actions"));
++  }
+   if (!stop_only) actions.push_back(ComposerSendControl(send_label, send_key, send, send_available, bubbles));
+   if (compact && run_controls && active && !stable_toolbar) {
+     composer.push_back(std::move(*run_controls));
+@@ -3418,6 +3423,13 @@
+   auto composer_panel = ChatComposerPanel(std::move(composer), composer_focused, layout_style.chat_bubbles, theme.colors,
+       drop_hover.Get())
+       .With(composer_anchor);
++  if (options.composer.header) {
++    if (auto header = options.composer.header())
++      composer_panel = Column {
++        std::move(header).Key("composer-header"),
++        std::move(composer_panel),
++      }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)).Key("composer-with-header");
++  }
+   const auto attach_drop = [&](View target) -> View {
+     if (!options.composer.attachment_import || !options.composer.attachment_import->import_files) return target;
+     auto import_files = options.composer.attachment_import->import_files;
+--- a/src/chat_control_icons.h
++++ b/src/chat_control_icons.h
+@@ -39,7 +39,7 @@
+   style.disabled.foreground = colors.on_surface_variant;
+   return ProvideEnvironment(style, IconButton(glyph, label).OnClick(std::move(send))
+       .With(Enabled(enabled), Background(enabled ? colors.primary : colors.surface_container_high),
+-          CornerRadius(11.0F), Tooltip(label)).Key(std::move(key)));
++          CornerRadius(19.0F), Tooltip(label)).Key(std::move(key)));
+ }
+ 
+ } // namespace huxerui::agentkit::detail

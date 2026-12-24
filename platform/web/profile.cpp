@@ -26,12 +26,14 @@ huxerui::Bytes Bytes(const std::vector<std::uint8_t>& data) {
 Json Encode(const ModelVersion& model) {
   return Json{{"id", model.ref.id.value}, {"version", model.ref.version}, {"provider", model.endpoint.provider},
       {"model", model.endpoint.model}, {"protocol", model.endpoint.protocol},
-      {"url", model.endpoint.base_url.value_or("")}, {"credential", model.credential_ref}, {"images", model.image_input}};
+      {"url", model.endpoint.base_url.value_or("")}, {"credential", model.credential_ref}, {"images", model.image_input},
+      {"effort", model.reasoning_effort}};
 }
 
 ModelVersion Decode(const Json& entry) {
   ModelVersion model{{{entry.at("id").get<std::string>()}, entry.at("version").get<Revision>()},
       {entry.at("provider"), entry.at("model"), entry.at("protocol")}, entry.at("credential"), entry.at("images")};
+  model.reasoning_effort = entry.value("effort", std::string{});
   if (entry.at("url") != "") model.endpoint.base_url = entry.at("url").get<std::string>();
   if (model.ref.id.value.empty() || !model.ref.version ||
       (!model.credential_ref.empty() && !model.credential_ref.starts_with("memory-")))

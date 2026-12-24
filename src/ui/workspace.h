@@ -3,9 +3,34 @@
 #include <huxerui/agentkit/chat.h>
 #include <huxerui/huxerui.h>
 
+#include <cstdint>
 #include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace huxerui::git {
+class GitService;
+}
+namespace huxerui::speech {
+class SpeechRecognizer;
+}
 
 namespace ariamist {
+
+class Plugins;
+
+struct GitInfo {
+  std::string path;
+  std::string branch;
+  std::string head;
+  std::size_t changed = 0;
+  bool repo = false;
+  bool detached = false;
+  std::string error;
+  std::vector<std::string> branches;
+  bool operator==(const GitInfo&) const = default;
+};
 
 struct ReviewRoute {
   using Page = std::optional<huxerui::agentkit::AgentChatReviewRequest>;
@@ -25,9 +50,37 @@ struct Draft {
   huxerui::State<huxerui::agentkit::AgentChatDraftSources> sources{huxerui::agentkit::AgentChatDraftSources{}};
 };
 
+struct CommandError {
+  std::string draft;
+  huxerui::StringVariant message = huxerui::StringVariant("");
+};
+
+enum class RightTabKind { SideChat, Context, Terminal, Browser, Files };
+
+struct RightTab {
+  std::uint64_t id = 0;
+  RightTabKind kind = RightTabKind::SideChat;
+  bool operator==(const RightTab&) const = default;
+};
+
 struct Workspace {
   huxerui::State<bool> compact_list{false};
+  huxerui::State<bool> show_settings{false};
+  huxerui::State<bool> show_right_sidebar{false};
+  huxerui::State<int> settings_section{0};
+  huxerui::State<bool> projects_section_collapsed{false};
+  huxerui::State<std::vector<RightTab>> right_tabs{std::vector<RightTab>{
+      {1, RightTabKind::SideChat}, {2, RightTabKind::Context}}};
+  huxerui::State<std::uint64_t> active_right_tab{1};
+  std::uint64_t next_right_tab_id = 3;
   std::map<std::string, Draft> drafts;
+  std::shared_ptr<Plugins> plugins;
+  std::shared_ptr<huxerui::git::GitService> git;
+  std::shared_ptr<huxerui::speech::SpeechRecognizer> speech;
+  huxerui::State<GitInfo> git_info{GitInfo{}};
+  huxerui::State<int> git_revision{0};
+  huxerui::State<CommandError> command_error{CommandError{}};
+  std::optional<huxerui::ViewHandle> composer_focus;
 };
 
 void ConfigureSideImages(huxerui::agentkit::AgentChatComposerOptions& composer,
@@ -45,9 +98,50 @@ inline auto InstallSelection(huxerui::ApplicationContext& context) {
 }
 
 huxerui::View Sidebar();
+huxerui::View RightSidebar();
+huxerui::View TerminalPanel();
+huxerui::View BrowserPanel();
+huxerui::View FilesPanel();
+huxerui::View ChatContextBar();
+huxerui::View ComposerHeader();
+bool SubmitComposerCommand(std::shared_ptr<class AgentAppState> state,
+                           std::shared_ptr<Workspace> workspace,
+                           const std::string& session,
+                           const huxerui::TextEditingValue& value);
+huxerui::View PermissionButton();
+huxerui::View VoiceButton();
+huxerui::View PluginsSection();
+void InstallGit(huxerui::ApplicationContext& context);
+void InstallSpeech(huxerui::ApplicationContext& context);
+huxerui::View ComposerAddMenu();
 huxerui::View ProjectActions(std::string id);
 huxerui::View ProjectFolders();
 huxerui::View RuleEditor(huxerui::DialogContext dialog, std::string id);
+huxerui::View RulePreviewDialog(huxerui::DialogContext dialog);
+huxerui::View VersionListDialog(huxerui::DialogContext dialog,
+                                std::shared_ptr<huxerui::agentkit::Conversation> chat,
+                                ReviewRoute route);
+huxerui::View CollaborationDialog(huxerui::DialogContext dialog);
+huxerui::View AgentActivityDialog(huxerui::DialogContext dialog,
+                                  std::shared_ptr<huxerui::agentkit::Conversation> chat);
+void LaunchPickImages(std::shared_ptr<class AgentAppState> host,
+                      std::shared_ptr<Workspace> workspace,
+                      std::shared_ptr<huxerui::FilePicker> picker,
+                      huxerui::TaskScope tasks,
+                      huxerui::State<bool> failed);
+void LaunchPickFolder(std::shared_ptr<class AgentAppState> host,
+                      std::shared_ptr<Workspace> workspace,
+                      std::shared_ptr<huxerui::FilePicker> picker,
+                      huxerui::TaskScope tasks,
+                      std::string project = {});
+void LaunchSkillsMenu(std::shared_ptr<class AgentAppState> host,
+                      huxerui::State<std::vector<huxerui::agentkit::SkillRef>> selected,
+                      huxerui::TaskScope tasks,
+                      huxerui::MenuHandle menu,
+                      huxerui::ViewHandle anchor);
+void ShowNewNodeDialog(huxerui::DialogHandle dialogs,
+                       std::shared_ptr<class AgentAppState> host,
+                       std::string parent, bool group);
 void MoveChat(huxerui::DialogHandle dialogs, std::shared_ptr<class AgentAppState> state,
               std::string chat, std::string project);
 std::vector<huxerui::MenuEntry> ChatDestinations(huxerui::DialogHandle dialogs,
@@ -67,6 +161,8 @@ std::optional<huxerui::View> ReviewReply(const huxerui::agentkit::InteractionSna
                                          std::shared_ptr<huxerui::agentkit::Conversation> chat);
 huxerui::View PresetsDialog(huxerui::DialogContext dialog);
 huxerui::View McpDialog(huxerui::DialogContext dialog);
+huxerui::View SettingsNav();
+huxerui::View SettingsPage();
 huxerui::View SettingsDialog(huxerui::DialogContext dialog);
 huxerui::View CredentialPrompt(bool rejected = false);
 huxerui::StringResource HostError(const huxerui::agentkit::AgentError& error);

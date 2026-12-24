@@ -72,6 +72,7 @@ Task<void> TestBindings(std::string mode, const std::string& base, const std::st
     std::map<std::string, ariamist::ModelVersion> versions;
     for (std::string name : {"A", "B", "C"}) {
       ariamist::ModelVersion config{{}, {"openai", name, "chat-completions", base + "/workspace"}, ""};
+      config.reasoning_effort = name == "B" ? "high" : "";
       host->SaveModel(config, token);
       co_await Ready(host);
       for (const auto& model : host->Models())
@@ -82,11 +83,7 @@ Task<void> TestBindings(std::string mode, const std::string& base, const std::st
     co_await Ready(host);
     host->SelectModel(versions.at("B").ref.id, true);
     co_await Ready(host);
-    host->SelectOnce(versions.at("C").ref);
-    co_await Ready(host);
-    Require(host->HasOverride() && host->next->model == versions.at("C").ref, "Missing single-use selection");
     co_await Send(host, "first");
-    Require(!host->HasOverride() && host->next->model == versions.at("B").ref, "Single-use selection not consumed");
     co_await Send(host, "second");
     host->NewChat();
     co_await Ready(host);
@@ -110,6 +107,7 @@ Task<void> TestBindings(std::string mode, const std::string& base, const std::st
     Require(!(co_await host->CanRestartAsync()), "Update may interrupt queued work");
     auto next = versions.at("B");
     next.endpoint.model = "B2";
+    next.reasoning_effort = "low";
     host->SaveModel(next, token);
     co_await Ready(host);
     Require(host->next->model->version == 2, "New version not selected");
@@ -136,14 +134,16 @@ Task<void> TestBindings(std::string mode, const std::string& base, const std::st
   if (mode == "restart" || mode == "missing") Require(host->next->model->version == 2, "Lost model preference on restart");
   if (mode == "auth") {
     auto normal = host->next->model;
-    for (const auto& model : host->Models()) if (model.endpoint.model == "C") host->SelectOnce(model.ref);
+    for (const auto& model : host->Models()) if (model.endpoint.model == "C") host->SelectModel(model.ref.id, true);
     co_await Ready(host);
     auto ref = *host->next->model;
-    Require(ref != normal, "Missing override for failed turn");
+    Require(ref != normal, "Missing selection for failed turn");
     co_await Send(host, "unauthorized", false);
-    co_await Until([host] { return host->RejectedKey().has_value() && !host->HasOverride(); });
+    co_await Until([host] { return host->RejectedKey().has_value(); });
     auto failed = chat->Snapshot()->runs.back().id;
     auto history_size = chat->Snapshot()->messages.size();
+    host->SelectModel(normal->id, true);
+    co_await Ready(host);
     Require(host->next->model == normal && !host->UseTemporaryKey(*normal, token), "Wrong target for key replacement");
     Require(host->UseTemporaryKey(ref, token), "Cannot replace rejected key");
     auto retried = co_await chat->RetryAsync(kit::NewCommandId(), failed);

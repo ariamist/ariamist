@@ -29,6 +29,14 @@ calls["unknown-command"] = ("run_command", {"command": "unknown", "path": "marke
 calls["outside-command"] = ("run_command", {"command": "mkdir", "path": "../marker"})
 calls["deny-command"] = calls["make"] = ("run_command", {"command": "mkdir", "path": "marker"})
 calls["count"] = ("run_command", {"command": "wc_lines", "path": "docs/lines.txt"})
+calls["shell"] = ("shell", {"command": "printf shell-ok"})
+calls["shell-fail"] = ("shell", {"command": "printf shell-fail; exit 7"})
+calls["deny-shell"] = ("shell", {"command": "printf denied"})
+calls["create"] = ("create_file", {"path": "docs/created.txt", "content": "created\n"})
+calls["multi-hunk"] = ("edit_file", {"path": "docs/multi.txt", "edits": [
+    {"old_text": "one", "new_text": "ONE"},
+    {"old_text": "three", "new_text": "THREE"},
+]})
 calls["before"] = calls["after"] = ("read_file", {"path": "docs/edit.txt"})
 calls["external"] = ("", {"action": "reviewed"})
 calls["only-app @app/docs/edit.txt"] = calls["both @app/docs/edit.txt @kit/docs/edit.txt"] = calls["search"]
@@ -105,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
             if prompt not in calls:
                 assert b"workspace-alpha" not in data
             assert b"unselected-guidance" not in data
-            expected = ["read_file", "search_files", "edit_file", "revert_edit", "run_command"] if prompt in calls else []
+            expected = ["read_file", "search_files", "shell", "edit_file", "revert_edit", "create_file", "run_command"] if prompt in calls else []
             if prompt == "use-skill":
                 expected.append("agentkit_read_skill")
                 line = next(line for m in messages if m["role"] == "system"
@@ -138,6 +146,12 @@ class Handler(BaseHTTPRequestHandler):
                         assert "docs/edit.txt:1" in messages[-1]["content"] and "escape.txt" not in messages[-1]["content"]
                     if prompt == "count":
                         assert json.loads(messages[-1]["content"])["output"] == "2"
+                    if prompt == "shell":
+                        shell = json.loads(messages[-1]["content"])
+                        assert shell["exit_code"] == 0 and shell["output"] == "shell-ok" and not shell["truncated"]
+                    if prompt == "shell-fail":
+                        shell = json.loads(messages[-1]["content"])
+                        assert shell["exit_code"] == 7 and "shell-fail" in shell["output"]
                     if prompt == "approve":
                         calls["undo"][1]["call_id"] = json.loads(messages[-1]["content"])["call_id"]
                 response = event({"content": "OK"}) + event({}, "stop")
@@ -160,6 +174,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     (root / "docs/example.txt").write_text("workspace-alpha")
     (root / "docs/edit.txt").write_text("color: green")
     (root / "docs/lines.txt").write_text("a\nb\n")
+    (root / "docs/multi.txt").write_text("one\ntwo\nthree\n")
     outside = Path(temp, "outside.txt")
     outside.write_text("workspace-outside")
     refs = root / "skills/format/references"
@@ -196,7 +211,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
                 try:
                     deadline = time.monotonic() + 10
                     with closing(sqlite3.connect(profile)) as observer:
-                        while observer.execute("SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit'").fetchone() != (3,):
+                        while observer.execute("SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit'").fetchone() != (4,):
                             if proc.poll() is not None or time.monotonic() > deadline:
                                 raise RuntimeError(f"Missed receipt, turns={turns}, errors={errors}")
                             time.sleep(0.01)
@@ -265,8 +280,10 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     run("folder", root)
     with sqlite3.connect(Path(temp, "test.sqlite3")) as db:
         assert db.execute("SELECT removed,inserted FROM ariamist_file_receipts WHERE operation='edit' ORDER BY rowid").fetchall() == [
-            ("green", "violet"), ("violet", "green")]
+            ("green", "violet"), ("violet", "green"), ("one\ntwo\nthree", "ONE\ntwo\nTHREE")]
     assert (root / "docs/edit.txt").read_text() == "external"
+    assert (root / "docs/created.txt").read_text() == "created\n"
+    assert (root / "docs/multi.txt").read_text() == "ONE\ntwo\nTHREE\n"
     assert not list(root.rglob(".ariamist-*"))
     assert (root / "marker").is_dir() and not Path(temp, "marker").exists()
     # Hold the AgentKit commit after the host has durably recorded the replacement.
@@ -274,7 +291,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         db.backup(copy)
         copy.executescript("""
             CREATE TRIGGER pause_result BEFORE INSERT ON agentkit_store_commits
-            WHEN (SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit') = 3 BEGIN
+            WHEN (SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit') = 4 BEGIN
                 SELECT (WITH RECURSIVE delay(n) AS (
                     VALUES(0) UNION ALL SELECT n+1 FROM delay WHERE n<100000000
                 ) SELECT max(n) FROM delay);
@@ -306,7 +323,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     root.mkdir()
     run("moved", moved)
     with closing(sqlite3.connect(original)) as db:
-        assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (4,)
+        assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (8,)
     run("forgotten", moved)
     with closing(sqlite3.connect(original)) as db:
         assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (0,)
@@ -319,6 +336,9 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         ("after", False), ("after", True), ("external", False), ("external", True), ("undo", False), ("undo", True),
         ("conflict", False), ("conflict", True), ("unknown-command", False), ("unknown-command", True),
         ("outside-command", False), ("outside-command", True), ("deny-command", False), ("deny-command", True),
-        ("make", False), ("make", True), ("count", False), ("count", True), ("revoked", False), ("crash", False), ("unsupported", False)]
+        ("make", False), ("make", True), ("count", False), ("count", True),
+        ("shell", False), ("shell", True), ("shell-fail", False), ("shell-fail", True),
+        ("deny-shell", False), ("deny-shell", True), ("create", False), ("create", True),
+        ("multi-hunk", False), ("multi-hunk", True), ("revoked", False), ("crash", False), ("unsupported", False)]
     server.shutdown()
     thread.join()

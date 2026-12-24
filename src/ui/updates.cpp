@@ -1,5 +1,6 @@
 #if ARIAMIST_DESKTOP
 #include <app_resources.h>
+#include "ui/design.h"
 #include "ui/workspace.h"
 
 #if ARIAMIST_USE_MODULES
@@ -75,18 +76,29 @@ View UpdateSettings() {
     } else tasks.Launch(updates->Check());
   };
   View message;
-  if (blocked) message = Text(app::strings::update_busy);
-  else if (step == Downloading) message = Text(StringVariant::Format(Message(step), std::to_string(updates->percent.Get())));
+  if (blocked) message = StatusBanner(BannerTone::Warning, app::strings::update_busy);
+  else if (step == Downloading) message = Column {
+    Text(StringVariant::Format(Message(step), std::to_string(updates->percent.Get())), TextRole::Label)
+        .With(Foreground(UseTheme().colors.on_surface_variant)),
+    ProgressBar(static_cast<float>(updates->percent.Get()) / 100.0F).With(Frame{.height = 4.0F}),
+  }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch));
   else if (step == Available || step == Managed || step == CheckOnly || ready)
-    message = Text(StringVariant::Format(Message(step), updates->version.Get()));
-  else if (step != Idle) message = Text(Message(step));
+    message = StatusBanner(BannerTone::Info, StringVariant::Format(Message(step), updates->version.Get()));
+  else if (step != Idle) {
+    const auto tone = step == Updated ? BannerTone::Success
+                    : (step == NetworkError || step == VerificationError || step == InstallError || step == InvalidKey)
+                          ? BannerTone::Error
+                          : (step == RolledBack || step == RateLimited) ? BannerTone::Warning
+                          : BannerTone::Info;
+    message = StatusBanner(tone, Message(step));
+  }
   return Column {
     Divider(),
     Row {
-      Text("Ariamist " ARIAMIST_VERSION, TextRole::Label).With(Grow()),
-      Chip(label).OnClick(act).With(Enabled{!busy && !blocked && step != Unsupported && step != InvalidKey})
-          .Key("update-action"),
-    }.With(CrossAlign(CrossAxisAlignment::Center)),
+      Text("Ariamist " ARIAMIST_VERSION, TextRole::Label)
+          .With(Grow(), Foreground(UseTheme().colors.on_surface_variant)),
+      SecondaryButton(label, act, !busy && !blocked && step != Unsupported && step != InvalidKey, "update-action"),
+    }.With(Padding(EdgeInsets::Symmetric(2.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),
     std::move(message),
   }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }

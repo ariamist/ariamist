@@ -17,14 +17,16 @@ kit::ResourceId Target(std::string_view workspace, std::string_view path) {
 
 kit::ToolExecutionResult Confirmed(const FileReceipt& edit, std::string alias = {}) {
   const auto resource = Target(edit.workspace, edit.path);
-  kit::ResourceEffect effect{.resource = resource, .state = kit::ResourceEffectState::Applied,
-      .before = kit::ResourceRef{resource, edit.before}, .after = kit::ResourceRef{resource, edit.after},
-      .undo = kit::UndoRef{edit.call, kit::UndoSupport::Compensate}};
+  kit::ResourceEffect effect{.resource = resource, .state = kit::ResourceEffectState::Applied, .after = kit::ResourceRef{resource, edit.after}};
+  if (!edit.before.empty()) effect.before = kit::ResourceRef{resource, edit.before};
+  if (edit.operation == "edit") effect.undo = kit::UndoRef{edit.call, kit::UndoSupport::Compensate};
   if (alias.empty()) alias = edit.workspace;
   Json value{Json::Object{{"folder", Json{alias}}, {"version", Json{edit.after}}, {"path", Json{edit.path}}, {"call_id", Json{edit.call}}, {"applied", Json{true}}}};
+  const auto text = edit.operation == "create"
+      ? "Created " + alias + "/" + edit.path
+      : "Applied " + alias + "/" + edit.path + " · " + edit.after + " · " + edit.call;
   return {.outcome = kit::ToolOutcome::Succeeded, .model_value = std::move(value),
-          .blocks = {{{}, kit::TextBlock{"Applied " + alias + "/" + edit.path + " · " + edit.after + " · " + edit.call, false}}},
-          .effects = {std::move(effect)}};
+          .blocks = {{{}, kit::TextBlock{text, false}}}, .effects = {std::move(effect)}};
 }
 
 std::string Hunk(std::string_view text, std::string_view marker) {
@@ -38,6 +40,70 @@ std::string Hunk(std::string_view text, std::string_view marker) {
   }
   return output;
 }
+
+struct HunkRequest {
+  std::string old_text;
+  std::string new_text;
+};
+
+bool ReadHunks(const Json& arguments, std::vector<HunkRequest>& hunks) {
+  const auto* fields = std::get_if<Json::Object>(&arguments.value);
+  if (!fields) return false;
+  auto edits = fields->find("edits");
+  if (edits == fields->end()) {
+    auto old_text = Field(arguments, "old_text");
+    auto new_text = Field(arguments, "new_text");
+    if (old_text.empty()) return false;
+    hunks.push_back({std::move(old_text), std::move(new_text)});
+    return true;
+  }
+  const auto* list = std::get_if<Json::Array>(&edits->second.value);
+  if (!list || list->empty() || list->size() > 64) return false;
+  for (const auto& item : *list) {
+    if (!std::holds_alternative<Json::Object>(item.value)) return false;
+    auto old_text = Field(item, "old_text");
+    auto new_text = Field(item, "new_text");
+    if (old_text.empty()) return false;
+    hunks.push_back({std::move(old_text), std::move(new_text)});
+  }
+  return true;
+}
+
+Json StringSchema() {
+  return Json{Json::Object{{"type", Json{std::string("string")}}}};
+}
+
+kit::JsonSchema EditSchema() {
+  Json::Object properties;
+  properties.emplace("folder", Json{Json::Object{{"type", Json{std::string("string")}},
+      {"description", Json{std::string("Authorized folder alias. Required for multiple roots except search across all.")}}}});
+  properties.emplace("path", StringSchema());
+  properties.emplace("old_text", StringSchema());
+  properties.emplace("new_text", StringSchema());
+  Json::Object item_properties;
+  item_properties.emplace("old_text", StringSchema());
+  item_properties.emplace("new_text", StringSchema());
+  Json::Array required_hunks;
+  required_hunks.push_back(Json{std::string("old_text")});
+  required_hunks.push_back(Json{std::string("new_text")});
+  Json::Object item_schema;
+  item_schema.emplace("type", Json{std::string("object")});
+  item_schema.emplace("properties", Json{std::move(item_properties)});
+  item_schema.emplace("required", Json{std::move(required_hunks)});
+  item_schema.emplace("additionalProperties", Json{false});
+  Json::Object items_schema;
+  items_schema.emplace("type", Json{std::string("array")});
+  items_schema.emplace("items", Json{std::move(item_schema)});
+  properties.emplace("edits", Json{std::move(items_schema)});
+  Json::Array required;
+  required.push_back(Json{std::string("path")});
+  Json::Object schema;
+  schema.emplace("type", Json{std::string("object")});
+  schema.emplace("properties", Json{std::move(properties)});
+  schema.emplace("required", Json{std::move(required)});
+  schema.emplace("additionalProperties", Json{false});
+  return {Json{std::move(schema)}};
+}
 } // namespace
 
 kit::ToolResourceResolver WorkspaceAccess::Resources() {
@@ -45,6 +111,8 @@ kit::ToolResourceResolver WorkspaceAccess::Resources() {
     using Result = kit::AgentResult<std::vector<kit::ResourceAccess>>;
     if (invocation.effect == kit::ToolEffect::Read) co_return Result::Success({});
     auto path = Field(invocation.arguments, "path");
+    const bool shell = invocation.tool.id.value == "shell";
+    const bool create = invocation.tool.id.value == "create_file";
     auto root = self->Resolve(invocation.session, Field(invocation.arguments, "folder"));
     if (invocation.tool.id.value == "agentkit/revert" || invocation.tool.id.value == "agentkit/rework-write") {
       if (invocation.prepared_targets.size() != 1 || !self->HasGrant(invocation.session)) co_return Result::Failure(denied);
@@ -53,23 +121,34 @@ kit::ToolResourceResolver WorkspaceAccess::Resources() {
       if (slash == std::string::npos) co_return Result::Failure(denied);
       root = self->grants_.at(invocation.session);
       root->workspace = WorkspaceId{target.substr(0, slash)};
-      if (!self->Granted(invocation.session, root->workspace, root->model)) co_return Result::Failure(denied);
       path = target.substr(slash + 1);
+      if (!self->Granted(invocation.session, root->workspace, root->model)) co_return Result::Failure(denied);
     }
-    if (!root || !self->backend_.snapshot || !ValidPath(path) ||
-        !self->reading_.contains(invocation.run)) co_return Result::Failure(denied);
-    auto nonce = self->reading_.at(invocation.run);
+    if (!root || !self->reading_.contains(invocation.run)) co_return Result::Failure(denied);
+    const auto nonce = self->reading_.at(invocation.run);
     if (nonce.empty()) co_return Result::Failure(changed);
-    if (!self->Permitted(invocation.session, invocation.run, nonce) ||
-        root->anchor != invocation.workspace)
-      co_return Result::Failure(denied);
+    if (!self->Permitted(invocation.session, invocation.run, nonce)) co_return Result::Failure(denied);
+    if (shell) {
+      if (!self->process_ || !self->process_()) co_return Result::Failure(denied);
+      co_return Result::Success({});
+    }
+    if (!ValidPath(path) ||
+        (!create && !self->backend_.snapshot) ||
+        (create && (!self->backend_.create || !self->backend_.absent)) ||
+        root->anchor != invocation.workspace) co_return Result::Failure(denied);
+    auto directory = self->directories_.at(root->workspace);
+    auto stop = self->grants_.at(invocation.session).revocation.get_token();
+    const bool review = invocation.tool.id.value == "agentkit/revert" || invocation.tool.id.value == "agentkit/rework-write";
     if (invocation.phase == kit::ToolAccessPhase::Execute) {
-      const bool review = invocation.tool.id.value == "agentkit/revert" || invocation.tool.id.value == "agentkit/rework-write";
       if (!(co_await self->CheckRules(invocation.session, invocation.run, *root, invocation.call.value, path, true, review)))
         co_return Result::Failure({kit::ErrorCode::Conflict, "Workspace rules changed. Request a fresh preview."});
     }
-    auto directory = self->directories_.at(root->workspace);
-    auto stop = self->grants_.at(invocation.session).revocation.get_token();
+    if (create) {
+      if (!(co_await huxerui::RunWorker(self->backend_.absent, directory, path))) co_return Result::Failure(changed);
+      const auto mode = invocation.phase == kit::ToolAccessPhase::Prepare ? kit::ResourceAccessMode::Read :
+                                                                          kit::ResourceAccessMode::Write;
+      co_return Result::Success({{Target(root->workspace.value, path), std::nullopt, mode}});
+    }
     if (invocation.tool.id.value == "run_command") {
       if (!self->process_ || !self->process_()) co_return Result::Failure(denied);
       const auto command = Field(invocation.arguments, "command");
@@ -96,9 +175,10 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
   return {
       .id = {revert ? "revert_edit" : "edit_file"}, .version = 1,
       .description = revert ? "Request approval to reverse a prior edit_file using its relative path and returned call_id."
-          : "Request approval to replace exactly one unique old_text with new_text in an existing UTF-8 file. "
-            "Each hunk is at most 4096 bytes. Supply the relative path. On conflict, reread before proposing again.",
-      .input_schema = revert ? Fields({"path", "call_id"}) : Fields({"path", "old_text", "new_text"}),
+          : "Request approval to replace one or more unique old_text fragments with new_text in an existing UTF-8 file. "
+            "Supply path and either old_text/new_text or an edits array of {old_text,new_text}. Each side of each hunk is at most 4096 bytes. "
+            "On conflict, reread before proposing again.",
+      .input_schema = revert ? Fields({"path", "call_id"}) : EditSchema(),
       .effect = kit::ToolEffect::WriteResource,
       .prepare = [self = shared_from_this(), revert, replacement = std::move(replacement)](kit::ToolPrepareContext context, kit::ToolRequest request)
           -> kit::Async<kit::PreparedChange> {
@@ -120,9 +200,8 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
         auto directory = self->directories_.at(grant.workspace);
         auto file = co_await huxerui::RunWorker(self->backend_.snapshot, directory, path, context.stop);
         if (!file || file->version != current->version) co_return Result::Failure(changed);
-        auto old_text = Field(request.arguments, "old_text");
-        auto new_text = Field(request.arguments, "new_text");
-        std::size_t offset;
+        std::string removed, inserted, summary;
+        std::int64_t offset = 0;
         if (revert) {
           auto receipt = co_await self->journal_.find(Field(request.arguments, "call_id"));
           if (!receipt.Succeeded() || !receipt.Value()) co_return Result::Failure(denied);
@@ -131,25 +210,58 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
             co_return Result::Failure(denied);
           if (original.after != file->version || original.offset < 0) co_return Result::Failure(changed);
           offset = original.offset;
-          old_text = original.inserted;
-          new_text = replacement.value_or(original.removed);
+          removed = original.inserted;
+          inserted = replacement.value_or(original.removed);
+          if (removed.size() > 4096 || inserted.size() > 4096 || removed == inserted ||
+              !Previewable(removed, true) || !Previewable(inserted, true) ||
+              file->text.size() - removed.size() + inserted.size() > 65536 ||
+              !self->Permitted(session, run, grant.nonce))
+            co_return Result::Failure(denied);
+          if (static_cast<std::size_t>(offset) > file->text.size() ||
+              file->text.compare(static_cast<std::size_t>(offset), removed.size(), removed) != 0)
+            co_return Result::Failure(changed);
+          const auto line = 1 + std::count(file->text.begin(), file->text.begin() + offset, '\n');
+          summary = grant.Alias() + " · " + current->version + "\n" + directory.path + "/" + path + " · line " + std::to_string(line) + "\n" +
+                    Hunk(removed, "− ") + "\n" + Hunk(inserted, "+ ");
         } else {
-          offset = file->text.find(old_text);
-          if (old_text.empty() || offset == std::string::npos || file->text.find(old_text, offset + 1) != std::string::npos)
-            co_return Result::Failure({kit::ErrorCode::InvalidArgument, "The old text must match exactly once."});
+          std::vector<HunkRequest> hunks;
+          if (!ReadHunks(request.arguments, hunks))
+            co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Supply old_text/new_text or a non-empty edits array."});
+          struct Span { std::size_t offset; std::size_t length; std::string text; };
+          std::vector<Span> spans;
+          spans.reserve(hunks.size());
+          for (const auto& hunk : hunks) {
+            if (hunk.old_text.size() > 4096 || hunk.new_text.size() > 4096 || hunk.old_text == hunk.new_text ||
+                !Previewable(hunk.old_text, true) || !Previewable(hunk.new_text, true))
+              co_return Result::Failure(denied);
+            const auto pos = file->text.find(hunk.old_text);
+            if (pos == std::string::npos || file->text.find(hunk.old_text, pos + 1) != std::string::npos)
+              co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Each old_text must match exactly once."});
+            spans.push_back({pos, hunk.old_text.size(), hunk.new_text});
+          }
+          std::ranges::sort(spans, [](const Span& a, const Span& b) { return a.offset < b.offset; });
+          for (std::size_t i = 1; i < spans.size(); ++i)
+            if (spans[i - 1].offset + spans[i - 1].length > spans[i].offset)
+              co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Edit hunks must not overlap."});
+          const auto first = spans.front().offset;
+          const auto last = spans.back().offset + spans.back().length;
+          auto next = file->text;
+          for (auto it = spans.rbegin(); it != spans.rend(); ++it) next.replace(it->offset, it->length, it->text);
+          if (next.size() > 65536 || !self->Permitted(session, run, grant.nonce)) co_return Result::Failure(denied);
+          offset = static_cast<std::int64_t>(first);
+          removed = file->text.substr(first, last - first);
+          const auto tail = file->text.size() - last;
+          inserted = next.substr(first, next.size() - tail - first);
+          if (removed == inserted) co_return Result::Failure(denied);
+          summary = grant.Alias() + " · " + current->version + "\n" + directory.path + "/" + path + "\n";
+          for (const auto& span : spans) {
+            const auto line = 1 + std::count(file->text.begin(), file->text.begin() + span.offset, '\n');
+            summary += "line " + std::to_string(line) + "\n" + Hunk(file->text.substr(span.offset, span.length), "− ") + "\n" +
+                       Hunk(span.text, "+ ") + "\n";
+          }
         }
-        if (offset > file->text.size() || file->text.compare(offset, old_text.size(), old_text) != 0)
-          co_return Result::Failure(changed);
-        if (old_text == new_text || old_text.size() > 4096 || new_text.size() > 4096 ||
-            !Previewable(old_text, true) || !Previewable(new_text, true) ||
-            file->text.size() - old_text.size() + new_text.size() > 65536 || !self->Permitted(session, run, grant.nonce))
-          co_return Result::Failure(denied);
-        const auto line = 1 + std::count(file->text.begin(), file->text.begin() + offset, '\n');
-        auto summary = grant.Alias() + " · " + current->version + "\n" + directory.path + "/" + path + " · line " + std::to_string(line) + "\n" +
-                       Hunk(old_text, "− ") + "\n" + Hunk(new_text, "+ ");
         Json plan{Json::Object{{"session", Json{session.value}}, {"run", Json{run.value}}, {"grant", Json{grant.nonce}}, {"folder", Json{grant.Alias()}},
-            {"path", Json{path}}, {"old", Json{old_text}}, {"new", Json{new_text}},
-            {"offset", Json{static_cast<std::int64_t>(offset)}}}};
+            {"path", Json{path}}, {"old", Json{removed}}, {"new", Json{inserted}}, {"offset", Json{offset}}}};
         co_return Result::Success({.preview = {.title = replacement ? "Ariamist · Rework edit" :
                                                revert ? "Ariamist · Revert edit" : "Ariamist · Replace text",
                                                .summary = std::move(summary)},
@@ -222,6 +334,92 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
         if (!receipt.Succeeded()) co_return Result::Failure(receipt.Error());
         if (!receipt.Value() || receipt.Value()->operation != "edit") co_return Result::Success({});
         // Recovery accepts only evidence of the issued effect, never new publications.
+        co_return Result::Success(Confirmed(*receipt.Value()));
+      },
+  };
+}
+
+kit::ToolDefinition WorkspaceAccess::CreateFile() {
+  return {
+      .id = {"create_file"}, .version = 1,
+      .description = "Request approval to create a new UTF-8 file under an authorized folder. "
+                     "The relative path must not exist and content is limited to 65536 bytes.",
+      .input_schema = Fields({"path", "content"}),
+      .effect = kit::ToolEffect::WriteResource,
+      .prepare = [self = shared_from_this()](kit::ToolPrepareContext context, kit::ToolRequest request)
+          -> kit::Async<kit::PreparedChange> {
+        using Result = kit::AgentResult<kit::PreparedChange>;
+        if (!context.actor.session || !context.actor.run || context.readable.size() != 1 ||
+            !self->grants_.contains(*context.actor.session)) co_return Result::Failure(denied);
+        const auto session = *context.actor.session;
+        const auto run = *context.actor.run;
+        auto selected = self->Resolve(session, Field(request.arguments, "folder"));
+        if (!selected) co_return Result::Failure(denied);
+        const auto grant = *selected;
+        const auto path = Field(request.arguments, "path");
+        const auto content = Field(request.arguments, "content");
+        const auto resource = Target(grant.workspace.value, path);
+        if (!ValidPath(path) || content.size() > 65536 || !Previewable(content, true) ||
+            context.readable.front().current.has_value() || context.readable.front().resource.value != resource.value ||
+            !self->Permitted(session, run, grant.nonce)) co_return Result::Failure(denied);
+        if (!(co_await self->CheckRules(session, run, grant, context.call.value, path, false, self->pending_.contains(session))))
+          co_return Result::Failure({kit::ErrorCode::Conflict, "Workspace rules changed or unavailable. Request a fresh preview."});
+        auto directory = self->directories_.at(grant.workspace);
+        if (!(co_await huxerui::RunWorker(self->backend_.absent, directory, path)) || !self->Permitted(session, run, grant.nonce))
+          co_return Result::Failure(changed);
+        auto preview_content = content.size() > 4096 ? content.substr(0, 4096) + "\n…" : content;
+        auto summary = grant.Alias() + " · new\n" + directory.path + "/" + path + "\n" + Hunk(preview_content, "+ ");
+        Json plan{Json::Object{{"session", Json{session.value}}, {"run", Json{run.value}}, {"grant", Json{grant.nonce}},
+            {"folder", Json{grant.Alias()}}, {"path", Json{path}}, {"content", Json{content}}}};
+        co_return Result::Success({.preview = {.title = "Ariamist · Create file", .summary = std::move(summary)},
+            .targets = {{resource, std::nullopt}}, .execution_data = std::move(plan), .undo_support = kit::UndoSupport::None});
+      },
+      .execute = [self = shared_from_this()](kit::ToolContext context, kit::PreparedToolCall call)
+          -> kit::Async<kit::ToolExecutionResult> {
+        using Result = kit::AgentResult<kit::ToolExecutionResult>;
+        const auto& plan = call.change.execution_data;
+        const SessionId session{Field(plan, "session")};
+        const kit::RunId run{Field(plan, "run")};
+        const auto nonce = Field(plan, "grant");
+        const auto path = Field(plan, "path");
+        const auto content = Field(plan, "content");
+        const auto resources = context.Resources();
+        if (!self->Permitted(session, run, nonce) || context.CallId() != call.call || !ValidPath(path) ||
+            Field(call.request.arguments, "path") != path || Field(call.request.arguments, "content") != content ||
+            resources.size() != 1 || resources.front().mode != kit::ResourceAccessMode::Write ||
+            resources.front().current.has_value()) co_return Result::Failure(denied);
+        auto selected = self->Resolve(session, Field(plan, "folder"));
+        if (!selected) co_return Result::Failure(denied);
+        const auto grant = *selected;
+        if (!(co_await self->CheckRules(session, run, grant, call.call.value, path, true, false)))
+          co_return Result::Success({.outcome = kit::ToolOutcome::Failed,
+              .reason = kit::AgentError{kit::ErrorCode::Conflict, "Workspace rules changed. Request a fresh preview."}});
+        self->plans_.erase({run, call.call.value});
+        const auto resource = Target(grant.workspace.value, path);
+        if (resources.front().resource.value != resource.value) co_return Result::Failure(denied);
+        auto prior = co_await self->journal_.find(call.call.value);
+        if (!prior.Succeeded() || prior.Value() || !self->Permitted(session, run, nonce))
+          co_return Result::Failure(denied);
+        auto directory = self->directories_.at(grant.workspace);
+        auto result = co_await huxerui::RunWorker(self->backend_.create, directory, path, content, context.StopToken());
+        if (!result.Succeeded()) {
+          if (result.Error().code == kit::ErrorCode::ResultUnknown)
+            co_return Result::Success({.outcome = kit::ToolOutcome::ResultUnknown, .reason = result.Error()});
+          co_return Result::Failure(result.Error());
+        }
+        FileReceipt edit{.call = call.call.value, .session = session.value, .workspace = grant.workspace.value,
+                         .path = path, .before = "", .after = std::move(result).Value(), .removed = "",
+                         .inserted = content, .offset = 0, .operation = "create", .output = "created"};
+        auto saved = co_await self->journal_.save(edit);
+        auto observed = Confirmed(edit, grant.Alias());
+        if (!saved.Succeeded()) observed.blocks.push_back({{}, kit::TextBlock{"File created. Receipt could not be saved.", false}});
+        co_return Result::Success(std::move(observed));
+      },
+      .lookup_result = [self = shared_from_this()](kit::ToolCallId call) -> kit::Async<std::optional<kit::ToolExecutionResult>> {
+        using Result = kit::AgentResult<std::optional<kit::ToolExecutionResult>>;
+        auto receipt = co_await self->journal_.find(call.value);
+        if (!receipt.Succeeded()) co_return Result::Failure(receipt.Error());
+        if (!receipt.Value() || receipt.Value()->operation != "create") co_return Result::Success({});
         co_return Result::Success(Confirmed(*receipt.Value()));
       },
   };

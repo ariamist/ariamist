@@ -148,6 +148,35 @@ Task<void> ReviewCommand(Host host, std::string prompt) {
   Require(ariamist::CommandLaunches() == launches + (deny ? 0 : 1), "Wrong number of process starts");
 }
 
+Task<void> ReviewTool(Host host, std::string prompt, bool allow, kit::ToolCallState expected,
+                      std::string preview_contains = {}) {
+  auto chat = host->conversation.Get();
+  co_await Send(host, prompt, false);
+  std::optional<kit::InteractionSnapshot> pending;
+  co_await Until([chat, &pending] {
+    const auto snapshot = chat->Snapshot();
+    for (const auto& item : snapshot->interactions)
+      if (item.state == kit::InteractionState::Pending && std::holds_alternative<kit::ToolApproval>(item.body))
+        pending = item;
+    return pending.has_value();
+  });
+  Require(pending.has_value(), "Missing approval for " + prompt);
+  const auto& approval = std::get<kit::ToolApproval>(pending->body);
+  if (!preview_contains.empty())
+    Require(approval.preview.summary.contains(preview_contains), "Missing preview content for " + prompt);
+  kit::InteractionReply reply{pending->id, pending->version,
+      allow ? kit::ApprovalDecision::Approve : kit::ApprovalDecision::Deny};
+  auto result = co_await chat->SubmitAsync(kit::NewCommandId(), reply);
+  Require(result.Succeeded(), "Cannot submit approval for " + prompt);
+  co_await Until([chat] { return !chat->Snapshot()->summary.active_run; });
+  auto snapshot = chat->Snapshot();
+  const auto& tool = snapshot->tools.back();
+  Require(tool.id == approval.call && tool.state == expected,
+          "Unexpected tool outcome for " + prompt + " state=" + std::to_string(static_cast<int>(tool.state)) +
+          " id=" + tool.id.value + " approval=" + approval.call.value +
+          (tool.reason ? " reason=" + tool.reason->message : ""));
+}
+
 Task<void> SendSkill(Host host, kit::SkillRef ref, std::string prompt, std::optional<kit::ErrorCode> expected) {
   auto chat = host->conversation.Get();
   kit::SendInput message{.text = std::move(prompt), .skills = {ref}};
@@ -421,6 +450,11 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     co_await ReviewCommand(host, "deny-command");
     co_await ReviewCommand(host, "make");
     co_await ReviewCommand(host, "count");
+    co_await ReviewTool(host, "shell", true, kit::ToolCallState::Succeeded, "printf shell-ok");
+    co_await ReviewTool(host, "shell-fail", true, kit::ToolCallState::Succeeded, "exit 7");
+    co_await ReviewTool(host, "deny-shell", false, kit::ToolCallState::Denied, "printf denied");
+    co_await ReviewTool(host, "create", true, kit::ToolCallState::Succeeded, "docs/created.txt");
+    co_await ReviewTool(host, "multi-hunk", true, kit::ToolCallState::Succeeded, "line ");
     host->SetFolderRead(folder, false);
     co_await Ready(host);
     Require(!host->Folder()->granted, "Revocation ignored");

@@ -1,4 +1,5 @@
 #include <app_resources.h>
+#include "ui/design.h"
 #include "ui/workspace.h"
 
 #if ARIAMIST_USE_MODULES
@@ -37,6 +38,16 @@ Task<void> ShowSkills(std::shared_ptr<AgentAppState> state, State<bool> loading,
 }
 } // namespace
 
+void LaunchSkillsMenu(std::shared_ptr<AgentAppState> state,
+                      State<std::vector<kit::SkillRef>> selected,
+                      TaskScope tasks,
+                      MenuHandle menu,
+                      ViewHandle anchor) {
+  auto loading = State<bool>{true};
+  auto empty = State<bool>{false};
+  tasks.Launch(ShowSkills(std::move(state), loading, std::move(selected), empty, std::move(menu), std::move(anchor)));
+}
+
 [[huxerui::composable]]
 View SkillPicker() {
   auto state = UseService<AgentAppState>();
@@ -57,9 +68,10 @@ View SkillPicker() {
   };
   auto label = selected->empty() ? UseString(app::strings::skill_choose) : SkillLabel(selected->front());
   return Column {
-    Chip(label, !selected->empty()).With(anchor, Enabled{!loading && !state->busy})
-        .OnClick(choose).Key("skill-picker"),
-    empty ? Text(app::strings::skill_empty, TextRole::Label) : View{},
+    CompactPillButton(label, choose, app::images::ic_skill, !selected->empty(),
+                      !loading && !state->busy, "skill-picker").With(anchor),
+    empty ? Text(app::strings::skill_empty, TextRole::Label)
+        .With(Foreground(UseTheme().colors.on_surface_variant)) : View{},
   }.With(Spacing(4.0F));
 }
 } // namespace ariamist

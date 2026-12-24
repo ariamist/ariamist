@@ -50,6 +50,49 @@ std::optional<FolderStatus> AgentAppState::Folder() const {
                       granted, !granted && folders_->HasGrant(active.Get(), *id), std::move(endpoint)};
 }
 
+std::vector<FolderAccess> AgentAppState::Folders() const {
+  (void)settings_revision.Get();
+  std::vector<FolderAccess> result;
+  if (phase.Get() != Phase::Ready || !folders_ || !next->model) return result;
+  const auto session = active.Get();
+  const auto member = projects_.Of(active->value);
+  if (auto project = projects_.Find(member.project)) {
+    for (const auto& root : project->roots) {
+      auto directory = folders_->Lookup({root.folder});
+      result.push_back({root.folder, directory ? directory->path : root.folder,
+                        folders_->Granted(session, {root.folder}, *next->model)});
+    }
+  }
+  if (result.empty()) {
+    if (auto folder = Folder(); folder && !folder->path.empty())
+      result.push_back({folder->id.value, folder->path, folder->granted});
+  }
+  return result;
+}
+
+kit::Async<std::vector<FileEntry>> AgentAppState::ListFilesAsync(std::string path) {
+  using Result = kit::AgentResult<std::vector<FileEntry>>;
+  const auto folder = Folder();
+  if (!folder || !folder->granted || !folders_ || (!path.empty() && !WorkspaceAccess::ValidPath(path)))
+    co_return Result::Failure({kit::ErrorCode::PermissionDenied, "Folder access is required to browse files."});
+  auto entries = co_await folders_->List(folder->session, folder->id, folder->model, std::move(path));
+  if (!entries) co_return Result::Failure({kit::ErrorCode::NotFound, "Cannot read this directory."});
+  std::vector<FileEntry> result;
+  result.reserve(entries->size());
+  for (auto& entry : *entries) result.push_back({std::move(entry.name), entry.directory});
+  co_return Result::Success(std::move(result));
+}
+
+kit::Async<std::string> AgentAppState::ReadFileAsync(std::string path) {
+  using Result = kit::AgentResult<std::string>;
+  const auto folder = Folder();
+  if (!folder || !folder->granted || !folders_ || path.empty() || !WorkspaceAccess::ValidPath(path))
+    co_return Result::Failure({kit::ErrorCode::PermissionDenied, "Folder access is required to preview files."});
+  auto text = co_await folders_->ReadPreview(folder->session, folder->id, folder->model, std::move(path));
+  if (!text) co_return Result::Failure({kit::ErrorCode::Unsupported, "Cannot preview this file."});
+  co_return Result::Success(std::move(*text));
+}
+
 void AgentAppState::OpenFolder(std::string path, std::string project, std::string relocate) {
   if (busy || !CanOpenFolder()) return;
   busy = true;

@@ -53,6 +53,12 @@ with tempfile.TemporaryDirectory() as directory:
         del os.environ["ARIAMIST_TEST_TOKEN"]
         assert token not in output
         assert all(token.encode() not in path.read_bytes() for path in root.iterdir() if path.is_file())
+        with closing(sqlite3.connect(db)) as conn:
+            pairs = conn.execute(
+                "SELECT m.version,r.effort FROM ariamist_model_reasoning r "
+                "JOIN ariamist_models m ON m.model_id=r.model_id AND m.version=r.version "
+                "WHERE m.name IN ('model-a','model-b') ORDER BY m.version").fetchall()
+            assert pairs == [(1, "high"), (2, "low"), (3, "high"), (4, "medium")], pairs
     elif scenario == "side-chat":
         archived = run("side-chat", db)
         with closing(sqlite3.connect(db)) as conn, conn:
@@ -113,7 +119,7 @@ with tempfile.TemporaryDirectory() as directory:
     elif scenario == "upgrade":
         session = run("write", db)
         # Recreate the phase-one profile before additive attachment and edit tables.
-        additions = ("ariamist_images", "ariamist_image_models", "ariamist_file_receipts")
+        additions = ("ariamist_images", "ariamist_image_models", "ariamist_file_receipts", "ariamist_model_reasoning")
         with closing(sqlite3.connect(db)) as conn, conn:
             for table in additions:
                 conn.execute(f"DROP TABLE {table}")

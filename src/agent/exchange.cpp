@@ -121,7 +121,8 @@ kit::ReceivePolicy Exchange::Receive() {
 }
 
 kit::AgentRegistration Exchange::Register(kit::AgentDefinition definition) {
-  definition.capabilities = {kit::Capability::SendMessage, kit::Capability::WaitForResult, kit::Capability::Reply};
+  definition.capabilities = {kit::Capability::SendMessage, kit::Capability::WaitForResult, kit::Capability::Reply,
+                             kit::Capability::ReadGoal};
   return {.definition = std::move(definition),
           .run = [self = shared_from_this()](kit::RunContext context, kit::RunInput input) {
             return self->Execute(std::move(context), std::move(input));

@@ -1,5 +1,6 @@
 #include <app_resources.h>
 #include <algorithm>
+#include "ui/design.h"
 #include "ui/workspace.h"
 
 #if ARIAMIST_USE_MODULES
@@ -38,7 +39,7 @@ struct Destination {
   bool Available() const {
     if (!host->CanUseImages() || session.value.empty()) return false;
     if (!side) return session == host->active.Get();
-    return !host->HasOverride() && side->value == "ariamist.selection." + host->next->model->id.value &&
+    return side->value == "ariamist.selection." + host->next->model->id.value &&
            session != host->active.Get();
   }
 };
@@ -135,6 +136,16 @@ void ConfigureSideImages(kit::AgentChatComposerOptions& composer, kit::SessionId
   if (composer.sources && target.Available()) composer.attachment_import = Importer(std::move(target), *composer.sources);
 }
 
+void LaunchPickImages(Host host, std::shared_ptr<Workspace> workspace,
+                      std::shared_ptr<FilePicker> picker, TaskScope tasks, State<bool> failed) {
+  if (!host->CanUseImages() || !picker) return;
+  auto sources = workspace->drafts[host->active->value].sources;
+  if (sources->attachments.size() >= Attachments::MaxImages) return;
+  failed = false;
+  auto busy = State<bool>{true};
+  tasks.Launch(SelectImages(std::move(picker), std::move(sources), ImageImporter(std::move(host), sources), busy, failed));
+}
+
 [[huxerui::composable]]
 View ImagePicker() {
   auto host = UseService<AgentAppState>();
@@ -146,13 +157,13 @@ View ImagePicker() {
   if (!host->CanUseImages() || !picker) return View{};
   auto sources = workspace->drafts[host->active->value].sources;
   return Column {
-    Chip(app::strings::add_image).With(Enabled{!busy && sources->attachments.size() < Attachments::MaxImages})
-        .OnClick([=] {
-          busy = true;
-          failed = false;
-          tasks.Launch(SelectImages(picker, sources, ImageImporter(host, sources), busy, failed));
-        }).Key("add-image"),
-    failed ? Text(app::strings::image_failed, TextRole::Label) : View{},
+    CompactPillButton(app::strings::add_image, [=] {
+      busy = true;
+      failed = false;
+      tasks.Launch(SelectImages(picker, sources, ImageImporter(host, sources), busy, failed));
+    }, app::images::ic_image, false, !busy && sources->attachments.size() < Attachments::MaxImages, "add-image"),
+    failed ? Text(app::strings::image_failed, TextRole::Label)
+        .With(Foreground(UseTheme().colors.error)) : View{},
   }.With(Spacing(4.0F));
 }
 } // namespace ariamist

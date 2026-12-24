@@ -1,6 +1,7 @@
 #include "agent/runtime.h"
 
 #include <algorithm>
+#include <set>
 
 #if ARIAMIST_USE_MODULES
 import ariamist.storage;
@@ -82,8 +83,10 @@ kit::Async<void> AgentAppState::DeleteModelAsync(kit::ModelId id) {
 
   auto revoked = co_await mcp_->Revoke({}, id, true);
   if (!revoked.Succeeded()) co_return revoked;
+  std::set<std::string> credentials;
   for (const auto& model : profile_->models) {
-    if (model.ref.id != id || model.credential_ref.starts_with("memory-")) continue;
+    if (model.ref.id != id || model.credential_ref.starts_with("memory-") ||
+        !credentials.insert(model.credential_ref).second) continue;
     if (!options_.credentials.erase || !options_.available(HostCapability::Credentials) ||
         !(co_await options_.credentials.erase(model.credential_ref)))
       co_return Result::Failure({.code = kit::ErrorCode::PermissionDenied, .message = "Unlock the system keyring.",

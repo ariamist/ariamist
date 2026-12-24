@@ -9,6 +9,10 @@
 #include <sys/xattr.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <thread>
 #include <unistd.h>
 
 #if ARIAMIST_LINUX_WORKSPACE
@@ -89,7 +93,65 @@ bool Visit(const Directory& directory, const std::string& path, const Visitor& v
   }
 }
 
+std::optional<std::vector<DirectoryEntry>> List(Directory directory, std::string path, std::stop_token stop) {
+  if (stop.stop_requested() || (!path.empty() && !WorkspaceAccess::ValidPath(path))) return {};
+  std::vector<DirectoryEntry> entries;
+  int budget = 512;
+  if (!Visit(directory, path, [&](std::string_view name, Kind kind) {
+    if (stop.stop_requested()) return false;
+    if (--budget < 0) return false;
+    if (kind == Kind::Skip || !WorkspaceAccess::ValidPath(name)) return true;
+    entries.push_back({std::string(name), kind == Kind::Directory});
+    return true;
+  })) return {};
+  std::ranges::sort(entries, [](const DirectoryEntry& a, const DirectoryEntry& b) {
+    if (a.directory != b.directory) return a.directory > b.directory;
+    return a.name < b.name;
+  });
+  return entries;
+}
+
 namespace kit = huxerui::agentkit;
+
+kit::AgentResult<std::string> Create(Directory directory, std::string path, std::string text, std::stop_token stop) {
+  using Result = kit::AgentResult<std::string>;
+  const auto denied = kit::AgentError{kit::ErrorCode::PermissionDenied, "File cannot be created safely."};
+  const auto conflict = kit::AgentError{kit::ErrorCode::Conflict, "Target already exists."};
+  if (stop.stop_requested() || !WorkspaceAccess::ValidPath(path) || text.size() > limit || !workspace::ValidText(text))
+    return Result::Failure(denied);
+  Descriptor root(OpenRoot(directory.path));
+  if (IdentifyRoot(directory.path, root.value) != directory) return Result::Failure(denied);
+  const auto slash = path.rfind('/');
+  const auto name = path.substr(slash + 1);
+  const auto base = slash == std::string::npos ? "." : path.substr(0, slash);
+  Descriptor parent(OpenBelow(root.value, base, true));
+  if (parent.value < 0) return Result::Failure(denied);
+  struct stat existing{};
+  if (fstatat(parent.value, name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0)
+    return Result::Failure(conflict);
+  if (errno != ENOENT) return Result::Failure(denied);
+  Descriptor output(openat(parent.value, name.c_str(), O_CREAT | O_EXCL | O_CLOEXEC | O_RDWR | O_NOFOLLOW, 0600));
+  if (output.value < 0) return Result::Failure(errno == EEXIST ? conflict : denied);
+  struct Cleanup {
+    int fd;
+    std::string name;
+    bool keep = false;
+    ~Cleanup() { if (!keep) unlinkat(fd, name.c_str(), 0); }
+  } cleanup{parent.value, name};
+  std::size_t offset = 0;
+  while (offset < text.size()) {
+    if (stop.stop_requested()) return Result::Failure({kit::ErrorCode::AlreadyClosed, "Command cancelled."});
+    auto count = write(output.value, text.data() + offset, text.size() - offset);
+    if (count <= 0) return Result::Failure(denied);
+    offset += count;
+  }
+  if (fsync(output.value) != 0 || fsync(parent.value) != 0) return Result::Failure(denied);
+  cleanup.keep = true;
+  if (lseek(output.value, 0, SEEK_SET) != 0) return Result::Failure({kit::ErrorCode::ResultUnknown, "Verify the file before retrying."});
+  auto snapshot = Snapshot(output.value, {});
+  if (!snapshot) return Result::Failure({kit::ErrorCode::ResultUnknown, "Verify the file before retrying."});
+  return Result::Success(std::move(snapshot->version));
+}
 
 kit::AgentResult<std::string> Replace(Directory directory, Replacement patch, std::stop_token stop) {
   using Result = kit::AgentResult<std::string>;
@@ -158,24 +220,111 @@ bool Absent(Directory directory, std::string name) {
          fstatat(parent.value, name.substr(slash + 1).c_str(), &info, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT;
 }
 
-kit::AgentResult<std::string> RunCommand(Directory directory, CommandPlan plan, std::stop_token stop) {
-  using Result = kit::AgentResult<std::string>;
+#if !ARIAMIST_LINUX_WORKSPACE
+kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& command,
+    std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout) {
+  using Result = kit::AgentResult<CommandOutput>;
+  constexpr std::size_t limit = 128 * 1024;
+  int pipe_fds[2];
+  if (pipe(pipe_fds) != 0) return Result::Failure({kit::ErrorCode::Unsupported, "Command unavailable."});
+  const pid_t pid = fork();
+  if (pid < 0) {
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
+    return Result::Failure({kit::ErrorCode::Unsupported, "Command unavailable."});
+  }
+  if (pid == 0) {
+    setpgid(0, 0);
+    dup2(pipe_fds[1], STDOUT_FILENO);
+    dup2(pipe_fds[1], STDERR_FILENO);
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
+    const auto cwd = "/dev/fd/" + std::to_string(root);
+    if (chdir(cwd.c_str()) != 0) _exit(127);
+    execl("/bin/sh", "sh", "-c", command.c_str(), static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  close(pipe_fds[1]);
+  std::string output;
+  std::atomic<bool> truncated = false;
+  std::thread reader([fd = pipe_fds[0], &output, &truncated] {
+    std::array<char, 8192> buffer{};
+    for (;;) {
+      auto count = read(fd, buffer.data(), buffer.size());
+      if (count <= 0) break;
+      const auto room = output.size() < limit ? limit - output.size() : 0;
+      const auto take = std::min(room, static_cast<std::size_t>(count));
+      if (take) output.append(buffer.data(), take);
+      if (take < static_cast<std::size_t>(count)) truncated = true;
+    }
+    close(fd);
+  });
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  int status = 0;
+  bool settled = false;
+  bool expired = false;
+  while (!settled) {
+    const auto waited = waitpid(pid, &status, WNOHANG);
+    if (waited == pid) { settled = true; break; }
+    if (waited < 0) break;
+    if (stop.stop_requested() || revoked.stop_requested()) {
+      ::kill(-pid, SIGKILL);
+      waitpid(pid, &status, 0);
+      close(pipe_fds[0]);
+      reader.join();
+      return Result::Failure({kit::ErrorCode::AlreadyClosed, "Command cancelled."});
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      expired = true;
+      ::kill(-pid, SIGKILL);
+      waitpid(pid, &status, 0);
+      close(pipe_fds[0]);
+      reader.join();
+      return Result::Failure({kit::ErrorCode::DeadlineExceeded, "Command timed out."});
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  if (!settled) {
+    ::kill(-pid, SIGKILL);
+    waitpid(pid, &status, 0);
+  } else {
+    ::kill(-pid, SIGKILL);
+  }
+  shutdown(pipe_fds[0], SHUT_RDWR);
+  if (reader.joinable()) reader.join();
+  if (expired) return Result::Failure({kit::ErrorCode::DeadlineExceeded, "Command timed out."});
+  const int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+  return Result::Success(CommandOutput{exit_code, std::move(output), truncated.load()});
+}
+#endif
+
+kit::AgentResult<CommandOutput> RunCommand(Directory directory, CommandPlan plan, std::stop_token stop) {
+  using Result = kit::AgentResult<CommandOutput>;
   using namespace std::chrono_literals;
   const auto invalid = kit::AgentError{kit::ErrorCode::PermissionDenied, "Command not permitted."};
   const auto conflict = kit::AgentError{kit::ErrorCode::Conflict, "Target changed after preview."};
   Descriptor root(OpenRoot(directory.path));
-  if (IdentifyRoot(directory.path, root.value) != directory || !WorkspaceAccess::ValidPath(plan.path))
+  if (IdentifyRoot(directory.path, root.value) != directory || (!plan.shell && !WorkspaceAccess::ValidPath(plan.path)))
     return Result::Failure(invalid);
+  if (plan.shell) {
+#if ARIAMIST_LINUX_WORKSPACE
+    return linux_host::RunShell(root.value, plan.command.c_str(), stop, plan.revoked, plan.timeout, true);
+#else
+    return RunShellPosix(root.value, plan.command, stop, plan.revoked, plan.timeout);
+#endif
+  }
   if (plan.command == "wc_lines") {
     Descriptor file(OpenBelow(root.value, plan.path));
     auto snapshot = Snapshot(file.value, stop);
     if (!snapshot || snapshot->version != plan.baseline) return Result::Failure(conflict);
 #if ARIAMIST_LINUX_WORKSPACE
     const char* argv[] = {"/usr/bin/wc", "-l", nullptr};
-    return linux_host::Run(root.value, argv, snapshot->text.c_str(), stop, plan.revoked, 3s, false);
+    auto result = linux_host::Run(root.value, argv, snapshot->text.c_str(), stop, plan.revoked, 3s, false);
+    if (!result.Succeeded()) return Result::Failure(result.Error());
+    return Result::Success(CommandOutput{0, std::move(result).Value(), false});
 #else
     if (stop.stop_requested() || plan.revoked.stop_requested()) return Result::Failure(invalid);
-    return Result::Success(std::to_string(std::ranges::count(snapshot->text, '\n')));
+    return Result::Success(CommandOutput{0, std::to_string(std::ranges::count(snapshot->text, '\n')), false});
 #endif
   }
   if (plan.command != "mkdir" || plan.path.contains('/')) return Result::Failure(invalid);
@@ -183,7 +332,7 @@ kit::AgentResult<std::string> RunCommand(Directory directory, CommandPlan plan, 
 #if ARIAMIST_LINUX_WORKSPACE
   const char* argv[] = {"/usr/bin/mkdir", "-m", "0700", "--", plan.path.c_str(), nullptr};
   auto result = linux_host::Run(root.value, argv, nullptr, stop, plan.revoked, 3s, true);
-  if (!result.Succeeded()) return result;
+  if (!result.Succeeded()) return Result::Failure(result.Error());
 #else
   if (stop.stop_requested() || plan.revoked.stop_requested() || mkdirat(root.value, plan.path.c_str(), 0700) != 0)
     return Result::Failure(invalid);
@@ -192,7 +341,7 @@ kit::AgentResult<std::string> RunCommand(Directory directory, CommandPlan plan, 
   auto info = IdentifyRoot(plan.path, created.value);
   if (!info || fsync(root.value) != 0)
     return Result::Failure({kit::ErrorCode::ResultUnknown, "Inspect the directory before retrying."});
-  return Result::Success(info->identity);
+  return Result::Success(CommandOutput{0, info->identity, false});
 }
 
 } // namespace desktop
@@ -210,7 +359,29 @@ bool TestCommandTermination(std::string path) {
   std::stop_source stop;
   std::jthread cancel([&] { std::this_thread::sleep_for(100ms); stop.request_stop(); });
   auto cancelled = linux_host::Run(root.value, argv, nullptr, stop.get_token(), {}, 5s, false);
-  return !cancelled.Succeeded() && cancelled.Error().code == kit::ErrorCode::AlreadyClosed;
+  if (cancelled.Succeeded() || cancelled.Error().code != kit::ErrorCode::AlreadyClosed) return false;
+#if ARIAMIST_LINUX_WORKSPACE
+  auto shell_timed = linux_host::RunShell(root.value, "sleep 15", {}, {}, 100ms, true);
+  if (shell_timed.Succeeded() || shell_timed.Error().code != kit::ErrorCode::DeadlineExceeded) return false;
+  std::stop_source shell_stop;
+  std::jthread shell_cancel([&] { std::this_thread::sleep_for(100ms); shell_stop.request_stop(); });
+  auto shell_cancelled = linux_host::RunShell(root.value, "sleep 15", shell_stop.get_token(), {}, 5s, true);
+  if (shell_cancelled.Succeeded() || shell_cancelled.Error().code != kit::ErrorCode::AlreadyClosed) return false;
+  auto shell_ok = linux_host::RunShell(root.value, "printf shell-ok", {}, {}, 5s, true);
+  if (!shell_ok.Succeeded() || shell_ok.Value().exit_code != 0 || shell_ok.Value().output != "shell-ok") return false;
+  auto shell_fail = linux_host::RunShell(root.value, "printf shell-fail; exit 7", {}, {}, 5s, true);
+  if (!shell_fail.Succeeded() || shell_fail.Value().exit_code != 7 ||
+      shell_fail.Value().output.find("shell-fail") == std::string::npos) return false;
+  auto shell_cap = linux_host::RunShell(root.value, "head -c 200000 /dev/zero | tr '\\0' x", {}, {}, 5s, true);
+  if (!shell_cap.Succeeded() || !shell_cap.Value().truncated || shell_cap.Value().output.size() > 128 * 1024) return false;
+  // A shell that spawns children must be killed as a group on timeout.
+  const auto started = std::chrono::steady_clock::now();
+  auto shell_group = linux_host::RunShell(root.value, "sleep 30 & wait", {}, {}, 100ms, true);
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  if (shell_group.Succeeded() || shell_group.Error().code != kit::ErrorCode::DeadlineExceeded ||
+      elapsed > std::chrono::seconds(2)) return false;
+#endif
+  return true;
 }
 #endif
 

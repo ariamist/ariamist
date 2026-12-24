@@ -126,6 +126,7 @@ Result AgentAppState::RegisterPresets() {
     if (!Valid(p, loaded) || !CanUseModel(p)) return Result::Failure(InvalidPreset());
     kit::AgentDefinition definition{.ref = p.Ref(), .display_name = p.name, .instructions = p.instructions,
         .model = p.model, .delegates = p.delegates, .collaboration_targets = p.targets,
+        .capabilities = {kit::Capability::ReadGoal},
         .budget = {.tokens = 65536, .model_turns = p.turns, .tool_calls = p.calls,
                    .context_bytes = 1048576, .deadline = kit::Duration{900000}}};
     for (const auto& target : p.delegates)
@@ -134,7 +135,8 @@ Result AgentAppState::RegisterPresets() {
     if (folders_->Available() && p.tools != PresetTools::None) {
       for (const auto& tool : available) {
         if (tool.value == "read_file" || tool.value == "search_files" ||
-            (p.tools == PresetTools::Edit && (tool.value == "edit_file" || tool.value == "revert_edit")))
+            (p.tools == PresetTools::Edit && (tool.value == "edit_file" || tool.value == "revert_edit" ||
+                                              tool.value == "create_file")))
           definition.tools.push_back(tool);
       }
     }

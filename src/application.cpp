@@ -1,6 +1,16 @@
 #include <huxerui/alphavideo.h>
 #include <huxerui/media_player.h>
+#include <huxerui/speech.h>
+#include <huxerui/terminal.h>
+#include <huxerui/webview.h>
 #include "ui/shell.h"
+#include "ui/workspace.h"
+#if ARIAMIST_HAS_GIT
+#include <huxerui/git.h>
+#endif
+#if ARIAMIST_HAS_PLUGINS
+#include "plugins/plugins.h"
+#endif
 
 #if ARIAMIST_HAS_VAULT
 #include <huxerui/securestorage.h>
@@ -25,10 +35,21 @@ const huxerui::Application application{
         .single_instance = true,
         .application_hooks = {
             huxerui::media::Install, huxerui::alphavideo::Install,
+            huxerui::InstallWebView, huxerui::terminal::Install, huxerui::speech::Install,
+#if ARIAMIST_HAS_GIT
+            huxerui::git::Install,
+#endif
 #if ARIAMIST_HAS_VAULT
             huxerui::securestorage::Install,
 #endif
             InstallAgent, ariamist::InstallShell,
+#if ARIAMIST_HAS_GIT
+            ariamist::InstallGit,
+#endif
+            ariamist::InstallSpeech,
+#if ARIAMIST_HAS_PLUGINS
+            ariamist::InstallPlugins,
+#endif
         },
     },
 };

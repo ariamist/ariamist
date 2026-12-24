@@ -46,6 +46,19 @@ struct FolderStatus {
   std::string endpoint;
 };
 
+struct FileEntry {
+  std::string name;
+  bool directory = false;
+  bool operator==(const FileEntry&) const = default;
+};
+
+struct FolderAccess {
+  std::string id;
+  std::string path;
+  bool granted = false;
+  bool operator==(const FolderAccess&) const = default;
+};
+
 /// Only installed adapters may advertise a capability.
 enum class HostCapability { Storage, Credentials, Workspace, Process, McpStdio };
 
@@ -73,6 +86,9 @@ public:
   /// Coalesce pending starts. A failed start can be retried.
   void Start();
   void NewChat();
+  void CompactContext();
+  void StartGoal(std::string objective);
+  huxerui::agentkit::Async<std::shared_ptr<huxerui::agentkit::Conversation>> CreateSideChatAsync();
   huxerui::Task<bool> CanRestartAsync() const;
   std::vector<Preset> Presets() const;
   std::string AgentLabel(const huxerui::agentkit::AgentRef& ref) const;
@@ -101,6 +117,9 @@ public:
   huxerui::agentkit::Async<void> PrepareReview(huxerui::agentkit::ArtifactRef ref,
                                              std::optional<std::string> replacement);
   std::optional<FolderStatus> Folder() const;
+  std::vector<FolderAccess> Folders() const;
+  huxerui::agentkit::Async<std::vector<FileEntry>> ListFilesAsync(std::string path);
+  huxerui::agentkit::Async<std::string> ReadFileAsync(std::string path);
   void SetFolderRead(FolderStatus expected, bool allow);
   void ForgetFolder(FolderStatus expected);
   huxerui::State<bool> folder_unavailable{false};
@@ -111,6 +130,7 @@ public:
   huxerui::State<bool> testing{false};
   huxerui::State<bool> side_chat_needs_restart{false};
   void SaveModel(ModelVersion model, std::string key);
+  void SetReasoningEffort(ModelVersion model, std::string effort);
   void SetModelEnabled(huxerui::agentkit::ModelId id, bool enabled);
   void DeleteModel(huxerui::agentkit::ModelId id);
   bool Disabled(const huxerui::agentkit::ModelId& id) const;
@@ -119,8 +139,6 @@ public:
   std::optional<ModelVersion> RejectedKey() const;
   bool UseTemporaryKey(const huxerui::agentkit::ModelProviderRef& ref, std::string key);
   void SelectModel(huxerui::agentkit::ModelId id, bool for_session);
-  void SelectOnce(std::optional<huxerui::agentkit::ModelProviderRef> ref);
-  bool HasOverride() const;
   void SetPreference(std::string key, std::string value);
   std::string Preference(const std::string& key) const;
   std::vector<ModelVersion> Models(bool include_disabled = false) const;
@@ -170,7 +188,8 @@ private:
   void RefreshDirectory();
   huxerui::Task<void> RefreshDirectoryAsync();
   huxerui::agentkit::AgentResult<huxerui::agentkit::ModelRegistration> Configured(const ModelVersion& model);
-  huxerui::agentkit::Async<void> PublishAsync(ModelVersion model, std::string key);
+  huxerui::agentkit::Async<void> PublishAsync(ModelVersion model, std::string key,
+                                              bool preserve_credentials = false);
   huxerui::agentkit::Async<void> DeleteModelAsync(huxerui::agentkit::ModelId id);
   void RefreshSelection();
   void BindSideChat(const huxerui::agentkit::ModelId& model);
@@ -196,11 +215,6 @@ private:
   std::set<std::string> inaccessible_keys_;
   std::set<huxerui::agentkit::ModelId> side_chat_models_;
   std::map<std::string, std::string> transient_preferences_;
-  struct Override {
-    huxerui::agentkit::ModelProviderRef ref;
-    std::optional<huxerui::agentkit::Subscription> subscription;
-  };
-  std::map<huxerui::agentkit::SessionId, Override> overrides_;
   std::optional<huxerui::agentkit::Subscription> directory_;
   std::optional<huxerui::agentkit::SessionId> pending_open_;
   std::size_t directory_limit_ = 50;

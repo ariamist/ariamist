@@ -1,6 +1,8 @@
 #include "web_profile.h"
 #include "agent/models.h"
 
+#include <nlohmann/json.hpp>
+
 #include <cstdlib>
 
 namespace test {
@@ -12,6 +14,30 @@ Task<void> TestBrowserStorage(std::string mode) {
   const File file(std::getenv("ARIAMIST_TEST_PROFILE"));
   auto echo = ariamist::EchoModel();
   ariamist::ModelVersion model{echo.ref, echo.endpoint, ""};
+  if (mode == "web-legacy") {
+    auto bytes = co_await file.ReadBytesAsync();
+    Require(bytes.Succeeded(), "Cannot read legacy browser fixture");
+    const auto* first = reinterpret_cast<const std::uint8_t*>(bytes->data());
+    auto state = nlohmann::json::from_cbor(first, first + bytes->size());
+    for (auto& entry : state.at("models")) entry.erase("effort");
+    const auto raw = nlohmann::json::to_cbor(state);
+    Bytes encoded;
+    encoded.reserve(raw.size());
+    for (auto byte : raw) encoded.push_back(static_cast<std::byte>(byte));
+    Require(co_await file.WriteBytesAsync(encoded), "Cannot write legacy browser fixture");
+    auto legacy = co_await ariamist::OpenWebProfileAsync(file, model);
+    Require(legacy.Succeeded(), "Legacy browser reopen failed");
+    Require(legacy.Value()->models.size() == 1, "Legacy browser model count changed: " + std::to_string(legacy.Value()->models.size()));
+    for (const auto& saved : legacy.Value()->models) Require(saved.reasoning_effort.empty(), "Legacy effort default missing");
+    ariamist::ModelVersion added{{{"user-after-legacy"}, 1}, {"openai", "after", "chat-completions"}, "memory-key"};
+    added.reasoning_effort = "medium";
+    Require((co_await legacy.Value()->publish(added)).Succeeded(), "Cannot publish after legacy decode");
+    auto migrated = co_await ariamist::OpenWebProfileAsync(file, model);
+    Require(migrated.Succeeded() && migrated.Value()->models.size() == 2 &&
+            migrated.Value()->models.front().reasoning_effort.empty() &&
+            migrated.Value()->models.back().reasoning_effort == "medium", "Migrated browser effort not persisted");
+    co_return;
+  }
   auto opened = co_await ariamist::OpenWebProfileAsync(file, model);
   if (mode == "web-corrupt") {
     Require(!opened.Succeeded() && opened.Error().code == kit::ErrorCode::PersistenceFailure,
@@ -30,13 +56,15 @@ Task<void> TestBrowserStorage(std::string mode) {
     auto language = co_await profile->set("language", "zh", false);
     auto preference = co_await profile->set("chat", "user-test", true);
     ariamist::ModelVersion test{{{"user-test"}, 1}, {"openai", "sample", "chat-completions"}, "memory-test"};
+    test.reasoning_effort = "high";
     auto published = co_await profile->publish(test);
     Require(ok.Succeeded() && language.Succeeded() && preference.Succeeded() && published.Succeeded(),
             "Profile changes failed");
     co_return;
   }
   Require(profile->last == kit::SessionId{"chat"} && profile->settings.at("language") == "zh" &&
-          profile->preferences.at("chat") == "user-test" && profile->models.back().credential_ref == "memory-test",
+          profile->preferences.at("chat") == "user-test" && profile->models.back().credential_ref == "memory-test" &&
+          profile->models.back().reasoning_effort == "high" && profile->models.front().reasoning_effort.empty(),
           "Profile preferences lost");
   auto receipt = co_await store->FindCommitAsync({"a"});
   Require(receipt.Succeeded() && receipt.Value() == 1, "Commit lost");

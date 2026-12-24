@@ -18,6 +18,7 @@ isolate_display()
 token = secrets.token_hex(32)
 received = set()
 turns = []
+run_efforts = []
 errors = []
 routes = {
     "chat-completions": "chat/completions",
@@ -36,38 +37,84 @@ def frame(payload, event="", field="type"):
     return (prefix + "data: " + json.dumps(payload) + "\n\n").encode()
 
 
-def stream(protocol):
+def stream(protocol, text="OK"):
     if protocol == "chat-completions":
-        for letter in "OK":
+        for letter in text:
             yield frame({"choices": [{"index": 0, "delta": {"content": letter}, "finish_reason": None}]})
         yield frame({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
         yield b"data: [DONE]\n\n"
     elif protocol == "messages":
         yield frame({"message": {"role": "assistant", "content": [], "usage": {"input_tokens": 2, "output_tokens": 0}}}, "message_start")
         yield frame({"index": 0, "content_block": {"type": "text", "text": ""}}, "content_block_start")
-        for letter in "OK":
+        for letter in text:
             yield frame({"index": 0, "delta": {"type": "text_delta", "text": letter}}, "content_block_delta")
         yield frame({"index": 0}, "content_block_stop")
         yield frame({"delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}}, "message_delta")
         yield frame({}, "message_stop")
     elif protocol == "responses":
         yield frame({"output_index": 0, "item": {"id": "msg", "type": "message", "role": "assistant", "content": []}}, "response.output_item.added")
-        for letter in "OK":
+        for letter in text:
             yield frame({"item_id": "msg", "output_index": 0, "content_index": 0, "delta": letter}, "response.output_text.delta")
         message = {"type": "message", "id": "msg", "role": "assistant", "status": "completed",
-                   "content": [{"type": "output_text", "text": "OK"}]}
+                   "content": [{"type": "output_text", "text": text}]}
         yield frame({"response": {"status": "completed", "output": [message]}}, "response.completed")
     elif protocol == "generate-content":
-        for letter in "OK":
+        for letter in text:
             yield frame({"candidates": [{"index": 0, "content": {"role": "model", "parts": [{"text": letter}]}}]})
         yield frame({"candidates": [{"index": 0, "finishReason": "STOP"}]})
     elif protocol == "interactions":
         yield frame({"interaction": {"id": "test", "status": "in_progress"}}, "interaction.created", "event_type")
         yield frame({"index": 0, "step": {"type": "model_output"}}, "step.start", "event_type")
-        for letter in "OK":
+        for letter in text:
             yield frame({"index": 0, "delta": {"type": "text", "text": letter}}, "step.delta", "event_type")
         yield frame({"index": 0}, "step.stop", "event_type")
         yield frame({"interaction": {"id": "test", "status": "completed"}}, "interaction.completed", "event_type")
+
+
+def check_effort_body(protocol, provider, mode, body):
+    if not mode.startswith("effort-"):
+        assert "reasoning_effort" not in body and "thinking" not in body
+        if protocol == "responses":
+            assert "effort" not in body.get("reasoning", {})
+        if protocol == "messages":
+            assert "output_config" not in body
+        if protocol == "generate-content":
+            assert "thinkingConfig" not in body["generationConfig"]
+        if protocol == "interactions":
+            assert "thinking_level" not in body.get("generation_config", {})
+        return
+    level = mode[len("effort-"):]
+    if mode == "effort-summary":
+        assert protocol == "responses" and body["reasoning"] == {"summary": "auto", "effort": "medium"}
+    elif mode == "effort-schema":
+        assert protocol == "messages" and body["output_config"]["effort"] == "medium"
+        assert body["output_config"]["format"]["type"] == "json_schema" and "thinking" not in body
+    elif protocol == "chat-completions":
+        if provider == "deepseek":
+            assert body["thinking"] == {"type": "disabled" if level == "none" else "enabled"}
+            assert body["reasoning_effort"] == level
+        elif provider == "zhipu":
+            assert body["thinking"] == {"type": "disabled" if level == "none" else "enabled"}
+            if level == "none":
+                assert "reasoning_effort" not in body
+            else:
+                assert body["reasoning_effort"] == ("high" if level == "medium" else level)
+        else:
+            assert "thinking" not in body and body["reasoning_effort"] == level
+    elif protocol == "messages":
+        if level == "none":
+            assert body["thinking"] == {"type": "disabled"} and "output_config" not in body
+        else:
+            assert body["output_config"]["effort"] == level and "thinking" not in body
+    elif protocol == "responses":
+        assert body["reasoning"]["effort"] == level
+        assert body["include"] == ["reasoning.encrypted_content"]
+    elif protocol == "generate-content":
+        mapped = {"none": "MINIMAL", "low": "LOW", "medium": "MEDIUM", "high": "HIGH"}[level]
+        assert body["generationConfig"]["thinkingConfig"]["thinkingLevel"] == mapped
+        assert body["generationConfig"]["candidateCount"] == 1
+    elif protocol == "interactions":
+        assert body["generation_config"]["thinking_level"] == ("minimal" if level == "none" else level)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -88,6 +135,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         prompt = body["messages"][-1]["content"]
         turns.append((body["model"], prompt))
+        run_efforts.append((body["model"], prompt, body.get("reasoning_effort")))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -123,6 +171,7 @@ class Handler(BaseHTTPRequestHandler):
                 assert body["model"] == "fixture-model" and body["stream"]
             field = {"generate-content": "contents", "responses": "input", "interactions": "input"}.get(protocol, "messages")
             assert "Reply with OK." in json.dumps(body[field])
+            check_effort_body(protocol, provider, mode, body)
             if mode in ("auth", "limit"):
                 self.send_response(401 if mode == "auth" else 429)
                 self.end_headers()
@@ -131,7 +180,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            for chunk in stream(protocol):
+            reply_text = '{"ok":true}' if mode == "effort-schema" else "OK"
+            for chunk in stream(protocol, reply_text):
                 self.wfile.write(chunk)
                 self.wfile.flush()
                 if mode == "truncated":
@@ -170,19 +220,30 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
             raise RuntimeError(f"{mode} client={result.returncode}, requests={len(received)}, errors={errors}, turns={turns}")
 
     run()
-    assert len(received) == 45
+    assert len(received) == 73, len(received)
+    assert ("chat-completions", "openai", "invalid") not in received
     db = Path(temp, "bindings.sqlite3")
     missing = Path(temp, "missing.sqlite3")
     run("publish", db)
-    assert turns == [("C", "first"), ("B", "second"), ("A", "third"), ("B", "hold")], turns
+    assert turns == [("B", "first"), ("B", "second"), ("A", "third"), ("B", "hold")], turns
     with sqlite3.connect(db) as original, sqlite3.connect(missing) as copy:
         original.backup(copy)
         assert copy.execute("DELETE FROM ariamist_models WHERE name='B' AND version=1").rowcount == 1
     turns.clear()
     run("missing", missing)
     assert not turns, turns
+    with sqlite3.connect(missing) as conn:
+        assert conn.execute("SELECT r.effort FROM ariamist_model_reasoning r JOIN ariamist_models m "
+                            "ON m.model_id=r.model_id AND m.version=r.version WHERE m.name='B2'").fetchall() == [("low",)]
     run("restart", db)
     assert ("B", "queued") in turns and turns[-1] == ("B2", "fresh"), turns
+    assert ("B", "second", "high") in run_efforts, run_efforts
+    assert ("A", "third", None) in run_efforts, run_efforts
+    assert ("B2", "fresh", "low") in run_efforts, run_efforts
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ariamist_model_reasoning WHERE model_id NOT IN "
+                            "(SELECT model_id FROM ariamist_models)").fetchone() == (0,)
+        assert conn.execute("SELECT COUNT(*) FROM ariamist_model_reasoning WHERE effort='low'").fetchone() == (0,)
     assert all(model != "B2" or prompt == "fresh" for model, prompt in turns)
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM ariamist_models WHERE name IN ('B','B2')").fetchone() == (0,)

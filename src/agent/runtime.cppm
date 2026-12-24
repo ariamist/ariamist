@@ -9,6 +9,8 @@ export namespace ariamist {
   using ariamist::AgentAppState;
   using ariamist::EchoModel;
   using ariamist::FolderStatus;
+  using ariamist::FolderAccess;
+  using ariamist::FileEntry;
   using ariamist::EditReview;
   using ariamist::ModelVersion;
   using ariamist::HostOptions;

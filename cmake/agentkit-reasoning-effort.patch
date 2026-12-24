@@ -1,0 +1,222 @@
+diff --git a/include/huxerui/agentkit/providers.h b/include/huxerui/agentkit/providers.h
+index 047d262..7b7f0bb 100644
+--- a/include/huxerui/agentkit/providers.h
++++ b/include/huxerui/agentkit/providers.h
+@@ -79,6 +79,8 @@ struct ChatCompletionsOptions {
+   ModelStreamTimeouts stream_timeouts;
+   /// Enables attached PNG, JPEG, and WebP images on vision-capable endpoints.
+   bool image_input = false;
++  /// Optional reasoning effort ("none", "low", "medium", "high"). Empty leaves the provider default in effect.
++  std::string reasoning_effort;
+ };
+ 
+ /// @brief Creates the Chat Completions adapter on the application thread.
+@@ -140,6 +142,8 @@ struct ResponsesOptions {
+   bool reasoning_summary = false;
+   /// Time limits for receiving successive stream events.
+   ModelStreamTimeouts stream_timeouts;
++  /// Optional reasoning effort ("none", "low", "medium", "high"). Empty leaves the provider default in effect.
++  std::string reasoning_effort;
+ };
+ 
+ /// @brief Creates the Responses adapter on the application thread.
+@@ -215,6 +219,8 @@ struct MessagesOptions {
+   MessagesOutputFormat output_format = MessagesOutputFormat::Text;
+   /// Time limits for receiving successive stream events.
+   ModelStreamTimeouts stream_timeouts;
++  /// Optional reasoning effort ("none", "low", "medium", "high"). Empty leaves the provider default in effect.
++  std::string reasoning_effort;
+ };
+ 
+ /// @brief Creates the Messages adapter on the application thread.
+@@ -254,6 +260,8 @@ struct GeminiGenerateContentOptions {
+   bool allow_persist_resume_state = false;
+   /// Time limits for receiving successive stream events.
+   ModelStreamTimeouts stream_timeouts;
++  /// Optional reasoning effort ("none", "low", "medium", "high"). Empty leaves the provider default in effect.
++  std::string reasoning_effort;
+ };
+ 
+ /// @brief Creates the Gemini GenerateContent adapter on the application thread.
+@@ -295,6 +303,8 @@ struct GeminiInteractionsOptions {
+   bool allow_persist_resume_state = false;
+   /// Time limits for receiving successive stream events.
+   ModelStreamTimeouts stream_timeouts;
++  /// Optional reasoning effort ("none", "low", "medium", "high"). Empty leaves the provider default in effect.
++  std::string reasoning_effort;
+ };
+ 
+ /// @brief Creates the Gemini Interactions adapter on the application thread.
+diff --git a/src/chat_provider.cpp b/src/chat_provider.cpp
+index 1757d4d..c895c49 100644
+--- a/src/chat_provider.cpp
++++ b/src/chat_provider.cpp
+@@ -189,6 +189,18 @@ Json ChatBody(const ChatCompletionsOptions& options, const ModelTurnRequest& req
+                            options.dialect == ChatCompletionsDialect::GlmCompatible)) {
+     body["thinking"] = {{"type", *options.thinking ? "enabled" : "disabled"}};
+   }
++  if (!options.reasoning_effort.empty()) {
++    const auto& effort = options.reasoning_effort;
++    if (options.dialect == ChatCompletionsDialect::DeepSeek ||
++        options.dialect == ChatCompletionsDialect::GlmCompatible) {
++      body["thinking"] = {{"type", effort == "none" ? "disabled" : "enabled"}};
++    }
++    if (options.dialect == ChatCompletionsDialect::GlmCompatible) {
++      if (effort != "none") body["reasoning_effort"] = effort == "medium" ? "high" : effort;
++    } else {
++      body["reasoning_effort"] = effort;
++    }
++  }
+   if (options.request_usage) body["stream_options"] = {{"include_usage", true}};
+   if (!functions.empty() && !options.tools_via_json) {
+     auto tools = Json::array();
+@@ -546,7 +558,8 @@ AgentResult<ModelRegistration> MakeChatCompletionsModel(ChatCompletionsOptions o
+   auto url = ModelUrl(options.base_url, bool(options.bearer_token), "/chat/completions");
+   if (!url.Succeeded()) return AgentResult<ModelRegistration>::Failure(url.Error());
+   if (!options.ref.version || options.ref.id.value.empty() || options.model.empty() ||
+-      !ValidUtf8(options.model) || !ValidModelTimeouts(options.timeout, options.stream_timeouts) || !open) {
++      !ValidUtf8(options.model) || !ValidModelTimeouts(options.timeout, options.stream_timeouts) || !open ||
++      !ValidReasoningEffort(options.reasoning_effort)) {
+     return Fail<ModelRegistration>(ErrorCode::InvalidArgument, "Invalid Chat Completions model configuration");
+   }
+   std::string provider;
+diff --git a/src/gemini_generate_content.cpp b/src/gemini_generate_content.cpp
+index 8321a80..6cee271 100644
+--- a/src/gemini_generate_content.cpp
++++ b/src/gemini_generate_content.cpp
+@@ -156,8 +156,14 @@ Json Contents(const ModelTurnRequest& request, const ToolNames& names, const Lay
+   return contents;
+ }
+ 
+-Json RequestBody(const ModelTurnRequest& request, const ToolNames& names, const Layouts& layouts, const GeminiMediaParts& media) {
++Json RequestBody(const GeminiGenerateContentOptions& options, const ModelTurnRequest& request,
++                 const ToolNames& names, const Layouts& layouts, const GeminiMediaParts& media) {
+   Json body{{"contents", Contents(request, names, layouts, media)}, {"generationConfig", {{"candidateCount", 1}}}};
++  if (!options.reasoning_effort.empty()) {
++    const auto& effort = options.reasoning_effort;
++    body["generationConfig"]["thinkingConfig"]["thinkingLevel"] =
++        effort == "none" ? "MINIMAL" : effort == "low" ? "LOW" : effort == "medium" ? "MEDIUM" : "HIGH";
++  }
+   auto instructions = ModelInstructions(request);
+   if (!instructions.empty()) body["systemInstruction"] = {{"parts", Json::array({{{"text", std::move(instructions)}}})}};
+   if (request.output_schema) {
+@@ -391,7 +397,7 @@ public:
+     try {
+       ToolNames names(request, true);
+       auto layouts = ReadLayouts(options_, request);
+-      auto body = RequestBody(request, names, layouts, media.Value()).dump();
++      auto body = RequestBody(options_, request, names, layouts, media.Value()).dump();
+       if (body.size() > max_request) co_return Fail<Stream>(ErrorCode::BudgetExceeded, "Gemini request exceeds its byte limit");
+       call.body = ByteString(body);
+       protocol = std::make_unique<GeminiProtocol>(options_, request, std::move(names), std::move(layouts));
+@@ -418,6 +424,7 @@ AgentResult<ModelRegistration> MakeGeminiGenerateContentModel(
+   if (!options.ref.version || options.ref.id.value.empty() || options.model.empty() || options.model.size() > 256 ||
+       options.model == "." || options.model == ".." || !ValidModelTimeouts(options.timeout, options.stream_timeouts) || !open ||
+       !options.max_inline_bytes || options.max_inline_bytes > 14'000'000 ||
++      !ValidReasoningEffort(options.reasoning_effort) ||
+       !std::ranges::all_of(options.model, [](char value) {
+         return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') ||
+             (value >= '0' && value <= '9') || value == '.' || value == '-' || value == '_';
+diff --git a/src/gemini_interactions.cpp b/src/gemini_interactions.cpp
+index 0893b2e..717b8ee 100644
+--- a/src/gemini_interactions.cpp
++++ b/src/gemini_interactions.cpp
+@@ -182,6 +182,10 @@ Input MakeInput(const ModelTurnRequest& request, const ToolNames& names, const R
+ Json RequestBody(const GeminiInteractionsOptions& options, const ModelTurnRequest& request,
+                  const ToolNames& names, const Input& input, bool store, std::string_view previous) {
+   Json body{{"model", options.model}, {"stream", true}, {"store", store}};
++  if (!options.reasoning_effort.empty()) {
++    const auto& effort = options.reasoning_effort;
++    body["generation_config"]["thinking_level"] = effort == "none" ? "minimal" : effort;
++  }
+   if (!previous.empty()) {
+     body["previous_interaction_id"] = previous;
+     if (!input.suffix || *input.suffix >= input.all.size()) throw std::invalid_argument("Interactions link requires new authorized input");
+@@ -525,7 +529,8 @@ AgentResult<ModelRegistration> MakeGeminiInteractionsModel(GeminiInteractionsOpt
+   if (!url.Succeeded()) return AgentResult<ModelRegistration>::Failure(url.Error());
+   if (!options.ref.version || options.ref.id.value.empty() || options.model.empty() || options.model.size() > 256 ||
+       !ValidUtf8(options.model) || !ValidModelTimeouts(options.timeout, options.stream_timeouts) || !open ||
+-      !options.max_inline_bytes || options.max_inline_bytes > 14'000'000) {
++      !options.max_inline_bytes || options.max_inline_bytes > 14'000'000 ||
++      !ValidReasoningEffort(options.reasoning_effort)) {
+     return Fail<ModelRegistration>(ErrorCode::InvalidArgument, "Invalid Gemini Interactions model configuration");
+   }
+   ModelRegistration registration{options.ref, {"google", options.model, "interactions", options.base_url},
+diff --git a/src/messages_provider.cpp b/src/messages_provider.cpp
+index 3e86d34..2f6e07e 100644
+--- a/src/messages_provider.cpp
++++ b/src/messages_provider.cpp
+@@ -189,6 +189,11 @@ Json RequestBody(const MessagesOptions& options, const ModelTurnRequest& request
+       break;
+     }
+   }
++  if (options.reasoning_effort == "none") {
++    body["thinking"] = {{"type", "disabled"}};
++  } else if (!options.reasoning_effort.empty()) {
++    body["output_config"]["effort"] = options.reasoning_effort;
++  }
+   return body;
+ }
+ 
+@@ -477,6 +482,12 @@ AgentResult<ModelRegistration> MakeMessagesModel(MessagesOptions options, TaskSc
+   if (options.dialect != MessagesDialect::Anthropic && (budgeted || options.output_format == MessagesOutputFormat::JsonSchema)) {
+     return Fail<ModelRegistration>(ErrorCode::Unsupported, "Messages compatibility endpoint requires its supported thinking and output formats");
+   }
++  if (!ValidReasoningEffort(options.reasoning_effort)) {
++    return Fail<ModelRegistration>(ErrorCode::InvalidArgument, "Invalid Messages reasoning effort");
++  }
++  if (options.dialect == MessagesDialect::GlmCompatible && !options.reasoning_effort.empty()) {
++    return Fail<ModelRegistration>(ErrorCode::Unsupported, "Messages dialect does not support reasoning effort");
++  }
+   const char* provider = options.dialect == MessagesDialect::Anthropic ? "anthropic" :
+       options.dialect == MessagesDialect::DeepSeek ? "deepseek" : "zhipu";
+   ModelRegistration registration{options.ref, {provider, options.model, "messages", options.base_url},
+diff --git a/src/model_provider.cpp b/src/model_provider.cpp
+index 7a59377..b0219f4 100644
+--- a/src/model_provider.cpp
++++ b/src/model_provider.cpp
+@@ -357,6 +357,10 @@ bool ValidModelTimeouts(Duration total, ModelStreamTimeouts timeouts) {
+   return total > Duration::zero() && timeouts.first_response > Duration::zero() && timeouts.idle > Duration::zero();
+ }
+ 
++bool ValidReasoningEffort(const std::string& effort) {
++  return effort.empty() || effort == "none" || effort == "low" || effort == "medium" || effort == "high";
++}
++
+ std::optional<AgentError> ModelContextError(const nlohmann::json& payload) {
+   if (!payload.is_object()) return {};
+   const auto field = [&payload](std::string_view key) {
+diff --git a/src/model_provider_internal.h b/src/model_provider_internal.h
+index bdaf4ae..c455941 100644
+--- a/src/model_provider_internal.h
++++ b/src/model_provider_internal.h
+@@ -82,6 +82,7 @@ AgentResult<std::string> ModelUrl(std::string_view base, bool authenticated, std
+ 
+ AgentResult<ModelHttpRequest> MakeModelPost(std::string url, Duration timeout, std::optional<TimePoint> deadline);
+ bool ValidModelTimeouts(Duration total, ModelStreamTimeouts timeouts);
++bool ValidReasoningEffort(const std::string& effort);
+ 
+ std::optional<AgentError> ModelContextError(const nlohmann::json& payload);
+ 
+diff --git a/src/responses_provider.cpp b/src/responses_provider.cpp
+index 0e255e2..25d1055 100644
+--- a/src/responses_provider.cpp
++++ b/src/responses_provider.cpp
+@@ -166,6 +166,7 @@ Json RequestBody(const ResponsesOptions& options, const ModelTurnRequest& reques
+   auto instructions = ModelInstructions(request);
+   if (options.encrypted_reasoning) body["include"] = Json::array({"reasoning.encrypted_content"});
+   if (options.reasoning_summary) body["reasoning"] = {{"summary", "auto"}};
++  if (!options.reasoning_effort.empty()) body["reasoning"]["effort"] = options.reasoning_effort;
+   if (!request.tools.empty()) {
+     auto tools = Json::array();
+     for (const auto& tool : request.tools) {
+@@ -537,7 +538,8 @@ AgentResult<ModelRegistration> MakeResponsesModel(ResponsesOptions options, Task
+   auto url = ModelUrl(options.base_url, bool(options.bearer_token), "/responses");
+   if (!url.Succeeded()) return AgentResult<ModelRegistration>::Failure(url.Error());
+   if (!options.ref.version || options.ref.id.value.empty() || options.model.empty() ||
+-      !ValidUtf8(options.model) || !ValidModelTimeouts(options.timeout, options.stream_timeouts) || !open) {
++      !ValidUtf8(options.model) || !ValidModelTimeouts(options.timeout, options.stream_timeouts) || !open ||
++      !ValidReasoningEffort(options.reasoning_effort)) {
+     return Fail<ModelRegistration>(ErrorCode::InvalidArgument, "Invalid Responses model configuration");
+   }
+   const bool glm = options.dialect == ResponsesDialect::GlmCompatible;

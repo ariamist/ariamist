@@ -83,18 +83,18 @@ void TestDirectories() {
   revoked.request_stop();
   RequireDirectory(!files.search(*root, "原文", {}, revoked.get_token()) &&
       !files.replace(*root, {path, initial->version, "denied", revoked.get_token()}, {}).Succeeded() &&
-      !files.command(*root, {"mkdir", "denied", {}, revoked.get_token()}, {}).Succeeded() &&
-      !files.command(*root, {"mkdir", "cancelled"}, revoked.get_token()).Succeeded() &&
+      !files.command(*root, ariamist::CommandPlan{.command = "mkdir", .path = "denied", .baseline = {}, .revoked = revoked.get_token()}, {}).Succeeded() &&
+      !files.command(*root, ariamist::CommandPlan{.command = "mkdir", .path = "cancelled", .revoked = revoked.get_token()}, revoked.get_token()).Succeeded() &&
       files.absent(*root, "denied") && files.absent(*root, "cancelled") &&
       files.read(*root, path, {}) == initial->text, "revoked operations changed disk");
-  auto count = files.command(*root, {"wc_lines", path, initial->version}, {});
-  RequireDirectory(count.Succeeded() && count.Value() == "2", "snapshot newline count");
-  auto created = files.command(*root, {"mkdir", "批准 创建"}, {});
+  auto count = files.command(*root, ariamist::CommandPlan{.command = "wc_lines", .path = path, .baseline = initial->version}, {});
+  RequireDirectory(count.Succeeded() && count.Value().output == "2", "snapshot newline count");
+  auto created = files.command(*root, ariamist::CommandPlan{.command = "mkdir", .path = "批准 创建"}, {});
   RequireDirectory(created.Succeeded() && fs::is_directory(folder / u8"批准 创建") &&
-                   !files.command(*root, {"mkdir", "批准 创建"}, {}).Succeeded(), "mkdir exclusivity");
+                   !files.command(*root, ariamist::CommandPlan{.command = "mkdir", .path = "批准 创建"}, {}).Succeeded(), "mkdir exclusivity");
   Write(target, "changed");
   RequireDirectory(!files.replace(*root, {path, initial->version, "stale"}, {}).Succeeded() &&
-      !files.command(*root, {"wc_lines", path, initial->version}, {}).Succeeded() &&
+      !files.command(*root, ariamist::CommandPlan{.command = "wc_lines", .path = path, .baseline = initial->version}, {}).Succeeded() &&
       files.read(*root, path, {}) == "changed", "stale version");
   auto current = files.snapshot(*root, path, {});
   RequireDirectory(current.has_value(), "current snapshot");
@@ -107,6 +107,6 @@ void TestDirectories() {
   fs::rename(folder, base / "moved");
   fs::create_directories(target.parent_path());
   Write(target, "replacement");
-  RequireDirectory(!files.read(*root, path, {}) && !files.command(*root, {"mkdir", "denied"}, {}).Succeeded() &&
+  RequireDirectory(!files.read(*root, path, {}) && !files.command(*root, ariamist::CommandPlan{.command = "mkdir", .path = "denied"}, {}).Succeeded() &&
                    !fs::exists(folder / "denied"), "old grant followed a new directory");
 }

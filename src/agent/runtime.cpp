@@ -162,6 +162,7 @@ kit::Async<void> AgentAppState::StartAsync() {
             .display_name = "Ariamist Assistant",
             .instructions = "You are Ariamist, a concise cross-platform AI assistant.",
             .model = model_id, .tool_catalogs = catalogs,
+            .capabilities = {kit::Capability::ReadGoal},
         },
     });
     if (!agent.Succeeded()) co_return agent;
@@ -283,6 +284,22 @@ void AgentAppState::NewChat() {
   Switch(std::nullopt);
 }
 
+kit::Async<std::shared_ptr<kit::Conversation>> AgentAppState::CreateSideChatAsync() {
+  using Result = kit::AgentResult<std::shared_ptr<kit::Conversation>>;
+  if (phase.Get() != Phase::Ready || !runtime_ || !next->model || !side_chat_models_.contains(next->model->id)) {
+    co_return Result::Failure({kit::ErrorCode::Unsupported, "Side chat is unavailable for this model."});
+  }
+  kit::CreateSessionRequest request{
+      .options = {.agent = {"ariamist.selection." + next->model->id.value},
+                  .retention = kit::SessionRetention::Ephemeral},
+  };
+  auto created = co_await runtime_->Sessions().CreateAsync(kit::NewCommandId(), std::move(request));
+  if (!created.Succeeded()) co_return Result::Failure(created.Error());
+  const auto* session = std::get_if<kit::SessionCreated>(&created.Value().outcome);
+  if (!session) co_return Result::Failure({kit::ErrorCode::InvalidState, "Side chat creation failed."});
+  co_return co_await runtime_->Sessions().OpenAsync(session->session);
+}
+
 void AgentAppState::Open(kit::SessionId session) {
   if (phase.Get() == Phase::Ready && busy) {
     pending_open_ = std::move(session);
@@ -314,7 +331,6 @@ bool AgentAppState::RequestClose(std::function<void()> finish) {
   CancelTest();
   finish_close_ = std::move(finish);
   directory_.reset();
-  overrides_.clear();
   pending_open_.reset();
   conversation = nullptr;
   if (!busy) FinishOperation();

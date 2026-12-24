@@ -1,7 +1,6 @@
 #include "agent/runtime.h"
 
 #include <algorithm>
-#include <set>
 
 #if ARIAMIST_USE_MODULES
 import ariamist.storage;
@@ -125,75 +124,10 @@ void AgentAppState::RefreshSelection() {
     id = it->second;
   kit::ModelProviderRef ref{{id}, 1};
   for (const auto& model : profile_->models) if (model.ref.id.value == id) ref = model.ref;
-  // A one-off choice belongs to the next primary input, never to a selection popup.
   BindSideChat(ref.id);
-  if (auto it = overrides_.find(active.Get()); it != overrides_.end()) ref = it->second.ref;
   if (folders_) folders_->ModelChanged(active.Get(), ref);
   next = kit::UserRunOptions{.model = ref};
   model_label = MissingSelection() ? std::string{} : Describe(ref);
-}
-
-bool AgentAppState::HasOverride() const {
-  (void)settings_revision.Get();
-  return overrides_.contains(active.Get());
-}
-
-void AgentAppState::SelectOnce(std::optional<kit::ModelProviderRef> ref) {
-  if (!profile_ || phase.Get() != Phase::Ready || busy || !conversation.Get()) return;
-  const auto id = active.Get();
-  if (!ref) {
-    overrides_.erase(id);
-    ++settings_revision;
-    RefreshSelection();
-    return;
-  }
-  if (std::ranges::none_of(Models(), [&](const auto& m) { return m.ref == *ref; })) return;
-  auto snapshot = conversation.Get()->Snapshot();
-  if (!snapshot || snapshot->summary.id != id) return;
-  std::set<kit::RunId> runs;
-  std::set<kit::QueueItemId> queue;
-  for (const auto& run : snapshot->runs) runs.insert(run.id);
-  for (const auto& item : snapshot->queue) queue.insert(item.id);
-  busy = true;
-  overrides_.insert_or_assign(id, Override{*ref, {}});
-  ++settings_revision;
-  RefreshSelection();
-  // Only committed inputs consume the override. Steers, retries and existing
-  // queued work may change the snapshot without accepting a new user request.
-  auto accept = [weak = weak_from_this(), id, ref = *ref, runs, queue](auto result) {
-    auto self = weak.lock();
-    if (!self || !self->overrides_.contains(id)) return;
-    if (result.Succeeded()) {
-      const auto& current = *result.Value();
-      const auto new_run = [&](const auto& run) {
-        if (run.trigger != kit::RunTrigger::UserInput || run.model != ref || runs.contains(run.id)) return false;
-        return std::ranges::none_of(current.queue, [&](const auto& item) {
-          return queue.contains(item.id) && item.run == run.id;
-        });
-      };
-      const auto new_item = [&](const auto& item) {
-        return !queue.contains(item.id) && item.user_start && item.user_start->model == ref;
-      };
-      if (!std::ranges::any_of(current.runs, new_run) && !std::ranges::any_of(current.queue, new_item)) return;
-    } else self->error = result.Error();
-    self->overrides_.erase(id);
-    ++self->settings_revision;
-    if (self->active.Get() == id) self->RefreshSelection();
-  };
-  tasks_.Launch([self = shared_from_this(), chat = conversation.Get(), id, accept]() -> huxerui::Task<void> {
-    auto observed = co_await chat->ObserveAsync(accept);
-    auto it = self->overrides_.find(id);
-    if (it != self->overrides_.end()) {
-      if (observed.Succeeded()) it->second.subscription = std::move(observed).Value();
-      else {
-        self->error = observed.Error();
-        self->overrides_.erase(it);
-        ++self->settings_revision;
-        self->RefreshSelection();
-      }
-    }
-    self->FinishOperation();
-  });
 }
 
 void AgentAppState::SelectModel(kit::ModelId id, bool for_session) {
@@ -203,7 +137,9 @@ void AgentAppState::SelectModel(kit::ModelId id, bool for_session) {
 }
 
 void AgentAppState::SetPreference(std::string key, std::string value) {
-  if (key != "appearance" && key != "language" && key != "sidebar") return;
+  if (key != "theme" && key != "appearance" && key != "language" && key != "sidebar" &&
+      key != "right_sidebar" && key != "tray_enabled" &&
+      key != "minimize_to_tray" && key != "close_action" && key != "connections") return;
   StoreSetting(std::move(key), std::move(value), false);
 }
 
@@ -226,7 +162,6 @@ void AgentAppState::StoreSetting(std::string key, std::string value, bool sessio
         self->folders_->RevokeModel(disabled);
         auto revoked = co_await self->mcp_->Revoke({}, disabled, false);
         if (!revoked.Succeeded()) self->error = revoked.Error();
-        std::erase_if(self->overrides_, [&](const auto& item) { return item.second.ref.id.value == key.substr(9); });
       }
       if (session || key == "default_model" || key.starts_with("disabled/")) self->RefreshSelection();
     } else self->error = saved.Error();
@@ -272,19 +207,41 @@ void AgentAppState::SaveModel(ModelVersion model, std::string key) {
   });
 }
 
-kit::Async<void> AgentAppState::PublishAsync(ModelVersion model, std::string key) {
+void AgentAppState::SetReasoningEffort(ModelVersion model, std::string effort) {
+  if (phase.Get() != Phase::Ready || busy || !profile_ || model.reasoning_effort == effort) return;
+  error = std::nullopt;
+  notice = ModelNotice::None;
+  busy = true;
+  model.reasoning_effort = std::move(effort);
+  tasks_.Launch([self = shared_from_this(), model = std::move(model)]() mutable -> huxerui::Task<void> {
+    auto result = co_await self->PublishAsync(std::move(model), {}, true);
+    if (!result.Succeeded()) self->error = result.Error();
+    self->FinishOperation();
+  });
+}
+
+kit::Async<void> AgentAppState::PublishAsync(ModelVersion model, std::string key, bool preserve_credentials) {
   using Result = kit::AgentResult<void>;
-  if (key.empty()) co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Enter an API key."});
+  if (!preserve_credentials && key.empty())
+    co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Enter an API key."});
+  if (preserve_credentials && model.ref.id.value.empty())
+    co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Select a saved model before changing reasoning effort."});
   if (model.ref.id.value.empty()) model.ref = {{"user-" + kit::NewCommandId().value}, 1};
   else {
-    bool found = false;
+    std::optional<ModelVersion> previous;
     for (const auto& saved : Models()) {
-      if (saved.ref == model.ref && saved.ref.id.value.starts_with("user-")) found = true;
+      if (saved.ref == model.ref && saved.ref.id.value.starts_with("user-")) previous = saved;
     }
-    if (!found) co_return Result::Failure({kit::ErrorCode::Conflict, "Reload this model before editing."});
+    if (!previous) co_return Result::Failure({kit::ErrorCode::Conflict, "Reload this model before editing."});
+    if (preserve_credentials &&
+        (previous->endpoint.provider != model.endpoint.provider ||
+         previous->endpoint.protocol != model.endpoint.protocol || previous->endpoint.model != model.endpoint.model ||
+         previous->endpoint.base_url != model.endpoint.base_url || previous->image_input != model.image_input ||
+         previous->credential_ref != model.credential_ref))
+      co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Only reasoning effort can change without the API key."});
     ++model.ref.version;
   }
-  model.credential_ref = "key-" + kit::NewCommandId().value;
+  if (!preserve_credentials) model.credential_ref = "key-" + kit::NewCommandId().value;
   auto provider = Configured(model);
   if (!provider.Succeeded()) co_return Result::Failure(provider.Error());
   if (!provider.Value().provider->Capabilities().tool_calls) {
@@ -294,19 +251,21 @@ kit::Async<void> AgentAppState::PublishAsync(ModelVersion model, std::string key
             .message = "Agent needs a model with tool support.", .provider_code = "invalid_preset"});
   }
   bool secure = false;
-  if (options_.credentials.save && options_.available(HostCapability::Credentials))
-    secure = co_await options_.credentials.save(model.credential_ref, key);
-  if (!secure) {
-    model.credential_ref = "memory-" + kit::NewCommandId().value;
-    provider = Configured(model);
-    if (!provider.Succeeded()) co_return Result::Failure(provider.Error());
+  if (!preserve_credentials) {
+    if (options_.credentials.save && options_.available(HostCapability::Credentials))
+      secure = co_await options_.credentials.save(model.credential_ref, key);
+    if (!secure) {
+      model.credential_ref = "memory-" + kit::NewCommandId().value;
+      provider = Configured(model);
+      if (!provider.Succeeded()) co_return Result::Failure(provider.Error());
+    }
   }
   auto stored = co_await profile_->publish(model);
   if (!stored.Succeeded()) {
     if (secure && options_.credentials.erase) co_await options_.credentials.erase(model.credential_ref);
     co_return stored;
   }
-  if (!secure) temporary_keys_[model.credential_ref] = std::move(key);
+  if (!preserve_credentials && !secure) temporary_keys_[model.credential_ref] = std::move(key);
   const auto tools = provider.Value().provider->Capabilities().tool_calls;
   auto registered = runtime_->RegisterModel(folders_->WithRules(std::move(provider).Value()));
   if (!registered.Succeeded()) co_return registered;
@@ -317,7 +276,7 @@ kit::Async<void> AgentAppState::PublishAsync(ModelVersion model, std::string key
   profile_->models.push_back(std::move(model));
   ++settings_revision;
   RefreshSelection();
-  notice = secure ? ModelNotice::Saved : ModelNotice::MemoryOnly;
+  if (!preserve_credentials) notice = secure ? ModelNotice::Saved : ModelNotice::MemoryOnly;
   co_return Result::Success();
 }
 

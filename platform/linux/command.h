@@ -1,11 +1,18 @@
 #pragma once
 
 #include <huxerui/agentkit/types.h>
+#include <algorithm>
+#include <array>
 #include <atomic>
-#include <cstring>
+#include <charconv>
 #include <condition_variable>
+#include <cstring>
 #include <gio/gio.h>
+#include <mutex>
+#include <signal.h>
 #include <thread>
+#include <unistd.h>
+#include "workspace/access.h"
 
 namespace ariamist::linux_host {
 
@@ -64,6 +71,94 @@ inline huxerui::agentkit::AgentResult<std::string> Run(int root, const char* con
   if (stop.stop_requested() || revoked.stop_requested())
     return Result::Failure({kit::ErrorCode::AlreadyClosed, "Command cancelled."});
   return Result::Failure({kit::ErrorCode::InvalidState, "Command failed."});
+}
+
+inline void ChildProcessGroup(gpointer) { setpgid(0, 0); }
+
+inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root, const char* command,
+    std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout, bool changes) {
+  namespace kit = huxerui::agentkit;
+  using Result = kit::AgentResult<ariamist::CommandOutput>;
+  constexpr std::size_t limit = 128 * 1024;
+  if (!command || !*command) return Result::Failure({kit::ErrorCode::InvalidArgument, "Command is empty."});
+  if (stop.stop_requested() || revoked.stop_requested())
+    return Result::Failure({kit::ErrorCode::AlreadyClosed, "Command cancelled."});
+  const auto flags = static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE |
+      G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE);
+  g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(flags);
+  g_subprocess_launcher_setenv(launcher, "LC_ALL", "C", true);
+  g_subprocess_launcher_setenv(launcher, "GIT_TERMINAL_PROMPT", "0", true);
+  g_subprocess_launcher_setenv(launcher, "GCM_INTERACTIVE", "never", true);
+  g_subprocess_launcher_setenv(launcher, "PAGER", "cat", true);
+  g_subprocess_launcher_setenv(launcher, "GIT_PAGER", "cat", true);
+  const auto cwd = "/proc/self/fd/" + std::to_string(root);
+  g_subprocess_launcher_set_cwd(launcher, cwd.c_str());
+  g_subprocess_launcher_set_child_setup(launcher, &ChildProcessGroup, nullptr, nullptr);
+  const char* argv[] = {"/bin/sh", "-c", command, nullptr};
+  g_autoptr(GSubprocess) child = g_subprocess_launcher_spawnv(launcher, argv, nullptr);
+  if (!child) return Result::Failure({kit::ErrorCode::Unsupported, "Shell unavailable."});
+#if ARIAMIST_PROCESS_TESTS
+  ++launches;
+#endif
+  if (auto* input = g_subprocess_get_stdin_pipe(child))
+    g_output_stream_close(input, nullptr, nullptr);
+  gint64 pid = 0;
+  if (const char* id = g_subprocess_get_identifier(child)) {
+    auto begin = id;
+    auto end = id + std::strlen(id);
+    std::from_chars(begin, end, pid);
+  }
+  auto kill = [child = static_cast<GSubprocess*>(child), pid] {
+    if (pid > 0) ::kill(static_cast<pid_t>(-pid), SIGKILL);
+    g_subprocess_force_exit(child);
+  };
+  std::atomic<bool> expired = false;
+  std::stop_callback cancel(stop, kill);
+  std::stop_callback revoke(revoked, kill);
+  std::jthread deadline([&](std::stop_token shutdown) {
+    std::mutex mutex;
+    std::unique_lock lock(mutex);
+    std::condition_variable_any condition;
+    condition.wait_for(lock, shutdown, timeout, [] { return false; });
+    if (!shutdown.stop_requested()) {
+      expired = true;
+      kill();
+    }
+  });
+  std::string output;
+  std::atomic<bool> truncated = false;
+  GInputStream* pipe = g_subprocess_get_stdout_pipe(child);
+  std::thread reader([pipe, &output, &truncated] {
+    if (!pipe) return;
+    std::array<char, 8192> buffer{};
+    for (;;) {
+      auto count = g_input_stream_read(pipe, buffer.data(), buffer.size(), nullptr, nullptr);
+      if (count <= 0) break;
+      const std::size_t room = output.size() < limit ? limit - output.size() : 0;
+      const auto take = std::min(room, static_cast<std::size_t>(count));
+      if (take) output.append(buffer.data(), take);
+      if (take < static_cast<std::size_t>(count)) truncated = true;
+    }
+  });
+  const bool settled = g_subprocess_wait(child, nullptr, nullptr);
+  if (pid > 0) ::kill(static_cast<pid_t>(-pid), SIGKILL);
+  deadline.request_stop();
+  deadline.join();
+  if (reader.joinable()) reader.join();
+  gchar* valid = g_utf8_make_valid(output.data(), static_cast<gssize>(output.size()));
+  std::string text = valid ? valid : std::string{};
+  g_free(valid);
+  if (!settled) return Result::Failure({kit::ErrorCode::InvalidState, "Command could not be collected."});
+  if (expired) return Result::Failure({kit::ErrorCode::DeadlineExceeded, "Command timed out."});
+  if (stop.stop_requested() || revoked.stop_requested())
+    return Result::Failure({kit::ErrorCode::AlreadyClosed, "Command cancelled."});
+  if (g_subprocess_get_if_signaled(child)) {
+    if (changes) return Result::Failure({kit::ErrorCode::ResultUnknown, "Inspect the workspace before retrying."});
+    return Result::Failure({kit::ErrorCode::InvalidState, "Command was terminated."});
+  }
+  const int exit_code = g_subprocess_get_successful(child) ? 0 :
+      (g_subprocess_get_if_exited(child) ? g_subprocess_get_exit_status(child) : 1);
+  return Result::Success(ariamist::CommandOutput{exit_code, std::move(text), truncated.load()});
 }
 
 } // namespace ariamist::linux_host

@@ -11,7 +11,7 @@ isolate_display()
 
 with tempfile.TemporaryDirectory() as folder:
     path = Path(folder, "test.cbor")
-    for mode in ("web-write", "web-read", "web-corrupt"):
+    for mode in ("web-write", "web-read", "web-legacy", "web-corrupt"):
         if mode == "web-corrupt":
             path.write_bytes(b"invalid")
         env = dict(os.environ, ARIAMIST_TEST_PROFILE=str(path), ARIAMIST_TEST_MODE=mode,

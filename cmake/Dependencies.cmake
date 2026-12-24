@@ -73,10 +73,10 @@ function(ariamist_use_library name)
     huxerui_use_library(ariamist TARGET HuxerUI::${name} URL "${url}" COMMIT "${${name}_REVISION}")
 endfunction()
 
-# The upstream AgentKit revision predates Huxer Design's SurfaceStyle migration.
-# Only patch our fetched dependency. Never edit a developer's local override.
+# Only patch our fetched dependency. Upstreamed patches pass the reverse check
+# and are skipped. Never edit a developer's local override.
 function(ariamist_adapt_agentkit)
-    if (HUXERUI_LIBRARY_GRAPH_ONLY OR ARIAMIST_AGENTKIT_PATH OR NOT ARIAMIST_RESOLVED_AgentKit STREQUAL "df67ebf099a71dc8e9a11a90d39de6ce0ef80569")
+    if (HUXERUI_LIBRARY_GRAPH_ONLY OR ARIAMIST_AGENTKIT_PATH)
         return()
     endif ()
     get_target_property(root HuxerUI::AgentKit SOURCE_DIR)
@@ -85,7 +85,8 @@ function(ariamist_adapt_agentkit)
         ariamist_patch(AgentKit "${root}" agentkit-gcc14-headers.patch)
     endif ()
     foreach (name IN ITEMS agentkit-huxer-design.patch agentkit-retry.patch agentkit-optional-catalog.patch
-                           agentkit-side-attachments.patch)
+                           agentkit-side-attachments.patch agentkit-reasoning-effort.patch
+                           agentkit-composer-hooks.patch agentkit-context-compaction.patch)
         ariamist_patch(AgentKit "${root}" "${name}")
     endforeach ()
 endfunction()
@@ -95,12 +96,14 @@ function(ariamist_patch library root name)
     if (NOT managed)
         message(FATAL_ERROR "Refusing to patch ${library} outside the build directory.")
     endif ()
-    file(APPEND "${ARIAMIST_REPORT}" "${library} patch ${name}\n")
     set(patch "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/${name}")
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch}"
             WORKING_DIRECTORY "${root}" RESULT_VARIABLE needs_patch ERROR_QUIET)
     if (needs_patch)
         execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${patch}" WORKING_DIRECTORY "${root}"
                 COMMAND_ERROR_IS_FATAL ANY)
+        file(APPEND "${ARIAMIST_REPORT}" "${library} patch ${name}\n")
+    else ()
+        file(APPEND "${ARIAMIST_REPORT}" "${library} patch ${name} (already present)\n")
     endif ()
 endfunction()

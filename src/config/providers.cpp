@@ -45,18 +45,25 @@ kit::AgentResult<kit::ModelRegistration> BuildProvider(const ModelVersion& model
   if (model.image_input && endpoint.protocol != "chat-completions" && endpoint.protocol != "generate-content" &&
       endpoint.protocol != "interactions")
     return Result::Failure({kit::ErrorCode::Unsupported, "This adapter does not support image input."});
+  if (!model.reasoning_effort.empty() && model.reasoning_effort != "none" &&
+      model.reasoning_effort != "low" && model.reasoning_effort != "medium" && model.reasoning_effort != "high")
+    return Result::Failure({kit::ErrorCode::InvalidArgument, "Unsupported reasoning effort."});
   if (endpoint.protocol == "messages")
     return kit::MakeMessagesModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
-        .api_key = std::move(token), .tool_calls = false, .multi_tool_calls = false});
+        .api_key = std::move(token), .tool_calls = false, .multi_tool_calls = false,
+        .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol == "responses")
     return kit::MakeResponsesModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
-        .bearer_token = std::move(token), .tool_calls = false, .multi_tool_calls = false});
+        .bearer_token = std::move(token), .tool_calls = false, .multi_tool_calls = false,
+        .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol == "generate-content")
     return kit::MakeGeminiGenerateContentModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
-        .api_key = std::move(token), .tool_calls = false, .multi_tool_calls = false, .image_input = model.image_input});
+        .api_key = std::move(token), .tool_calls = false, .multi_tool_calls = false, .image_input = model.image_input,
+        .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol == "interactions")
     return kit::MakeGeminiInteractionsModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
-        .api_key = std::move(token), .tool_calls = false, .multi_tool_calls = false, .image_input = model.image_input});
+        .api_key = std::move(token), .tool_calls = false, .multi_tool_calls = false, .image_input = model.image_input,
+        .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol != "chat-completions")
     return Result::Failure({kit::ErrorCode::Unsupported, "Unsupported model protocol."});
   using Dialect = kit::ChatCompletionsDialect;
@@ -66,7 +73,8 @@ kit::AgentResult<kit::ModelRegistration> BuildProvider(const ModelVersion& model
   else if (endpoint.provider == "google") dialect = Dialect::GeminiCompatible;
   else if (endpoint.provider == "zhipu") dialect = Dialect::GlmCompatible;
   return kit::MakeChatCompletionsModel({.ref = model.ref, .model = endpoint.model, .base_url = url, .dialect = dialect,
-      .bearer_token = std::move(token), .tool_calls = true, .multi_tool_calls = false, .image_input = model.image_input});
+      .bearer_token = std::move(token), .tool_calls = true, .multi_tool_calls = false, .image_input = model.image_input,
+      .reasoning_effort = model.reasoning_effort});
 }
 
 } // namespace ariamist

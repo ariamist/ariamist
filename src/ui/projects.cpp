@@ -1,3 +1,4 @@
+#include "ui/design.h"
 #include "ui/workspace.h"
 #include <app_resources.h>
 #include <algorithm>
@@ -18,18 +19,19 @@ View EditName(DialogContext dialog, StringResource title, std::string initial,
               std::function<bool(std::string)> apply) {
   auto name = UseState(TextEditingValue::FromText(initial));
   auto invalid = UseState(false);
-  return SettingsPanel({
-    Text(title, TextRole::Title),
-    TextField(name).OnChanged([name](const TextEditingValue& v) { name = v; }).Key("project-name"),
-    invalid ? Text(app::strings::project_invalid) : View{},
+  return DialogFrame(DialogSize::Compact, {
+    DialogHeader(title),
+    TextField(name).Variant(TextFieldVariant::Outlined)
+        .OnChanged([name](const TextEditingValue& v) { name = v; }).Key("project-name"),
+    invalid ? StatusBanner(BannerTone::Error, app::strings::project_invalid) : View{},
   }, Row {
-    Chip(app::strings::cancel).OnClick([dialog] { dialog.Dismiss(); }),
     Spacer(),
+    SecondaryButton(app::strings::cancel, [dialog] { dialog.Dismiss(); }),
     Button(app::strings::save).OnClick([=] {
       if (apply(name->text)) dialog.Dismiss();
       else invalid = true;
     }).Key("project-save"),
-  });
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 
 Task<void> PickRoot(Host host, std::shared_ptr<FilePicker> picker, std::string project, std::string relocate) {
@@ -79,18 +81,38 @@ std::vector<MenuEntry> RootActions(Host host, DialogHandle dialogs, std::string 
 View Preview(DialogContext dialog) {
   auto host = UseService<AgentAppState>();
   auto path = UseState(TextEditingValue{});
-  return SettingsPanel({
-    Text(app::strings::rule_preview, TextRole::Title),
-    Text(app::strings::rule_hint),
-    TextField(path).Label(app::strings::rule_targets).OnChanged([path](const TextEditingValue& v) { path = v; }),
-    Text(host->RulePreview(), TextRole::Label),
+  return DialogFrame(DialogSize::Standard, {
+    DialogHeader(app::strings::rule_preview, app::strings::rule_hint),
+    TextField(path).Variant(TextFieldVariant::Outlined).Label(app::strings::rule_targets)
+        .OnChanged([path](const TextEditingValue& v) { path = v; }),
+    SectionCard({
+      Text(host->RulePreview(), TextRole::Label),
+    }),
   }, Row {
-    Chip(app::strings::rule_preview).OnClick([=] { host->PreviewRules(path->text); }).With(Enabled{!host->busy}),
+    SecondaryButton(app::strings::rule_preview, [=] { host->PreviewRules(path->text); }, !host->busy),
     Spacer(),
     Button(app::strings::done).OnClick([=] { dialog.Dismiss(); }),
-  });
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 } // namespace
+
+[[huxerui::composable]]
+View RulePreviewDialog(DialogContext dialog) {
+  return Preview(dialog);
+}
+
+void ShowNewNodeDialog(DialogHandle dialogs, std::shared_ptr<AgentAppState> host,
+                       std::string parent, bool group) {
+  auto title = group ? app::strings::new_group : app::strings::new_project;
+  dialogs.Show([=](DialogContext d) {
+    return EditName(d, title, "", [=](std::string name) {
+      auto updated = host->Projects();
+      if (updated.Add(parent, name, group).empty()) return false;
+      host->SaveProjects(std::move(updated));
+      return true;
+    });
+  });
+}
 
 [[huxerui::composable]]
 View RuleEditor(DialogContext dialog, std::string id) {
@@ -98,14 +120,19 @@ View RuleEditor(DialogContext dialog, std::string id) {
   const auto& tree = host->Projects();
   auto p = tree.Find(id);
   auto rules = UseState(TextEditingValue::FromText(p ? p->rules : tree.rules));
-  return SettingsPanel({
-    Text(id.empty() ? app::strings::user_rules : app::strings::project_rules, TextRole::Title),
-    TextField(rules).LineLimits(TextFieldLineLimits::MultiLine(4, 10))
+  const auto& theme = UseTheme();
+  return DialogFrame(DialogSize::Wide, {
+    DialogHeader(id.empty() ? app::strings::user_rules : app::strings::project_rules),
+    TextField(rules).Variant(TextFieldVariant::Outlined).LineLimits(TextFieldLineLimits::MultiLine(5, 12))
         .OnChanged([rules](const TextEditingValue& v) { rules = v; }).Key("project-instructions"),
-    Text(std::to_string(rules->text.size()) + " / 16384 B"),
+    Row {
+      Spacer(),
+      Badge(std::to_string(rules->text.size()) + " / 16384 B",
+            rules->text.size() > 16384 ? BadgeTone::Danger : BadgeTone::Neutral),
+    },
   }, Row {
-    Chip(app::strings::cancel).OnClick([=] { dialog.Dismiss(); }),
     Spacer(),
+    SecondaryButton(app::strings::cancel, [=] { dialog.Dismiss(); }),
     Button(app::strings::save).OnClick([=] {
       auto updated = host->Projects();
       if (id.empty()) updated.rules = rules->text;
@@ -113,7 +140,7 @@ View RuleEditor(DialogContext dialog, std::string id) {
       host->SaveProjects(std::move(updated));
       dialog.Dismiss();
     }).With(Enabled{rules->text.size() <= 16384 && !host->busy}),
-  });
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 
 void MoveChat(DialogHandle dialogs, Host host, std::string chat, std::string project) {
@@ -151,27 +178,28 @@ View ProjectActions(std::string id) {
   auto anchor = UseViewHandle();
   auto tasks = UseTaskScope();
   auto picker = UseService<FilePicker>();
-  return Chip(id.empty() ? "+" : "…").With(anchor, Enabled{!host->busy}, Tooltip(app::strings::project_menu))
+  const auto& theme = UseTheme();
+  const float btn_size = 22.0F;
+  return Row {
+    Icon(app::images::ic_more, 14.0F, theme.colors.on_surface_variant),
+  }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
+         Frame{.width = btn_size, .height = btn_size},
+         CornerRadius(btn_size * 0.5F), CircleHover(theme),
+         Enabled{!host->busy}, Tooltip(app::strings::project_menu))
       .OnClick([=] {
     const auto& tree = host->Projects();
     const auto p = tree.Find(id);
     std::vector<MenuEntry> items;
-    if (!p || p->group) {
+    if (p->group) {
       for (bool group : {true, false}) {
         auto title = group ? app::strings::new_group : app::strings::new_project;
         items.emplace_back(MenuItem(title, [=] {
-          dialogs.Show([=](DialogContext d) {
-            return EditName(d, title, "", [=](std::string name) {
-              auto updated = host->Projects();
-              if (updated.Add(id, name, group).empty()) return false;
-              host->SaveProjects(std::move(updated));
-              return true;
-            });
-          });
+          ShowNewNodeDialog(dialogs, host, id, group);
         }));
       }
     } else {
       items.emplace_back(MenuItem(app::strings::new_chat, [=] {
+        workspace->show_settings = false;
         workspace->compact_list = false;
         host->NewProjectChat(id);
       }));
@@ -230,13 +258,6 @@ View ProjectActions(std::string id) {
           host->SaveProjects(std::move(updated));
         });
       }));
-    } else {
-      items.emplace_back(MenuItem(app::strings::project_fold, [=] {
-        auto updated = host->Projects();
-        for (auto& node : updated.nodes) node.collapsed = true;
-        updated.collapsed = true;
-        host->SaveProjects(std::move(updated));
-      }));
     }
     menu.Show(anchor, std::move(items));
   }).Key("project-actions-" + id);
@@ -265,7 +286,18 @@ View ProjectFolders() {
     }).Checked(current));
   }
   entries.emplace_back(MenuItem(app::strings::rule_preview, [=] { dialogs.Show(Preview); }));
-  return Chip(label + " ▾").With(anchor, Enabled{!host->busy}).OnClick([=] { menu.Show(anchor, entries); })
+  const auto& theme = UseTheme();
+  return Row {
+    Icon(app::images::ic_folder, 13.0F, theme.colors.on_surface_variant),
+    Text(label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+        .With(Foreground(theme.colors.on_surface)),
+    Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
+  }.With(anchor, Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
+         Padding(EdgeInsets::Symmetric(7.0F, 4.0F)), Frame{.min_height = 24.0F},
+         Background(theme.colors.surface_container),
+         Border{.color = theme.colors.outline, .width = 1.0F},
+         CornerRadius(theme.shapes.small), Enabled{!host->busy})
+      .OnClick([=] { menu.Show(anchor, entries); })
       .Key("select-folder");
 }
 

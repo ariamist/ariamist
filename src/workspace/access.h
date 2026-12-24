@@ -19,6 +19,12 @@ struct FileSnapshot {
   std::string version;
 };
 
+struct DirectoryEntry {
+  std::string name;
+  bool directory = false;
+  bool operator==(const DirectoryEntry&) const = default;
+};
+
 struct SkillFiles {
   std::string name;
   std::string instructions;
@@ -33,10 +39,18 @@ struct Replacement {
   std::stop_token revoked;
 };
 
+struct CommandOutput {
+  int exit_code = 0;
+  std::string output;
+  bool truncated = false;
+};
+
 struct CommandPlan {
   std::string command;
   std::string path;
   std::string baseline;
+  bool shell = false;
+  std::chrono::milliseconds timeout{30000};
   std::stop_token revoked;
 };
 
@@ -47,9 +61,11 @@ struct DirectoryBackend {
   std::function<std::optional<std::string>(Directory, std::string, std::stop_token, std::stop_token)> search;
   std::function<std::optional<FileSnapshot>(Directory, std::string, std::stop_token)> snapshot;
   std::function<huxerui::agentkit::AgentResult<std::string>(Directory, Replacement, std::stop_token)> replace;
+  std::function<huxerui::agentkit::AgentResult<std::string>(Directory, std::string, std::string, std::stop_token)> create;
   std::function<bool(Directory, std::string)> absent;
-  std::function<huxerui::agentkit::AgentResult<std::string>(Directory, CommandPlan, std::stop_token)> command;
+  std::function<huxerui::agentkit::AgentResult<CommandOutput>(Directory, CommandPlan, std::stop_token)> command;
   std::function<std::vector<SkillFiles>(Directory, std::string, std::stop_token, std::stop_token)> skills;
+  std::function<std::optional<std::vector<DirectoryEntry>>(Directory, std::string, std::stop_token)> list;
 };
 
 #if ARIAMIST_DESKTOP
@@ -87,6 +103,10 @@ public:
   bool ToolCapable(const Model& model) const { return capable_.contains(model); }
   bool Granted(const SessionId& session, const WorkspaceId& id, const Model& model) const;
   huxerui::Task<std::optional<Directory>> Inspect(std::string path) const;
+  huxerui::Task<std::optional<std::vector<DirectoryEntry>>> List(
+      SessionId session, WorkspaceId id, Model model, std::string path) const;
+  huxerui::Task<std::optional<std::string>> ReadPreview(
+      SessionId session, WorkspaceId id, Model model, std::string path) const;
   huxerui::Task<bool> Allow(SessionId session, WorkspaceId id, Model model);
   bool HasGrant(const SessionId& session) const;
   void Revoke(const SessionId& session);
@@ -129,6 +149,8 @@ private:
   huxerui::Task<std::vector<SkillFiles>> ReadSkills(huxerui::agentkit::SkillSourceRequest request, std::string id);
   huxerui::agentkit::ToolDefinition ReadFile(bool search);
   huxerui::agentkit::ToolDefinition EditFile(bool revert, std::optional<std::string> replacement = {});
+  huxerui::agentkit::ToolDefinition CreateFile();
+  huxerui::agentkit::ToolDefinition Shell();
   ProjectTree projects_;
   using Run = huxerui::agentkit::RunId;
   using Targets = std::set<std::pair<std::string, std::string>>;

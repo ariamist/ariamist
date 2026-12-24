@@ -1,0 +1,101 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -282,6 +282,8 @@
+   std::optional<ViewHandle> focus;
+   /// Optional model and execution-profile editor.
+   std::optional<AgentChatRunControls> run_controls;
++  /// Optional host-owned send mode while a Run is active: true queues the next input, false steers the current Run.
++  std::optional<State<bool>> queue_mode;
+   /// Optional handler enabling Ctrl+V / Cmd+V image & file paste and native file drag-and-drop onto the composer.
+   std::optional<AgentChatAttachmentImport> attachment_import;
+ };
+@@ -313,6 +315,8 @@
+       State<AgentChatDraftSources>)> artifact;
+   /// Returns an inline preview for a validated artifact, or empty for the default behavior.
+   std::function<std::optional<View>(const ArtifactPreview&, std::shared_ptr<Conversation>)> artifact_summary;
++  /// Renders host actions for one complete transcript message, or empty to hide the action row.
++  std::function<std::optional<View>(const Message&, std::shared_ptr<Conversation>)> message_actions;
+ };
+ 
+ /// @brief Optional host label resolvers for AgentChat() display text.
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -1202,7 +1202,9 @@
+                  const ThemeSpec& theme,
+                  Revision access_revision, const std::shared_ptr<const AgentChatLinkHandler>& links,
+                  const std::optional<InlineArtifactSummary>& inline_summary,
+-                 const decltype(AgentChatRenderers::block)& render_block, std::optional<View> assistant_avatar,
++                 const decltype(AgentChatRenderers::block)& render_block,
++                 const decltype(AgentChatRenderers::message_actions)& message_actions,
++                 std::optional<View> assistant_avatar,
+                  bool bubbles, bool narrow, bool delegated) {
+   const auto& colors = theme.colors;
+   const bool user = message.author == MessageAuthor::User;
+@@ -1254,6 +1256,10 @@
+       content.push_back(Text(conclusion->text, TextRole::Label).Key(block.id.value));
+     }
+   }
++  if (message_actions && message.state == MessageState::Complete) {
++    if (auto actions = message_actions(message, conversation))
++      content.push_back(std::move(*actions).Key("message-actions"));
++  }
+   View body = Column(std::move(content)).With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
+   if (bubbles) body = std::move(body).Key("message-body");
+   if (bubble) {
+@@ -2354,6 +2360,7 @@
+   const auto error = UseState(std::string{});
+   const auto sending = UseState(false);
+   const auto queue = UseState(std::optional<RunId>{});
++  const auto host_queue = options.composer.queue_mode;
+   const auto side_service = OptionalChatService<AgentChatSelection>();
+   const auto links = OptionalChatService<AgentChatLinkHandler>();
+   const auto send_menu = UseMenu();
+@@ -2603,7 +2610,7 @@
+   const auto active = current->summary.active_run;
+   const bool stopping = current->summary.run_state == RunState::Cancelling;
+   const bool send_as_new = draft_sources->send_as_new_task;
+-  const bool enqueue = active && (send_as_new || queue.Get() == active);
++  const bool enqueue = active && (send_as_new || (host_queue ? host_queue->Get() : queue.Get() == active));
+   const auto restore = [tasks, conversation, vacant, recovering, draft, draft_sources, recovered, draft_skills,
+                         focus_after_restore, error](std::variant<QueueItemId, CommandId> origin) {
+     if (!vacant() || recovering.Get()) return;
+@@ -2841,6 +2848,7 @@
+        vacant, recovering, regenerate_source, sending, history_owner, reply_toolbar, side_service, dialogs,
+        agent_label = options.labels.agent, avatar_for, links, selected, draft_sources, selection_focus, focus_cited_draft,
+        inline_summary = std::move(inline_summary), render_block = options.renderers.block,
++       message_actions = options.renderers.message_actions,
+        activity, host_selection = options.selection.has_value(), tool_label = options.labels.tool, bubbles = layout_style.chat_bubbles, narrow = compact || side_chat](std::size_t index) -> View {
+     if (earlier && index == 0) {
+       return ProvideEnvironment(action_style, Button(loading ? huxerui_agentkit::strings::ui_loading_earlier_messages : huxerui_agentkit::strings::ui_load_earlier_messages)
+@@ -2889,7 +2897,7 @@
+       return MessageView(displayed, conversation, open_artifact, selection,
+         selection_enabled && (!side_chat || message.author == MessageAuthor::Agent), steer, std::move(recover),
+         std::move(selection_actions),
+-        std::move(agent), theme, current->access_revision, links, inline_summary, render_block,
++        std::move(agent), theme, current->access_revision, links, inline_summary, render_block, message_actions,
+         message.author == MessageAuthor::Agent ? assistant_avatar(message.ref.message, message.run) : std::nullopt,
+         bubbles, narrow, delegated)
+         .Key(message.ref.message.value);
+@@ -3328,12 +3336,18 @@
+           .OnClick(std::move(stop)).With(Enabled(!stopping), Tooltip(label)).Key("agent-chat-stop")));
+     }
+   }
+-  if (active && !send_as_new && !stop_only) {
++  if (active && !send_as_new && !stop_only && !host_queue) {
+     const auto& mode = enqueue ? huxerui_agentkit::strings::ui_queue : huxerui_agentkit::strings::ui_send_now;
+-    const auto choose_mode = [send_menu, send_mode, queue, active, enqueue] {
++    const auto choose_mode = [send_menu, send_mode, queue, active, enqueue, host_queue] {
+       send_menu.Show(send_mode, {
+-          MenuItem(huxerui_agentkit::strings::ui_send_now, [queue] { queue = std::nullopt; }).Checked(!enqueue),
+-          MenuItem(huxerui_agentkit::strings::ui_queue, [queue, active] { queue = active; }).Checked(enqueue),
++          MenuItem(huxerui_agentkit::strings::ui_send_now, [queue, host_queue] {
++            if (host_queue) (*host_queue) = false;
++            else queue = std::nullopt;
++          }).Checked(!enqueue),
++          MenuItem(huxerui_agentkit::strings::ui_queue, [queue, active, host_queue] {
++            if (host_queue) (*host_queue) = true;
++            else queue = active;
++          }).Checked(enqueue),
+       }, {.placement = {AnchorSide::Above, AnchorAlignment::End}});
+     };
+     const auto mode_semantics = Semantics{.label = huxerui_agentkit::strings::ui_send_mode, .value = mode};

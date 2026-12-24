@@ -1,4 +1,5 @@
 #include <app_resources.h>
+#include "ui/design.h"
 #include "ui/workspace.h"
 
 #include <algorithm>
@@ -17,13 +18,6 @@ using namespace huxerui;
 namespace kit = huxerui::agentkit;
 namespace {
 
-unsigned Limit(const std::string& value) {
-  unsigned number{};
-  const auto end = value.data() + value.size();
-  const auto [last, ec] = std::from_chars(value.data(), end, number);
-  return ec == std::errc{} && last == end ? number : 1000;
-}
-
 [[huxerui::composable]]
 View EditPreset(DialogContext dialog, Preset initial) {
   auto host = UseService<AgentAppState>();
@@ -33,88 +27,129 @@ View EditPreset(DialogContext dialog, Preset initial) {
   auto tools = UseState(initial.tools);
   auto exchange = UseState(initial.exchange);
   auto delegates = UseState(initial.exchange ? initial.targets : initial.delegates);
-  auto turns = UseState(TextEditingValue::FromText(std::to_string(initial.turns)));
-  auto calls = UseState(TextEditingValue::FromText(std::to_string(initial.calls)));
+  auto turns = UseState(static_cast<double>(initial.turns));
+  auto calls = UseState(static_cast<double>(initial.calls));
   auto submitted = UseState(false);
   auto anchor = UseViewHandle();
   auto menu = UseMenu();
+  const auto& theme = UseTheme();
   const auto echo = UseString(app::strings::local_echo);
   auto label = UseString(app::strings::choose_model);
   for (auto& item : host->Models()) {
     if (item.ref.id == model.Get()) label = item.ref.id.value == "ariamist.echo" ? echo : host->Describe(item.ref);
   }
   std::vector<View> rows{
-    Text(initial.family.empty() ? UseString(app::strings::new_preset) : initial.Label(), TextRole::Title),
-    TextField(name).Label(app::strings::preset_name).OnChanged([name](const TextEditingValue& v) { name = v; }).Key("preset-name"),
-    TextField(instructions).Label(app::strings::preset_instructions).LineLimits(TextFieldLineLimits::MultiLine(2, 5))
+    DialogHeader(initial.family.empty() ? UseString(app::strings::new_preset) : initial.Label()),
+    TextField(name).Variant(TextFieldVariant::Outlined).Label(app::strings::preset_name)
+        .OnChanged([name](const TextEditingValue& v) { name = v; }).Key("preset-name"),
+    TextField(instructions).Variant(TextFieldVariant::Outlined).Label(app::strings::preset_instructions)
+        .LineLimits(TextFieldLineLimits::MultiLine(2, 5))
         .OnChanged([instructions](const TextEditingValue& v) { instructions = v; }).Key("preset-instructions"),
-    Text(app::strings::default_model, TextRole::Label),
-    Chip(label).With(anchor).OnClick([=] {
-      std::vector<MenuEntry> entries;
-      for (auto& item : host->Models()) {
-        auto id = item.ref.id;
-        entries.emplace_back(MenuItem(id.value == "ariamist.echo" ? echo : host->Describe(item.ref), [=] {
-          if (model.Get() != id) {
-            model = id;
-            delegates = std::vector<kit::AgentId>{};
-          }
-        }).Checked(id == model.Get()));
-      }
-      menu.Show(anchor, std::move(entries));
-    }).Key("preset-model"),
-    Chip(app::strings::exchange_enable, exchange.Get()).OnChanged([=](bool value) {
-      exchange = value;
-      tools = PresetTools::None;
-      delegates = std::vector<kit::AgentId>{};
-    }).Key("exchange-toggle"),
-    exchange.Get() ? View{} : Text(app::strings::preset_tools, TextRole::Label),
+    SectionCard({
+      SettingRow(app::strings::default_model,
+          Row {
+            Text(label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+                .With(Foreground(theme.colors.on_surface)),
+            Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
+          }.With(anchor, Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
+                 Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.min_height = 26.0F},
+                 Background(theme.colors.surface),
+                 Border{.color = theme.colors.outline, .width = 1.0F},
+                 CornerRadius(theme.shapes.small))
+              .OnClick([=] {
+                std::vector<MenuEntry> entries;
+                for (auto& item : host->Models()) {
+                  auto id = item.ref.id;
+                  entries.emplace_back(MenuItem(id.value == "ariamist.echo" ? echo : host->Describe(item.ref), [=] {
+                    if (model.Get() != id) {
+                      model = id;
+                      delegates = std::vector<kit::AgentId>{};
+                    }
+                  }).Checked(id == model.Get()));
+                }
+                menu.Show(anchor, std::move(entries));
+              }).Key("preset-model")),
+      Divider(),
+      SettingRow(app::strings::exchange_enable, Switch(exchange.Get()).OnChanged([=](bool value) {
+        exchange = value;
+        tools = PresetTools::None;
+        delegates = std::vector<kit::AgentId>{};
+      }).Key("exchange-toggle")),
+    }, 10.0F, 8.0F),
   };
-  std::vector<View> access;
-  for (const auto level : {PresetTools::None, PresetTools::Read, PresetTools::Edit}) {
-    auto title = level == PresetTools::None ? app::strings::preset_none :
-                 level == PresetTools::Read ? app::strings::preset_read : app::strings::preset_edit;
-    access.push_back(Chip(title, tools.Get() == level).OnChanged([=](bool) {
-      if (level < tools.Get()) delegates = std::vector<kit::AgentId>{};
-      tools = level;
-    }));
+  if (!exchange.Get()) {
+    std::vector<SegmentOption> access;
+    for (const auto level : {PresetTools::None, PresetTools::Read, PresetTools::Edit}) {
+      auto title = level == PresetTools::None ? app::strings::preset_none :
+                   level == PresetTools::Read ? app::strings::preset_read : app::strings::preset_edit;
+      access.push_back({title, tools.Get() == level, [=] {
+        if (level < tools.Get()) delegates = std::vector<kit::AgentId>{};
+        tools = level;
+      }});
+    }
+    rows.push_back(SectionCard({
+      SettingRow(app::strings::preset_tools, SegmentBar(std::move(access))),
+    }, 10.0F, 0.0F));
   }
-  if (!exchange.Get()) rows.push_back(Flow(std::move(access)).With(Spacing(6.0F)));
-  rows.push_back(Text(exchange.Get() ? app::strings::exchange_allowed : app::strings::preset_delegates, TextRole::Label));
-  rows.push_back(Text(exchange.Get() ? app::strings::exchange_scope : app::strings::preset_scope, TextRole::Label));
+  std::vector<View> delegate_chips;
   std::set<kit::AgentId> displayed;
   for (auto& p : host->Presets()) {
     if (p.family == initial.family || p.exchange != exchange.Get()) continue;
     if (!exchange.Get() && (p.model != model.Get() || p.tools > tools.Get() || !p.delegates.empty())) continue;
     const auto id = p.Ref().id;
     displayed.insert(id);
-    rows.push_back(Chip(p.Label(), std::ranges::find(delegates.Get(), id) != delegates->end()).OnChanged([=](bool on) {
-      auto selected = delegates.Get();
-      std::erase(selected, id);
-      if (on) selected.push_back(id);
-      delegates = std::move(selected);
-    }));
+    delegate_chips.push_back(Chip(p.Label(), std::ranges::find(delegates.Get(), id) != delegates->end())
+        .OnChanged([=](bool on) {
+          auto selected = delegates.Get();
+          std::erase(selected, id);
+          if (on) selected.push_back(id);
+          delegates = std::move(selected);
+        }));
   }
   // Older bindings stay visible until explicitly removed.
   for (const auto& id : delegates.Get()) {
-    if (!displayed.contains(id)) rows.push_back(Chip(id.value, true).OnChanged([delegates, id](bool) {
-      auto selected = delegates.Get();
-      std::erase(selected, id);
-      delegates = std::move(selected);
-    }));
+    if (!displayed.contains(id)) {
+      delegate_chips.push_back(Chip(id.value, true).OnChanged([delegates, id](bool) {
+        auto selected = delegates.Get();
+        std::erase(selected, id);
+        delegates = std::move(selected);
+      }));
+    }
   }
-  rows.push_back(Text(app::strings::preset_limits, TextRole::Label));
-  rows.push_back(TextField(turns).Label(app::strings::preset_turns).OnChanged([turns](const TextEditingValue& v) { turns = v; }));
-  rows.push_back(TextField(calls).Label(app::strings::preset_calls).OnChanged([calls](const TextEditingValue& v) { calls = v; }));
+  rows.push_back(SectionCard({
+    SectionTitle(exchange.Get() ? app::strings::exchange_allowed : app::strings::preset_delegates),
+    Text(exchange.Get() ? app::strings::exchange_scope : app::strings::preset_scope, TextRole::Label)
+        .With(Foreground(theme.colors.on_surface_variant)),
+    delegate_chips.empty() ? View{} : Flow(std::move(delegate_chips)).With(Spacing(6.0F)),
+  }, 10.0F, 6.0F));
+  rows.push_back(SectionCard({
+    SectionTitle(app::strings::preset_limits),
+    Row {
+      SpinBox(turns.Get()).Label(app::strings::preset_turns).Range(1.0, 32.0).Step(1.0).Decimals(0)
+          .Variant(TextFieldVariant::Outlined)
+          .OnChanged([turns](double v) { turns = v; }).With(Grow()),
+      SpinBox(calls.Get()).Label(app::strings::preset_calls).Range(0.0, 64.0).Step(1.0).Decimals(0)
+          .Variant(TextFieldVariant::Outlined)
+          .OnChanged([calls](double v) { calls = v; }).With(Grow()),
+    }.With(Spacing(10.0F)),
+  }, 10.0F, 8.0F));
+  const unsigned turn_value = static_cast<unsigned>(std::clamp(turns.Get(), 0.0, 1000.0));
+  const unsigned call_value = static_cast<unsigned>(std::clamp(calls.Get(), 0.0, 1000.0));
   const bool valid = !name->text.empty() && !instructions->text.empty() && !model->value.empty() &&
-                     Limit(turns->text) > 0 && Limit(turns->text) <= 32 && Limit(calls->text) <= 64 && delegates->size() <= 8;
+                     turn_value > 0 && turn_value <= 32 && call_value <= 64 && delegates->size() <= 8;
   if (submitted.Get() && !host->busy && !host->error->has_value()) {
-    return SettingsPanel({Text(app::strings::preset_note)},
-        Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }).Key("preset-saved"));
+    return DialogFrame(DialogSize::Compact, {
+      StatusBanner(BannerTone::Success, app::strings::preset_note),
+    }, Row {
+      Spacer(),
+      Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }).Key("preset-saved"),
+    });
   }
-  if (host->error->has_value()) rows.push_back(Text(HostError(host->error->value())).With(Foreground(UseTheme().colors.error)));
-  return SettingsPanel(std::move(rows), Row {
-    Chip(app::strings::cancel).OnClick([dialog] { dialog.Dismiss(); }),
+  if (host->error->has_value())
+    rows.push_back(StatusBanner(BannerTone::Error, HostError(host->error->value())));
+  return DialogFrame(DialogSize::Wide, std::move(rows), Row {
     Spacer(),
+    SecondaryButton(app::strings::cancel, [dialog] { dialog.Dismiss(); }),
     Button(app::strings::save).OnClick([=] {
       auto value = initial;
       value.name = name->text;
@@ -125,12 +160,12 @@ View EditPreset(DialogContext dialog, Preset initial) {
       value.delegates.clear();
       value.targets.clear();
       (value.exchange ? value.targets : value.delegates) = delegates.Get();
-      value.turns = Limit(turns->text);
-      value.calls = Limit(calls->text);
+      value.turns = turn_value;
+      value.calls = call_value;
       submitted = true;
       host->SavePreset(std::move(value));
     }).With(Enabled{valid && !host->busy}).Key("preset-save"),
-  }.With(CrossAlign(CrossAxisAlignment::Center)));
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 } // namespace
 
@@ -140,14 +175,14 @@ View PresetsDialog(DialogContext dialog) {
   auto workspace = UseService<Workspace>();
   auto dialogs = UseDialog();
   auto folder = host->Folder();
+  const auto& theme = UseTheme();
   auto edit = [host, dialogs](Preset p) {
     host->error = std::nullopt;
     dialogs.Show([p](DialogContext context) { return EditPreset(context, p); });
   };
   std::vector<View> rows{
-    Text(app::strings::presets, TextRole::Title),
-    Text(app::strings::preset_note, TextRole::Label),
-    Text(app::strings::preset_context, TextRole::Label),
+    DialogHeader(app::strings::presets, app::strings::preset_note),
+    Text(app::strings::preset_context, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
   };
   for (const auto& p : host->Presets()) {
     auto id = p.Ref().id;
@@ -157,25 +192,35 @@ View PresetsDialog(DialogContext dialog) {
       dialog.Dismiss();
     };
     const bool ready = host->CanStartPreset(p);
-    rows.push_back(Divider());
-    rows.push_back(Row {
-      Text(p.Label()).With(Grow()),
-      Chip(app::strings::edit).OnClick([=] { edit(p); }),
-    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)));
+    auto tool_badge = p.exchange ? Badge(app::strings::exchange, BadgeTone::Accent)
+                    : p.tools == PresetTools::Edit ? Badge(app::strings::preset_edit, BadgeTone::Warning)
+                    : p.tools == PresetTools::Read ? Badge(app::strings::preset_read, BadgeTone::Success)
+                    : Badge(app::strings::preset_none, BadgeTone::Neutral);
+    std::vector<View> card{
+      Row {
+        Text(p.Label(), TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+        std::move(tool_badge),
+        SecondaryButton(app::strings::edit, [=] { edit(p); }),
+      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+    };
     if (ready) {
-      rows.push_back(Chip(app::strings::preset_chat).OnClick([=] { start(false); }).Key("preset-start-" + id.value));
-      if (folder && !folder->path.empty() && host->CanOpenFolder() && p.tools != PresetTools::None)
-        rows.push_back(Chip(app::strings::preset_folder).OnClick([=] { start(true); }));
+      card.push_back(Flow {
+        CompactPillButton(app::strings::preset_chat, [=] { start(false); }, std::nullopt, false, true, "preset-start-" + id.value),
+        (folder && !folder->path.empty() && host->CanOpenFolder() && p.tools != PresetTools::None)
+            ? CompactPillButton(app::strings::preset_folder, [=] { start(true); }, app::images::ic_folder)
+            : View{},
+      }.With(Spacing(6.0F)));
     } else if (!host->busy) {
-      rows.push_back(Text(host->Disabled(p.model) ? app::strings::unavailable : app::strings::preset_pending));
+      card.push_back(StatusBanner(BannerTone::Warning, host->Disabled(p.model) ? app::strings::unavailable : app::strings::preset_pending));
     }
+    rows.push_back(SectionCard(std::move(card), 10.0F, 8.0F));
   }
-  return SettingsPanel(std::move(rows), Row {
-    Chip(app::strings::new_preset).OnClick([=] {
+  return DialogFrame(DialogSize::Standard, std::move(rows), Row {
+    SecondaryButton(app::strings::new_preset, [=] {
       Preset p;
       if (host->next->model) p.model = host->next->model->id;
       edit(p);
-    }).Key("preset-add"),
+    }, true, "preset-add"),
     Spacer(),
     Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }),
   }.With(CrossAlign(CrossAxisAlignment::Center)));
@@ -233,28 +278,52 @@ View ActivityDialog(DialogContext dialog, std::shared_ptr<kit::Conversation> cha
     });
     return [worker, subscription] { worker.Cancel(); subscription->reset(); };
   }, chat);
-  std::vector<View> rows{Text(app::strings::agent_activity, TextRole::Title)};
+  std::vector<View> rows{DialogHeader(app::strings::agent_activity)};
   auto current = snapshot.Get();
+  const auto& theme = UseTheme();
   if (current) {
     for (const auto& run : std::views::reverse(current->runs)) {
-      rows.push_back(Divider());
-      rows.push_back(Text(host->AgentLabel(run.agent) + " · " + UseString(Status(run))).Key("agent-run-" + run.id.value));
-      rows.push_back(Text(run.id.value, TextRole::Label));
-      if (run.parent) rows.push_back(Text(StringVariant::Format(app::strings::agent_parent, run.parent->value), TextRole::Label));
-      rows.push_back(Text(StringVariant::Format(app::strings::agent_history, run.usage.model_turns, run.usage.tool_calls),
-                          TextRole::Label));
+      const auto tone = run.state == kit::RunState::Succeeded ? BadgeTone::Success
+                      : run.state == kit::RunState::Failed ? BadgeTone::Danger
+                      : run.state == kit::RunState::WaitingForInput || run.state == kit::RunState::WaitingForReply
+                            ? BadgeTone::Warning
+                      : run.state == kit::RunState::Cancelled ? BadgeTone::Neutral
+                      : BadgeTone::Accent;
+      std::vector<View> card{
+        Row {
+          Text(host->AgentLabel(run.agent), TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+              .With(Grow()).Key("agent-run-" + run.id.value),
+          Badge(Status(run), tone),
+        }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+        Text(run.id.value, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+      };
+      if (run.parent)
+        card.push_back(Text(StringVariant::Format(app::strings::agent_parent, run.parent->value), TextRole::Label)
+                           .With(Foreground(theme.colors.on_surface_variant)));
+      card.push_back(Text(StringVariant::Format(app::strings::agent_history, run.usage.model_turns, run.usage.tool_calls),
+                          TextRole::Label).With(Foreground(theme.colors.on_surface_variant)));
       for (const auto& item : current->interactions) {
         if (item.run == run.id && item.state == kit::InteractionState::Pending) {
           if (auto approval = std::get_if<kit::ToolApproval>(&item.body))
-            rows.push_back(Text(UseString(app::strings::agent_pending) + " · " + approval->preview.title));
+            card.push_back(StatusBanner(BannerTone::Warning,
+                UseString(app::strings::agent_pending) + " · " + approval->preview.title));
         }
       }
+      rows.push_back(SectionCard(std::move(card), 10.0F, 4.0F));
     }
   }
-  return SettingsPanel(std::move(rows), Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }));
+  return DialogFrame(DialogSize::Standard, std::move(rows), Row {
+    Spacer(),
+    Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }),
+  });
 }
 
 } // namespace
+
+[[huxerui::composable]]
+View AgentActivityDialog(DialogContext dialog, std::shared_ptr<kit::Conversation> chat) {
+  return ActivityDialog(dialog, std::move(chat));
+}
 
 [[huxerui::composable]]
 View AgentActivity() {
@@ -263,9 +332,10 @@ View AgentActivity() {
   auto chat = host->conversation.Get();
   auto view = chat ? chat->Snapshot() : nullptr;
   if (!view) return View{};
-  return Chip(host->AgentLabel(view->summary.agent)).OnClick([dialogs, chat] {
+  return CompactPillButton(host->AgentLabel(view->summary.agent), [dialogs, chat] {
     dialogs.Show([chat](DialogContext dialog) { return ActivityDialog(dialog, chat); });
-  }).With(Tooltip(app::strings::agent_activity)).Key("agent-activity");
+  }, app::images::ic_agents, false, true, "agent-activity")
+      .With(Tooltip(app::strings::agent_activity));
 }
 
 } // namespace ariamist

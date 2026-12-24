@@ -1,0 +1,262 @@
+--- a/include/huxerui/agentkit/session.h
++++ b/include/huxerui/agentkit/session.h
+@@ -1642,6 +1642,12 @@
+   /// @return The accepted Run's receipt.
+   Async<Receipt<RunAccepted>> SendAsync(CommandId command, SendInput input, UserRunOptions start = {});
+ 
++  /// @brief Summarizes earlier committed history into a cached context summary for later turns.
++  /// @param command Stable ID of this compaction request.
++  /// @param start Optional model override used for the summary request.
++  /// @return Receipt after the summary is committed for future model turns.
++  Async<CommandReceipt> CompactAsync(CommandId command, UserRunOptions start = {});
++
+   /// @brief Captures input and resolved start options for later execution.
+   /// @param command Stable ID of this logical submission.
+   /// @param input User message and references to retain in the queue.
+--- a/src/runtime_internal.h
++++ b/src/runtime_internal.h
+@@ -53,7 +53,7 @@
+ enum class Operation {
+   Create, Send, Queue, Steer, Withdraw, Submit, Cancel, Retry, Regenerate, Metadata, Transfer,
+   SendMessage, Reply, StartRequest, WithdrawMessage, Fork, Goal, RenderedAction, ActivateSkill, Rework, Revert, AdoptCandidate,
+-  CreateComparison, ReconcileTool
++  CreateComparison, ReconcileTool, Compact
+ };
+ 
+ struct ToolReconciliation {
+@@ -378,6 +378,7 @@
+   std::map<InteractionId, TaskHandle> interaction_timers;
+   std::optional<GoalId> current_goal;
+   std::map<GoalId, StoredGoal> goals;
++  ModelHistory compaction;
+   std::optional<ForkBranchBinding> fork_branch;
+   bool consuming = false;
+ };
+@@ -990,6 +991,9 @@
+   static Async<Receipt<RunAccepted>> Send(std::shared_ptr<RuntimeState> self, SessionId id, PrincipalId bound,
+       CommandId command, SendInput input, UserRunOptions start, std::shared_ptr<const RenderedExecution> rendered = {});
+ 
++  static Async<CommandReceipt> Compact(std::shared_ptr<RuntimeState> self, SessionId id, PrincipalId bound,
++      CommandId command, UserRunOptions start);
++
+   static Async<Receipt<InputQueued>> Queue(std::shared_ptr<RuntimeState> self, SessionId id, PrincipalId bound,
+                                            CommandId command, SendInput input, UserRunOptions start);
+ 
+--- a/src/session_commands.cpp
++++ b/src/session_commands.cpp
+@@ -203,18 +203,48 @@
+   std::vector<ModelItem> items;
+   ModelHistory history;
+   const auto* model = ResolveModel(start.model);
+-  const bool tracks_history = model && (model->context_limits.context_window || model->context_limits.max_input_tokens);
+-  for (auto it = session.messages.begin(); it != boundary; ++it) {
+-    const auto& message = *it;
++  const bool tracks_history = model != nullptr;
++  const auto eligible = [&](const Message& message) {
+     if (message.ref.session != summary.id || message.state != MessageState::Complete ||
+-        (message.author != MessageAuthor::User && message.author != MessageAuthor::Agent)) continue;
+-    if (message.run && runs.at(*message.run).view.parent) continue;
+-    if (message.run && (message.author == MessageAuthor::User || message.author == MessageAuthor::Collaboration)) {
+-      const auto& steers = runs.at(*message.run).view.steering;
+-      if (std::ranges::any_of(steers, [&](const auto& steer) {
+-            return steer.message == message.ref.message && steer.state != SteerState::Applied;
+-          })) continue;
++        (message.author != MessageAuthor::User && message.author != MessageAuthor::Agent)) return false;
++    if (message.run) {
++      const auto owner = runs.find(*message.run);
++      if (owner == runs.end() || owner->second.view.parent) return false;
++      if (message.author == MessageAuthor::User || message.author == MessageAuthor::Collaboration) {
++        const auto& steers = owner->second.view.steering;
++        if (std::ranges::any_of(steers, [&](const auto& steer) {
++              return steer.message == message.ref.message && steer.state != SteerState::Applied;
++            })) return false;
++      }
+     }
++    return true;
++  };
++  std::vector<MessageRef> compacted;
++  std::string summary_text;
++  if (!session.compaction.summarized.empty() && !session.compaction.summary.empty()) {
++    std::size_t matched = 0;
++    for (auto it = session.messages.begin(); it != boundary && matched < session.compaction.summarized.size(); ++it) {
++      if (!eligible(*it)) continue;
++      if (std::ranges::none_of(it->blocks, [](const ContentBlock& block) { return std::holds_alternative<TextBlock>(block.body); }))
++        continue;
++      if (it->ref != session.compaction.summarized[matched]) { matched = 0; break; }
++      ++matched;
++    }
++    if (matched == session.compaction.summarized.size()) {
++      compacted = session.compaction.summarized;
++      summary_text = session.compaction.summary;
++    }
++  }
++  if (!summary_text.empty()) {
++    items.push_back(ModelContent{ModelContent::Role::Context, "Summary of earlier conversation:\n" + summary_text});
++    history.summarized = compacted;
++    history.summary = summary_text;
++    history.edited = true;
++  }
++  for (auto it = session.messages.begin(); it != boundary; ++it) {
++    const auto& message = *it;
++    if (!eligible(message)) continue;
++    if (std::ranges::find(compacted, message.ref) != compacted.end()) continue;
+     const auto before = items.size();
+     for (const auto& block : message.blocks) {
+       if (const auto* text = std::get_if<TextBlock>(&block.body)) {
+--- a/src/run.cpp
++++ b/src/run.cpp
+@@ -1410,4 +1410,141 @@
+   }
+ }
+ 
++Async<CommandReceipt> RuntimeState::Compact(std::shared_ptr<RuntimeState> self, SessionId id, PrincipalId user,
++                                           CommandId command, UserRunOptions start) {
++  using Result = AgentResult<CommandReceipt>;
++  auto access = co_await self->WithSession(id, user, Capability::SubmitInput);
++  if (!access.Succeeded()) co_return Result::Failure(access.Error());
++  CommandInput key{.operation = Operation::Compact, .session = id, .start = start};
++  auto previous = co_await self->Find(user, command, key);
++  if (!previous.Succeeded()) co_return Result::Failure(previous.Error());
++  if (previous.Value()) co_return co_await self->ReplayReceipt(self->ReceiptFor<std::monostate>(user, command));
++  auto& session = self->sessions.at(id);
++  if (session.summary.lifecycle != SessionLifecycle::Open)
++    co_return Fail<CommandReceipt>(ErrorCode::InvalidState, "Session is not open");
++  if (session.summary.active_run || session.consuming || session.summary.queued_inputs)
++    co_return Fail<CommandReceipt>(ErrorCode::Busy, "Finish active or queued work before compacting context");
++  auto binding = co_await self->ResolveStart(session, user, start);
++  if (!binding.Succeeded()) co_return Result::Failure(binding.Error());
++  auto permit = self->Request(user, Capability::SendToModel, &session);
++  permit.run_configuration = binding.Value();
++  permit.recipient_model = binding.Value().model.id;
++  auto allowed = co_await self->Require(std::move(permit));
++  if (!allowed.Succeeded()) co_return Result::Failure(allowed.Error());
++  const auto* model = self->ResolveModel(binding.Value().model);
++  if (!model) co_return Fail<CommandReceipt>(ErrorCode::Conflict, "Model registration changed");
++
++  struct Entry {
++    MessageRef ref;
++    std::vector<ModelItem> items;
++  };
++  std::vector<Entry> entries;
++  for (const auto& message : session.messages) {
++    if (message.ref.session != id || message.state != MessageState::Complete ||
++        (message.author != MessageAuthor::User && message.author != MessageAuthor::Agent)) continue;
++    if (message.run) {
++      const auto owner = self->runs.find(*message.run);
++      if (owner == self->runs.end() || owner->second.view.parent) continue;
++      if (message.author == MessageAuthor::User || message.author == MessageAuthor::Collaboration) {
++        const auto& steers = owner->second.view.steering;
++        if (std::ranges::any_of(steers, [&](const auto& steer) {
++              return steer.message == message.ref.message && steer.state != SteerState::Applied;
++            })) continue;
++      }
++    }
++    std::vector<ModelItem> content;
++    for (const auto& block : message.blocks) {
++      if (const auto* text = std::get_if<TextBlock>(&block.body)) {
++        content.push_back(ModelContent{message.author == MessageAuthor::User || message.author == MessageAuthor::Collaboration
++            ? ModelContent::Role::User : ModelContent::Role::Assistant, text->text});
++      }
++    }
++    if (!content.empty()) entries.push_back({message.ref, std::move(content)});
++  }
++  std::string rolling;
++  std::vector<MessageRef> summarized;
++  std::size_t begin = 0;
++  if (!session.compaction.summary.empty() && !session.compaction.summarized.empty() &&
++      entries.size() >= session.compaction.summarized.size()) {
++    bool prefix = true;
++    for (std::size_t i = 0; i < session.compaction.summarized.size(); ++i) {
++      if (entries[i].ref != session.compaction.summarized[i]) { prefix = false; break; }
++    }
++    if (prefix) {
++      rolling = session.compaction.summary;
++      summarized = session.compaction.summarized;
++      begin = summarized.size();
++    }
++  }
++  if (begin >= entries.size())
++    co_return Fail<CommandReceipt>(ErrorCode::InvalidState, "There is no new conversation content to compact");
++
++  const auto max_output = model->context_limits.max_output_tokens;
++  const auto summary_tokens = max_output && *max_output ? std::min<std::uint64_t>(512, *max_output) : std::uint64_t{512};
++  const auto instruction = SummaryInstruction(summary_tokens);
++  const auto hint = SummaryHint("Update the context summary for future turns.");
++  const bool limited = model->context_limits.context_window || model->context_limits.max_input_tokens;
++  const auto input_limit = limited ? ModelInputLimit(model->context_limits, summary_tokens + 128) : std::uint64_t{8192};
++  const auto base_tokens = EstimateTokens(instruction) + EstimateTokens(hint) + 64;
++
++  while (begin < entries.size()) {
++    const auto summary_overhead = rolling.empty() ? std::uint64_t{0} :
++        EstimateTokens(ModelItem{ModelContent{ModelContent::Role::Context, "Existing summary of earlier conversation:\n" + rolling}}) + 16;
++    const auto fixed = base_tokens + summary_overhead + summary_tokens;
++    const auto chunk_budget = input_limit > fixed ? input_limit - fixed : std::uint64_t{2048};
++    std::vector<ModelItem> chunk;
++    std::uint64_t chunk_tokens = 0;
++    while (begin < entries.size()) {
++      std::uint64_t cost = 0;
++      for (const auto& item : entries[begin].items) cost += EstimateTokens(item);
++      if (!chunk.empty() && chunk_tokens + cost > chunk_budget) break;
++      for (auto& item : entries[begin].items) chunk.push_back(std::move(item));
++      chunk_tokens += cost;
++      summarized.push_back(entries[begin].ref);
++      ++begin;
++      if (chunk_tokens >= chunk_budget) break;
++    }
++    RunExecution temporary;
++    temporary.view.id = RunId{MakeId()};
++    temporary.view.session = id;
++    temporary.view.agent = session.summary.agent;
++    temporary.view.model = model->ref;
++    temporary.view.state = RunState::Running;
++    temporary.view.usage = Usage{};
++    temporary.principal = user;
++    temporary.model_boundary = true;
++    ModelTurnRequest request{.turn = {MakeId()}, .run = temporary.view.id, .provider = model->ref,
++        .allow_server_state = false, .instructions = instruction, .items = {},
++        .deadline = {}, .stop = temporary.stop.get_token()};
++    request.items.push_back(hint);
++    if (!rolling.empty()) request.items.push_back(
++        ModelContent{ModelContent::Role::Context, "Existing summary of earlier conversation:\n" + rolling});
++    for (auto& item : chunk) request.items.push_back(std::move(item));
++    auto response = co_await ReadRound(*self, session, temporary, *model, std::move(request),
++                                       self->access_revision, false);
++    if (!response.Succeeded()) co_return Result::Failure(response.Error());
++    auto round = std::move(response).Value();
++    if (!round.calls.empty() || round.structured ||
++        round.text.find_first_not_of(" \t\r\n") == std::string::npos)
++      co_return Fail<CommandReceipt>(ErrorCode::ProtocolError, "The model did not return a usable context summary");
++    rolling = std::move(round.text);
++  }
++
++  session.compaction.messages.clear();
++  session.compaction.summarized = std::move(summarized);
++  session.compaction.summary = std::move(rolling);
++  session.compaction.edited = true;
++  ++session.sequence;
++  self->Accept(user, command, std::move(key), session, std::monostate{});
++  co_return co_await self->SaveReceipt<std::monostate>(session, user, command);
++}
++
+ } // namespace huxerui::agentkit::detail
++
++namespace huxerui::agentkit {
++
++Async<CommandReceipt> Conversation::CompactAsync(CommandId command, UserRunOptions start) {
++  return detail::RuntimeState::Compact(state_, id_, principal_, std::move(command), std::move(start));
++}
++
++} // namespace huxerui::agentkit
+--- a/src/persistence.cpp
++++ b/src/persistence.cpp
+@@ -379,8 +379,8 @@
+ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(StoredGoal, view, owner, enabled_at, definitions, retired, verification)
+ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ForkBranchBinding, review, candidate, run, budget, started, isolated)
+ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SessionData, summary, retention, origin, sequence, messages,
+-    runs, tools, interactions, queue, queue_owners, replies, artifacts, collaboration, current_goal, goals, fork_branch,
+-    event_sequence)
++    runs, tools, interactions, queue, queue_owners, replies, artifacts, collaboration, current_goal, goals, compaction,
++    fork_branch, event_sequence)
+ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(StoredSession, data, runs, commands)
+ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(StoredArtifactDirectory, ref, type, available)
+ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(StoredSessionDirectory, summary, origin, recover, commands, artifacts, messages,

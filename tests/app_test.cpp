@@ -125,7 +125,7 @@ void EchoTest(bool retry) {
   auto hello = chat.Find(UiSelector::Text("hello"));
   auto echo = chat.Find(UiSelector::Text("Echo: hello"));
   ui.PumpUntil([&] { return echo.Count() == 1 && hello.Count() == 1; });
-  ui.Find(UiSelector::Text("New chat")).Tap();
+  ui.Find(UiSelector::Key("sidebar-new-standalone-chat")).Tap();
   ui.PumpUntil([&] { return f.state->active.Get() != id && ui.Find(UiSelector::Key("composer")).Exists() &&
       !ui.Find(UiSelector::Text("Echo: hello")).Exists(); });
   Check(f.attempts == (retry ? 2 : 1), "duplicate startup");
@@ -180,6 +180,97 @@ void CompactStopTest() {
   f.Close();
 }
 
+void CommandsTest() {
+  auto script = std::make_shared<test::Script>();
+  script->echo = ariamist::EchoModel().provider;
+  Fixture f(false, script);
+  auto& ui = f.ui;
+  auto idle = [&] {
+    auto chat = f.state->conversation.Get();
+    auto snapshot = chat ? chat->Snapshot() : nullptr;
+    return snapshot && !snapshot->summary.active_run && snapshot->summary.queued_inputs == 0;
+  };
+  auto editor = ui.Find(UiSelector::Key("composer"));
+  f.Wait([&] { return editor.Exists(); });
+  editor.Tap();
+  editor.ReplaceText("/");
+  f.Wait([&] {
+    return ui.Find(UiSelector::Key("slash-command-menu")).Exists() &&
+        ui.Find(UiSelector::Key("slash-command-new")).Exists() &&
+        ui.Find(UiSelector::Key("slash-command-compact")).Exists() &&
+        ui.Find(UiSelector::Key("slash-command-goal")).Exists() &&
+        ui.Find(UiSelector::Key("slash-command-settings")).Exists();
+  });
+  const auto menu = ui.Find(UiSelector::Key("slash-command-menu")).One();
+  const auto composer = ui.Find(UiSelector::Key("agent-chat-composer")).One();
+  Check(menu.bounds.y + menu.bounds.height <= composer.bounds.y + 0.5F, "command menu overlaps composer");
+  Check(composer.bounds.height < 180.0F, "composer bubble stretched by header");
+  editor.ReplaceText("/co");
+  f.Wait([&] {
+    return ui.Find(UiSelector::Key("slash-command-compact")).Exists() &&
+        !ui.Find(UiSelector::Key("slash-command-new")).Exists();
+  });
+  editor.ReplaceText("/bogus");
+  ui.PressKey(Key::Enter);
+  f.Wait([&] { return ui.Find(UiSelector::Key("slash-command-error")).Exists(); });
+  Check(script->observed.empty(), "unknown command was sent");
+
+  editor.ReplaceText("hello");
+  ui.PressKey(Key::Enter);
+  f.Wait([&] { return ui.Find(UiSelector::Text("Echo: hello")).Exists() && idle(); });
+  Check(script->observed.size() == 1, "normal message not sent");
+
+  editor.ReplaceText("/co");
+  ui.PressKey(Key::Enter);
+  f.Wait([&] { return !f.state->busy && script->observed.size() == 2 && idle(); });
+  editor.ReplaceText("after");
+  ui.PressKey(Key::Enter);
+  f.Wait([&] { return ui.Find(UiSelector::Text("Echo: after")).Exists() && idle(); });
+  Check(script->observed.size() == 3, "post-compact message not sent");
+  bool compacted = false, kept_old = false;
+  for (const auto& item : script->observed.back().items) {
+    if (const auto* content = std::get_if<kit::ModelContent>(&item)) {
+      if (const auto* text = std::get_if<std::string>(&content->body)) {
+        if (content->role == kit::ModelContent::Role::Context &&
+            text->find("Summary of earlier conversation:") != std::string::npos) compacted = true;
+        if (*text == "hello" || *text == "Echo: hello") kept_old = true;
+      }
+    }
+  }
+  Check(compacted && !kept_old, "compaction summary not applied to next turn");
+
+  editor.ReplaceText("/goal finish task");
+  ui.PressKey(Key::Enter);
+  f.Wait([&] {
+    auto chat = f.state->conversation.Get();
+    auto snapshot = chat ? chat->Snapshot() : nullptr;
+    return !f.state->busy && script->observed.size() >= 4 && snapshot && !snapshot->summary.active_run;
+  });
+  bool goal = false;
+  for (const auto& item : script->observed.back().items) {
+    if (const auto* content = std::get_if<kit::ModelContent>(&item)) {
+      const auto* text = std::get_if<std::string>(&content->body);
+      if (text && content->role == kit::ModelContent::Role::Context && text->find("finish task") != std::string::npos)
+        goal = true;
+    }
+  }
+  Check(goal, "goal context not sent");
+
+  const auto previous = f.state->active.Get();
+  editor.ReplaceText("/new");
+  ui.PressKey(Key::Enter);
+  f.Wait([&] { return f.state->active.Get() != previous && ui.Find(UiSelector::Key("composer")).Exists(); });
+  Check(script->observed.size() == 4, "new command sent a message");
+
+  editor = ui.Find(UiSelector::Key("composer"));
+  editor.Tap();
+  editor.ReplaceText("/settings");
+  ui.PressKey(Key::Enter);
+  f.Wait([&] { return ui.Find(UiSelector::Key("settings-page")).Exists(); });
+  Check(script->observed.size() == 4, "settings command sent a message");
+  f.Close();
+}
+
 void RetryInputTest(const char* path, bool reopen) {
   auto script = std::make_shared<test::Script>();
   script->reject_first = 2;
@@ -211,7 +302,7 @@ void RecoveryTest(std::string_view mode, const char* path) {
   Fixture f(false, script, path);
   f.Wait([&] { return f.state->phase.Get() == ariamist::Phase::Ready; });
   f.state->SetPreference("language", "zh");
-  f.Wait([&] { return !f.state->busy && f.ui.Find(UiSelector::Text("新建对话")).Exists(); });
+  f.Wait([&] { return !f.state->busy && f.ui.Find(UiSelector::Text("设置")).Exists(); });
   f.Send("recover");
   auto retry = f.ui.Find(UiSelector::Key("agent-chat-retry"));
   f.Wait([&] { return retry.Exists() && f.ui.Find(UiSelector::Text(advice)).Exists(); });
@@ -336,12 +427,16 @@ void LocaleTest(std::string_view mode, const char* path) {
   if (mode == "locale") {
     f.Wait([&] { return text("Settings").Exists(); });
     text("Settings").Tap();
-    f.Wait([&] { return key("lang-zh").Exists(); });
+    f.Wait([&] { return key("setting-language").Exists(); });
     ui.Pump(std::chrono::milliseconds(350));
 #if ARIAMIST_DESKTOP
+    key("settings-nav-about").Tap();
+    f.Wait([&] { return key("update-action").Exists(); });
     Check(key("update-action").One().enabled && text("Check for updates").Exists(), "missing desktop updater");
     Check(text("Ariamist " ARIAMIST_VERSION).Exists(), "wrong app version");
 #endif
+    key("settings-nav-mcp").Tap();
+    f.Wait([&] { return key("mcp-settings").Exists(); });
     key("mcp-settings").Tap();
     f.Wait([&] { return key("mcp-url").Exists(); });
     ui.Pump(std::chrono::milliseconds(400));
@@ -355,16 +450,23 @@ void LocaleTest(std::string_view mode, const char* path) {
     key("mcp-close").Tap();
     f.Wait([&] { return !key("mcp-url").Exists(); });
     ui.Pump(std::chrono::milliseconds(400));
+    key("settings-nav-general").Tap();
+    f.Wait([&] { return key("setting-language").Exists(); });
+    key("setting-language").Tap();
+    f.Wait([&] { return key("lang-zh").Exists(); });
     key("lang-zh").Tap();
     f.Wait([&] { return !state->busy && state->Preference("language") == "zh"; });
     f.Wait([&] { return text("完成").Exists(); });
+    f.Wait([&] { return !key("lang-en").Exists(); });
 #if ARIAMIST_DESKTOP
-    Check(text("MCP 服务").Exists(), "MCP settings did not switch language");
-    Check(text("检查更新").Exists(), "update action did not switch language");
+    key("settings-nav-mcp").Tap();
+    f.Wait([&] { return text("管理 MCP 服务").Exists(); });
+    key("settings-nav-about").Tap();
+    f.Wait([&] { return text("检查更新").Exists(); });
 #endif
     text("完成").Tap();
     ui.Pump(std::chrono::milliseconds(400));
-    f.Wait([&] { return text("新建对话").Exists() && text("设置").Count() == 1; });
+    f.Wait([&] { return text("对话").Exists() && text("设置").Count() == 1; });
     key("toggle-sidebar").Tap();
     f.Wait([&] { return !state->busy && !text("设置").Exists(); });
     state->SetPreference("appearance", "dark");
@@ -372,10 +474,10 @@ void LocaleTest(std::string_view mode, const char* path) {
   } else {
     Check(state->Preference("language") == "zh" && state->Preference("sidebar") == "hidden" &&
           state->Preference("appearance") == "dark", "lost locale or appearance settings");
-    f.Wait([&] { return text("新建对话").Exists() && key("composer").Exists(); });
+    f.Wait([&] { return text("新对话").Exists() && key("composer").Exists(); });
     ui.SetWindowMetrics({.viewport = {480, 600}});
     ui.Pump();
-    Check(text("新建对话").One().in_viewport && key("composer").One().in_viewport, "compact view clipped");
+    Check(text("新对话").One().in_viewport && key("composer").One().in_viewport, "compact view clipped");
     key("toggle-sidebar").Tap();
     f.Wait([&] { return text("设置").Exists(); });
     Check(text("设置").One().in_viewport, "compact settings out of view");
@@ -409,9 +511,9 @@ void LocaleTest(std::string_view mode, const char* path) {
     state->SetPreference("language", "system");
     f.Wait([&] { return !state->busy; });
     ui.UpdateResourceConfiguration({.locale = Locale::FromLanguageTag("zh-CN")});
-    f.Wait([&] { return text("新建对话").Exists(); });
+    f.Wait([&] { return text("新对话").Exists(); });
     ui.UpdateResourceConfiguration({.locale = Locale::FromLanguageTag("en-US")});
-    f.Wait([&] { return text("New chat").Exists(); });
+    f.Wait([&] { return text("New conversation").Exists(); });
     f.Send();
     f.Wait([&] { return text("Echo: hello").Exists(); });
   }
@@ -460,6 +562,13 @@ void ModelTest(std::string_view mode, const char* path) {
     f.ui.Pump(std::chrono::milliseconds(400));
     name.Tap();
     name.ReplaceText("model-a");
+    auto effort_select = f.ui.Find(UiSelector::Key("model-reasoning-effort"));
+    f.Wait([&] { return effort_select.Exists() && effort_select.One().in_viewport; });
+    effort_select.Tap();
+    auto high = f.ui.Find(UiSelector::Key("effort-high"));
+    f.Wait([&] { return high.Exists() && high.One().in_viewport; });
+    high.Tap();
+    f.Wait([&] { return high.Count() == 1 && effort_select.Find(UiSelector::Text("High")).Exists(); });
     auto secret = f.ui.Find(UiSelector::Key("model-secret"));
     secret.Tap();
     const std::string key = std::getenv("ARIAMIST_TEST_TOKEN");
@@ -470,14 +579,17 @@ void ModelTest(std::string_view mode, const char* path) {
     f.Wait([&] { return !state->busy && state->Models().size() == 2; });
     Check(state->notice.Get() == ariamist::ModelNotice::MemoryOnly, "missing memory-only notice");
     auto edited = state->Models().back();
-    Check(edited.ref.version == 1 && edited.endpoint.model == "model-a", "invalid initial model");
+    Check(edited.ref.version == 1 && edited.endpoint.model == "model-a" && edited.reasoning_effort == "high",
+          "invalid initial model or reasoning effort");
     state->SelectModel(edited.ref.id, false);
     f.Wait([&] { return !state->busy && state->next->model == edited.ref; });
     Check(state->side_chat_needs_restart, "missing side chat restart notice");
     edited.endpoint.model = "model-b";
+    edited.reasoning_effort = "low";
     state->SaveModel(edited, key);
     f.Wait([&] { return !state->busy && state->next->model->version == 2; });
-    Check(state->Describe(edited.ref) == "model-a · v1", "old version discarded");
+    Check(state->Describe(edited.ref) == "model-a · v1" && state->Models().back().reasoning_effort == "low",
+          "old version discarded or reasoning effort lost");
     state->SetPreference("appearance", "light");
     f.Wait([&] { return !state->busy && state->Preference("appearance") == "light"; });
     state->SelectModel({"ariamist.echo"}, true);
@@ -489,6 +601,40 @@ void ModelTest(std::string_view mode, const char* path) {
     f.Wait([&] { return !state->busy && state->model_label.Get() == "model-b · v2"; });
     Check(!state->side_chat_needs_restart, "missing selection assistant after restart");
     Check(state->Describe({state->next->model->id, 1}) == "model-a · v1", "lost historical version");
+    Check(state->Models().back().reasoning_effort == "low", "lost persisted reasoning effort");
+    const auto user_model_id = state->Models().back().ref.id.value;
+    f.ui.Find(UiSelector::Text("Settings")).Tap();
+    auto models_nav = f.ui.Find(UiSelector::Key("settings-nav-models"));
+    f.Wait([&] { return models_nav.Exists() && models_nav.One().in_viewport; });
+    models_nav.Tap();
+    auto actions = f.ui.Find(UiSelector::Key("model-actions-" + user_model_id));
+    f.Wait([&] { return actions.Exists(); });
+    Check(f.ui.Find(UiSelector::Text("Low")).Exists(), "model row missing effort badge");
+    actions.Tap();
+    auto edit_item = f.ui.Find(UiSelector::AllOf(UiSelector::Text("Edit"), UiSelector::Enabled(true)));
+    f.Wait([&] { return edit_item.Exists(); });
+    edit_item.Tap();
+    auto reopened_effort = f.ui.Find(UiSelector::Key("model-reasoning-effort"));
+    f.Wait([&] { return reopened_effort.Exists() && reopened_effort.Find(UiSelector::Text("Low")).Exists(); });
+    f.ui.Find(UiSelector::Text("Close")).Tap();
+    f.Wait([&] { return !reopened_effort.Exists(); });
+    f.ui.Find(UiSelector::Text("Done")).Tap();
+    f.Wait([&] { return !f.ui.Find(UiSelector::Key("settings-page")).Exists(); });
+    const auto before_quick_effort = state->Models().back();
+    auto picker = f.ui.Find(UiSelector::Key("model-picker"));
+    f.Wait([&] { return picker.Exists(); });
+    picker.Tap();
+    auto effort_menu = f.ui.Find(UiSelector::Text("Reasoning effort"));
+    f.Wait([&] { return effort_menu.Exists(); });
+    effort_menu.Tap();
+    auto quick_high = f.ui.Find(UiSelector::AllOf(UiSelector::Text("High"), UiSelector::Enabled(true)));
+    f.Wait([&] { return quick_high.Count() == 1; });
+    quick_high.Tap();
+    f.Wait([&] { return !state->busy && state->Models().back().ref.version == before_quick_effort.ref.version + 1; });
+    Check(state->Models().back().reasoning_effort == "high" &&
+          state->Models().back().credential_ref == before_quick_effort.credential_ref &&
+          state->next->model == state->Models().back().ref,
+          "composer effort changed credentials or selection");
     auto enter = f.ui.Find(UiSelector::Key("enter-key"));
     f.Wait([&] { return enter.Exists(); });
     auto ref = *state->next->model;
@@ -786,6 +932,7 @@ int main(int argc, char** argv) {
     if (argc == 3 && (name == "store" || name == "interrupt")) StoreTest(argv[2], name == "interrupt");
     else if (name == "switch") SwitchTest();
     else if (name == "compact-stop") CompactStopTest();
+    else if (name == "commands") CommandsTest();
     else if (name == "delete-dialog") DeleteDialogTest();
     else if (argc == 3 && (name == "locale" || name == "localized")) LocaleTest(name, argv[2]);
     else if (name == "pagination") PaginationTest();

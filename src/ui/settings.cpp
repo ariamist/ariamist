@@ -1,11 +1,14 @@
 #include <app_resources.h>
 #include <algorithm>
+#include "ui/design.h"
 #include "ui/workspace.h"
 
 #if ARIAMIST_USE_MODULES
 import ariamist.agent;
+import ariamist.mcp;
 #else
 #include "agent/runtime.h"
+#include "mcp/catalog.h"
 #endif
 
 namespace ariamist {
@@ -56,19 +59,23 @@ View ModelFeedback() {
   const auto state = UseService<AgentAppState>();
   switch (state->notice.Get()) {
     case ModelNotice::None: return View{};
-    case ModelNotice::Saved: return Text(app::strings::model_saved);
-    case ModelNotice::MemoryOnly: return Text(app::strings::memory_only);
-    case ModelNotice::Testing: return Text(app::strings::testing);
-    case ModelNotice::Cancelled: return Text(app::strings::test_cancelled);
+    case ModelNotice::Saved: return StatusBanner(BannerTone::Success, app::strings::model_saved);
+    case ModelNotice::MemoryOnly: return StatusBanner(BannerTone::Warning, app::strings::memory_only);
+    case ModelNotice::Testing:
+      return StatusBannerView(BannerTone::Info, Row {
+        ProgressCircle().With(Frame{.width = 12.0F, .height = 12.0F}),
+        Text(app::strings::testing, TextRole::Label),
+      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)));
+    case ModelNotice::Cancelled: return StatusBanner(BannerTone::Info, app::strings::test_cancelled);
     case ModelNotice::Failed:
-      return Text(ConnectionError(state->test_error)).With(Foreground(UseTheme().colors.error));
+      return StatusBanner(BannerTone::Error, ConnectionError(state->test_error));
     case ModelNotice::Connected: {
       const auto& caps = state->tested_capabilities;
       auto summary = UseString(app::strings::connected);
       if (caps.image_input) summary += " · " + UseString(app::strings::images_cap);
       if (caps.file_input) summary += " · " + UseString(app::strings::files_cap);
       if (caps.structured_output) summary += " · " + UseString(app::strings::structured_cap);
-      return Text(summary);
+      return StatusBanner(BannerTone::Success, std::move(summary));
     }
   }
   return View{};
@@ -92,19 +99,33 @@ const Protocol protocols[] = {
     {"Gemini Interactions", "google", "interactions"},
 };
 
+struct EffortChoice {
+  std::string value;
+  std::string label;
+};
+
+// Reasoning effort names stay in their original English form in every locale.
+const EffortChoice reasoning_efforts[] = {
+    {"", "Default (provider)"},
+    {"none", "Off / Minimal"},
+    {"low", "Low"},
+    {"medium", "Medium"},
+    {"high", "High"},
+};
+
+std::string EffortText(const std::string& effort) {
+  if (effort == "none") return "Off / Minimal";
+  if (effort == "low") return "Low";
+  if (effort == "medium") return "Medium";
+  if (effort == "high") return "High";
+  return "Default (provider)";
+}
+
 } // namespace
 
 [[huxerui::composable]]
 View SettingsPanel(std::vector<View> fields, View actions) {
-  const auto size = UseWindow().ClientSize();
-  const auto max_height = std::clamp(size.height - 156.0F, 80.0F, 520.0F);
-  return Column {
-    ScrollView {
-      Column(std::move(fields)).With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch)),
-    }.With(Frame{.max_height = max_height}, ScrollBar()),
-    std::move(actions),
-  }.With(Padding(20.0F), Spacing(12.0F), Frame{.width = 360.0F}, CrossAlign(CrossAxisAlignment::Stretch),
-         Background(UseTheme().colors.surface), CornerRadius(14.0F));
+  return DialogFrame(DialogSize::Standard, std::move(fields), std::move(actions));
 }
 
 namespace {
@@ -112,14 +133,16 @@ namespace {
 [[huxerui::composable]]
 View ModelDialog(DialogContext dialog, ModelVersion input) {
   auto state = UseService<AgentAppState>();
-  auto menu = UseMenu();
-  auto anchor = UseViewHandle();
   int index = 0;
   for (int i = 0; i < std::size(protocols); ++i) {
     if (protocols[i].provider == input.endpoint.provider && protocols[i].protocol == input.endpoint.protocol) index = i;
   }
   auto selected = UseState(index);
   auto images = UseState(input.image_input);
+  auto effort = UseState(input.reasoning_effort);
+  std::size_t effort_index = 0;
+  for (std::size_t i = 0; i < std::size(reasoning_efforts); ++i)
+    if (reasoning_efforts[i].value == effort.Get()) effort_index = i;
   const auto& protocol = protocols[selected.Get()].protocol;
   const bool supports_images = protocol == "chat-completions" || protocol == "generate-content" ||
                                protocol == "interactions";
@@ -128,7 +151,8 @@ View ModelDialog(DialogContext dialog, ModelVersion input) {
   auto token = UseState(TextEditingValue{});
   auto submit = [=](bool test) {
     const auto& type = protocols[selected.Get()];
-    ModelVersion model{input.ref, {type.provider, name->text, type.protocol, url->text}, "", supports_images && images.Get()};
+    ModelVersion model{input.ref, {type.provider, name->text, type.protocol, url->text}, "",
+                       supports_images && images.Get(), effort.Get()};
     if (test) {
       state->TestConnection(std::move(model), token->text);
       return;
@@ -138,27 +162,46 @@ View ModelDialog(DialogContext dialog, ModelVersion input) {
   };
   const bool valid = !state->busy && !token->text.empty() && !name->text.empty() && !url->text.empty();
   Lifecycle([state] { return [state] { state->CancelTest(); }; });
-  return SettingsPanel({
-    Text(input.ref.id.value.empty() ? app::strings::add_model : app::strings::edit_model, TextRole::Title),
-    Chip(protocols[selected.Get()].label).With(anchor).OnClick([menu, anchor, selected, images] {
-      std::vector<MenuEntry> entries;
-      for (int i = 0; i < std::size(protocols); ++i)
-        entries.emplace_back(MenuItem(protocols[i].label, [selected, i, images] { if (selected.Get() != i) images = false; selected = i; }).Checked(selected == i));
-      menu.Show(anchor, std::move(entries));
-    }),
-    TextField(url).Label(app::strings::base_url).OnChanged([url](const TextEditingValue& value) { url = value; }).Key("model-url"),
-    TextField(name).Label(app::strings::model).OnChanged([name](const TextEditingValue& value) { name = value; }).Key("model-name"),
-    TextField(token).Label(app::strings::api_key).Secure().OnChanged([token](const TextEditingValue& value) { token = value; })
-        .Key("model-secret"),
-    supports_images ? Chip(app::strings::image_capability, images.Get())
-        .OnChanged([images](bool on) { images = on; }).Key("model-images") : View{},
-    state->testing ? Chip(app::strings::cancel_test).OnClick([state] { state->CancelTest(); })
-                   : Chip(app::strings::test_connection).OnClick([submit] { submit(true); }).With(Enabled{valid}).Key("probe"),
-    state->error->has_value() ? Text(HostError(state->error->value())).With(Foreground(UseTheme().colors.error)) : View{},
+  return DialogFrame(DialogSize::Standard, {
+    DialogHeader(input.ref.id.value.empty() ? app::strings::add_model : app::strings::edit_model),
+    Column {
+      Text(app::strings::model_protocol, TextRole::Label)
+          .With(Foreground(UseTheme().colors.on_surface_variant)),
+      Select(protocols, static_cast<std::size_t>(selected.Get()), [](const Protocol& item) {
+        return Text(item.label).Key(item.provider + "-" + item.protocol);
+      }).OnChanged([selected, images](std::size_t next) {
+        const int idx = static_cast<int>(next);
+        if (selected.Get() != idx) images = false;
+        selected = idx;
+      }),
+    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    TextField(url).Variant(TextFieldVariant::Outlined).Label(app::strings::base_url)
+        .OnChanged([url](const TextEditingValue& value) { url = value; }).Key("model-url"),
+    TextField(name).Variant(TextFieldVariant::Outlined).Label(app::strings::model)
+        .OnChanged([name](const TextEditingValue& value) { name = value; }).Key("model-name"),
+    Column {
+      Text("Reasoning effort", TextRole::Label)
+          .With(Foreground(UseTheme().colors.on_surface_variant)),
+      Select(reasoning_efforts, effort_index, [](const EffortChoice& item) {
+        return Text(item.label).Key(std::string("effort-") + (item.value.empty() ? "default" : item.value));
+      }).OnChanged([effort](std::size_t index) {
+        effort = reasoning_efforts[index].value;
+      }).Key("model-reasoning-effort"),
+    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    TextField(token).Variant(TextFieldVariant::Outlined).Label(app::strings::api_key).Secure()
+        .OnChanged([token](const TextEditingValue& value) { token = value; }).Key("model-secret"),
+    supports_images ? SectionCard({
+      SettingRow(app::strings::image_capability, Switch(images.Get()).OnChanged([images](bool on) {
+        images = on;
+      }).Key("model-images")),
+    }, 8.0F, 0.0F) : View{},
+    state->error->has_value() ? StatusBanner(BannerTone::Error, HostError(state->error->value())) : View{},
     ModelFeedback(),
   }, Row {
+    state->testing ? SecondaryButton(app::strings::cancel_test, [state] { state->CancelTest(); })
+                   : SecondaryButton(app::strings::test_connection, [submit] { submit(true); }, valid, "probe"),
     Spacer(),
-    Chip(app::strings::close).OnClick([dialog] { dialog.Dismiss(); }),
+    SecondaryButton(app::strings::close, [dialog] { dialog.Dismiss(); }),
     Button(app::strings::save).OnClick([submit] { submit(false); }).With(Enabled{valid}),
   }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
@@ -172,26 +215,43 @@ View ModelRow(ModelVersion model) {
   auto id = model.ref.id;
   auto label = model.ref.id.value == "ariamist.echo" ? UseString(app::strings::local_echo) : state->Describe(model.ref);
   const bool disabled = state->Disabled(id);
+  const bool active = state->Preference("default_model") == id.value;
+  const auto& theme = UseTheme();
   return Row {
-    Chip(disabled ? StringVariant::Format(app::strings::disabled_model, label) : StringVariant(label), state->Preference("default_model") == id.value)
-        .OnChanged([state, id](bool) { state->SelectModel(id, false); }).With(Grow(), Enabled{!disabled && !state->busy}),
-    id.value.starts_with("user-") ? Chip("…").With(anchor).OnClick([=] {
-      std::vector<MenuEntry> items;
-      if (!disabled) items.emplace_back(MenuItem(app::strings::edit, [state, dialogs, model] {
-        state->notice = ModelNotice::None;
-        state->error = std::nullopt;
-        dialogs.Show([model](DialogContext context) { return ModelDialog(context, model); });
-      }));
-      items.emplace_back(MenuItem(disabled ? app::strings::enable : app::strings::disable, [state, id, disabled] {
-        state->SetModelEnabled(id, disabled);
-      }));
-      if (disabled) items.emplace_back(MenuItem(app::strings::delete_action, [dialogs, state, label, id] {
-        dialogs.Show(app::strings::delete_model, StringVariant::Format(app::strings::delete_model_reason, label), app::strings::delete_action,
-                     app::strings::cancel, [state, id] { state->DeleteModel(id); });
-      }));
-      menu.Show(anchor, std::move(items));
-    }).Key("model-actions-" + id.value) : View{},
-  }.With(Spacing(6.0F));
+    Row {
+      Text(disabled ? StringVariant::Format(app::strings::disabled_model, label) : StringVariant(label), TextRole::Label)
+          .LineLimit(1).Overflow(TextOverflow::Ellipsis)
+          .With(Grow(), Foreground(active ? theme.colors.on_primary_container : theme.colors.on_surface)),
+      model.reasoning_effort.empty() ? View{} : Badge(EffortText(model.reasoning_effort), BadgeTone::Neutral),
+      active ? Badge(app::strings::default_model, BadgeTone::Accent) : View{},
+    }.With(Grow(), Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center),
+           Padding(EdgeInsets::Symmetric(8.0F, 6.0F)), Enabled{!disabled && !state->busy})
+        .OnClick([state, id] { state->SelectModel(id, false); }),
+    id.value.starts_with("user-") ? Row {
+      Icon(app::images::ic_more, 13.0F, theme.colors.on_surface_variant),
+    }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
+           Frame{.width = 24.0F, .height = 24.0F}, CornerRadius(12.0F), CircleHover(theme))
+        .OnClick([=] {
+          std::vector<MenuEntry> items;
+          if (!disabled) items.emplace_back(MenuItem(app::strings::edit, [state, dialogs, model] {
+            state->notice = ModelNotice::None;
+            state->error = std::nullopt;
+            dialogs.Show([model](DialogContext context) { return ModelDialog(context, model); });
+          }));
+          items.emplace_back(MenuItem(disabled ? app::strings::enable : app::strings::disable, [state, id, disabled] {
+            state->SetModelEnabled(id, disabled);
+          }));
+          if (disabled) items.emplace_back(MenuItem(app::strings::delete_action, [dialogs, state, label, id] {
+            dialogs.Show(app::strings::delete_model, StringVariant::Format(app::strings::delete_model_reason, label), app::strings::delete_action,
+                         app::strings::cancel, [state, id] { state->DeleteModel(id); });
+          }));
+          menu.Show(anchor, std::move(items));
+        }).Key("model-actions-" + id.value) : View{},
+  }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
+         Padding(EdgeInsets::Symmetric(2.0F, 1.0F)),
+         Background(active ? WithAlpha(theme.colors.primary_container, 0.6F) : theme.colors.surface),
+         Border{.color = active ? WithAlpha(theme.colors.primary, 0.35F) : theme.colors.outline, .width = 1.0F},
+         CornerRadius(theme.shapes.small));
 }
 
 } // namespace
@@ -214,15 +274,16 @@ View CredentialPrompt(bool rejected) {
           context.Dismiss();
         }
       };
-      return SettingsPanel({
-        Text(state->Describe(model->ref), TextRole::Title),
-        Text(model->endpoint.base_url.value_or("")),
-        Text(rejected ? app::strings::rejected_key : app::strings::temporary_key),
-        TextField(key).Label(app::strings::api_key).Secure()
-            .OnChanged([key](const TextEditingValue& value) { key = value; }).OnSubmitted([tasks, apply] { tasks.Post(apply); }).Key("restore-secret"),
+      return DialogFrame(DialogSize::Standard, {
+        DialogHeader(state->Describe(model->ref), model->endpoint.base_url.value_or("")),
+        StatusBanner(rejected ? BannerTone::Error : BannerTone::Warning,
+                     rejected ? app::strings::rejected_key : app::strings::temporary_key),
+        TextField(key).Variant(TextFieldVariant::Outlined).Label(app::strings::api_key).Secure()
+            .OnChanged([key](const TextEditingValue& value) { key = value; })
+            .OnSubmitted([tasks, apply] { tasks.Post(apply); }).Key("restore-secret"),
       }, Row {
         Spacer(),
-        Chip(app::strings::cancel).OnClick([context] { context.Dismiss(); }),
+        SecondaryButton(app::strings::cancel, [context] { context.Dismiss(); }),
         Button(app::strings::use_key).OnClick(apply).With(Enabled{!key->text.empty() && !state->busy}).Key("apply-secret"),
       }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
     });
@@ -255,46 +316,379 @@ View RunFeedback() {
   return View{};
 }
 
+namespace {
+
+enum SettingsSection { kGeneral = 0, kModels = 1, kInstructions = 2, kMcp = 3, kAbout = 4, kPlugins = 5 };
+
+struct ChoiceItem {
+  std::string key;
+  StringResource label;
+  std::string literal;
+};
+
+View ChoiceText(const ChoiceItem& item) {
+  if (!item.literal.empty()) return Text(item.literal).Key(item.key);
+  return Text(item.label).Key(item.key);
+}
+
+[[huxerui::composable]]
+View GeneralSection() {
+  auto state = UseService<AgentAppState>();
+  auto workspace = UseService<Workspace>();
+  const auto theme_pref = state->Preference("theme");
+  const auto appearance = state->Preference("appearance");
+  const auto language = state->Preference("language");
+  const std::vector<ChoiceItem> themes{
+      {"theme-ink", app::strings::theme_ink, ""},
+      {"theme-modern", app::strings::theme_modern, ""},
+  };
+  const std::size_t theme_index = theme_pref == "modern" ? 1 : 0;
+
+  const std::vector<ChoiceItem> appearances{
+      {"appearance-system", app::strings::system, ""},
+      {"appearance-light", app::strings::light, ""},
+      {"appearance-dark", app::strings::dark, ""},
+  };
+  const std::size_t app_index = appearance == "light" ? 1 : appearance == "dark" ? 2 : 0;
+
+  const std::vector<ChoiceItem> languages{
+      {"lang-system", app::strings::system, ""},
+      {"lang-en", app::strings::system, "English"},
+      {"lang-zh", app::strings::system, "中文"},
+  };
+  const std::size_t lang_index = language == "en" ? 1 : language == "zh" ? 2 : 0;
+
+  const bool sidebar_shown = state->Preference("sidebar") != "hidden";
+  const bool right_shown = state->Preference("right_sidebar") == "visible";
+
+  std::vector<View> items{
+    DialogHeader(app::strings::settings_general),
+    SectionCard({
+      SettingRow(app::strings::theme,
+          Select(themes, theme_index, ChoiceText)
+              .OnChanged([state](std::size_t idx) {
+                state->SetPreference("theme", idx == 1 ? "modern" : "ink");
+              }).With(Frame{.width = 176.0F}).Key("setting-theme"),
+          app::strings::settings_theme_desc),
+      Divider(),
+      SettingRow(app::strings::appearance,
+          Select(appearances, app_index, ChoiceText)
+              .OnChanged([state](std::size_t idx) {
+                state->SetPreference("appearance", idx == 1 ? "light" : idx == 2 ? "dark" : "system");
+              }).With(Frame{.width = 176.0F}).Key("setting-appearance"),
+          app::strings::settings_appearance_desc),
+      Divider(),
+      SettingRow(app::strings::language,
+          Select(languages, lang_index, ChoiceText)
+              .OnChanged([state](std::size_t idx) {
+                state->SetPreference("language", idx == 1 ? "en" : idx == 2 ? "zh" : "system");
+              }).With(Frame{.width = 176.0F}).Key("setting-language"),
+          app::strings::settings_language_desc),
+    }, 12.0F, 10.0F),
+    SectionTitle(app::strings::settings_layout_section),
+    SectionCard({
+      SettingRow(app::strings::settings_show_sidebar,
+          Switch(sidebar_shown).OnChanged([state](bool on) {
+            state->SetPreference("sidebar", on ? "visible" : "hidden");
+          }).Key("setting-sidebar")),
+      Divider(),
+      SettingRow(app::strings::settings_show_right,
+          Switch(right_shown).OnChanged([state, workspace](bool on) {
+            state->SetPreference("right_sidebar", on ? "visible" : "hidden");
+            workspace->show_right_sidebar = on;
+          }).Key("setting-right-sidebar")),
+    }, 12.0F, 10.0F),
+  };
+
+#if ARIAMIST_DESKTOP
+  const auto tray = UseApplication().SystemTray();
+  const bool tray_available = tray.IsAvailable();
+  const bool tray_enabled = state->Preference("tray_enabled") != "off";
+  const bool min_to_tray = state->Preference("minimize_to_tray") != "off";
+  const bool close_to_tray = state->Preference("close_action") == "tray";
+  const std::vector<ChoiceItem> close_choices{
+      {"close-quit", app::strings::settings_close_quit, ""},
+      {"close-tray", app::strings::settings_close_tray, ""},
+  };
+  items.push_back(SectionTitle(app::strings::settings_tray_section));
+  items.push_back(SectionCard({
+    Row {
+      Text(app::strings::settings_tray_section, TextRole::Label).With(Grow()),
+      Badge(tray_available ? app::strings::settings_tray_ready : app::strings::settings_tray_unavailable,
+            tray_available ? BadgeTone::Success : BadgeTone::Neutral),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+    Divider(),
+    SettingRow(app::strings::settings_tray_enabled,
+        Switch(tray_enabled).OnChanged([state](bool on) {
+          state->SetPreference("tray_enabled", on ? "on" : "off");
+        }).Key("setting-tray-enabled"),
+        app::strings::settings_tray_desc),
+    Divider(),
+    SettingRow(app::strings::settings_minimize_tray,
+        Switch(min_to_tray).OnChanged([state](bool on) {
+          state->SetPreference("minimize_to_tray", on ? "on" : "off");
+        }).With(Enabled{tray_enabled && tray_available}).Key("setting-minimize-tray"),
+        app::strings::settings_minimize_desc),
+    Divider(),
+    SettingRow(app::strings::settings_close_action,
+        Select(close_choices, close_to_tray ? 1 : 0, ChoiceText)
+            .OnChanged([state](std::size_t idx) {
+              state->SetPreference("close_action", idx == 1 ? "tray" : "quit");
+            }).With(Enabled{tray_enabled && tray_available}, Frame{.width = 176.0F}).Key("setting-close-action"),
+        app::strings::settings_close_desc),
+  }, 12.0F, 10.0F));
+#endif
+  return Column(std::move(items)).With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
+View ModelsSection() {
+  auto state = UseService<AgentAppState>();
+  auto echo = UseString(app::strings::local_echo);
+  std::vector<View> rows;
+  for (const auto& model : state->Models(true)) rows.push_back(ModelRow(model).Key(model.ref.id.value));
+  return Column {
+    DialogHeader(app::strings::default_model),
+    state->error->has_value() ? StatusBanner(BannerTone::Error, HostError(state->error->value())) : View{},
+    rows.empty() ? SectionCard({
+      Text(state->next->model && state->next->model->id.value == "ariamist.echo" ?
+           echo : state->model_label.Get(), TextRole::Label),
+    }) : SectionCard(std::move(rows), 10.0F, 6.0F),
+  }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
+View InstructionsSection() {
+  auto state = UseService<AgentAppState>();
+  auto dialogs = UseDialog();
+  const auto& theme = UseTheme();
+  const auto& rules = state->Projects().rules;
+  return Column {
+    DialogHeader(app::strings::settings_instructions),
+    SectionCard({
+      Row {
+        Text(app::strings::user_rules, TextRole::Label).With(Grow()),
+        Badge(std::to_string(rules.size()) + " / 16384 B",
+              rules.size() > 16384 ? BadgeTone::Danger : BadgeTone::Neutral),
+      }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+      Text(rules.empty() ? StringVariant(app::strings::settings_rules_empty) : StringVariant(rules),
+           TextRole::Label)
+          .LineLimit(6).Overflow(TextOverflow::Ellipsis)
+          .With(Foreground(theme.colors.on_surface_variant)),
+      Row {
+        Spacer(),
+        SecondaryButton(app::strings::settings_edit_rules,
+                        [dialogs] { dialogs.Show([](DialogContext d) { return RuleEditor(d, {}); }); }),
+      },
+    }, 12.0F, 10.0F),
+  }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
+View McpSection() {
+  auto state = UseService<AgentAppState>();
+  auto dialogs = UseDialog();
+  const auto& theme = UseTheme();
+  auto servers = state->McpServers();
+  std::vector<View> card{
+    Row {
+      Text(app::strings::mcp_servers, TextRole::Label).With(Grow()),
+      Badge(StringVariant::Format(app::strings::settings_mcp_count, std::to_string(servers.size())),
+            servers.empty() ? BadgeTone::Neutral : BadgeTone::Accent),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+  };
+  if (servers.empty()) {
+    card.push_back(Text(app::strings::inspector_no_mcp, TextRole::Label)
+        .With(Foreground(theme.colors.on_surface_variant)));
+  } else {
+    for (const auto& server : servers) {
+      auto status = !server.enabled ? app::strings::mcp_off : server.online ? app::strings::mcp_online : app::strings::mcp_offline;
+      const auto tone = !server.enabled ? BadgeTone::Neutral : server.online ? BadgeTone::Success : BadgeTone::Warning;
+      card.push_back(Row {
+        Text(server.address, TextRole::Label).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis).With(Grow()),
+        Badge(status, tone),
+      }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+    }
+  }
+  card.push_back(Row {
+    Spacer(),
+    Button(app::strings::settings_mcp_manage).OnClick([dialogs] { dialogs.Show(McpDialog); }).Key("mcp-settings"),
+  });
+  return Column {
+    DialogHeader(app::strings::mcp_servers),
+    SectionCard(std::move(card), 12.0F, 10.0F),
+  }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
+View AboutSection() {
+  const auto& theme = UseTheme();
+  std::string env = "C++23";
+#if ARIAMIST_USE_MODULES
+  env += " · Modules";
+#else
+  env += " · Headers";
+#endif
+#if ARIAMIST_WEB_STORAGE
+  env += " · IndexedDB";
+#elif ARIAMIST_HAS_SQLITE
+  env += " · SQLite";
+#endif
+#if ARIAMIST_DESKTOP
+  env += " · Desktop";
+#endif
+  return Column {
+    DialogHeader(app::strings::settings_about),
+    SectionCard({
+      Row {
+        Image(app::images::ariamist).Fit(ImageFit::Contain).With(Frame{.width = 36.0F, .height = 36.0F}),
+        Column {
+          Text("Ariamist " ARIAMIST_VERSION, TextRole::Title),
+          Text(app::strings::settings_about_tagline, TextRole::Label)
+              .With(Foreground(theme.colors.on_surface_variant)),
+        }.With(Grow(), Spacing(2.0F)),
+      }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Center)),
+      Divider(),
+      Row {
+        Text(app::strings::settings_environment, TextRole::Label).With(Grow(), Foreground(theme.colors.on_surface_variant)),
+        Badge(env, BadgeTone::Neutral),
+      }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+    }, 12.0F, 10.0F),
+#if ARIAMIST_DESKTOP
+    SectionTitle(app::strings::settings_updates),
+    SectionCard({
+      UpdateSettings(),
+    }, 12.0F, 8.0F),
+#endif
+  }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
+View SettingsSectionBody(int section) {
+  switch (section) {
+    case kModels: return ModelsSection();
+    case kInstructions: return InstructionsSection();
+    case kMcp: return McpSection();
+    case kAbout: return AboutSection();
+    case kPlugins: return PluginsSection();
+    default: return GeneralSection();
+  }
+}
+
+} // namespace
+
+[[huxerui::composable]]
+View SettingsNav() {
+  auto workspace = UseService<Workspace>();
+  const auto& theme = UseTheme();
+  const int current = workspace->settings_section.Get();
+  auto item = [&](int idx, ImageResource icon, StringResource label, std::string key) {
+    return NavRow(icon, label, [workspace, idx] { workspace->settings_section = idx; },
+                  true, std::move(key), current == idx);
+  };
+  return Column {
+    NavRow(app::images::ic_arrow_left, app::strings::back_to_chats,
+           [workspace] { workspace->show_settings = false; }, true, "settings-back"),
+    Divider(),
+    Column {
+      item(kGeneral, app::images::ic_settings, app::strings::settings_general, "settings-nav-general"),
+      item(kModels, app::images::ic_agents, app::strings::settings_models, "settings-nav-models"),
+      item(kInstructions, app::images::ic_file_text, app::strings::settings_instructions, "settings-nav-instructions"),
+      item(kMcp, app::images::ic_plug, app::strings::mcp_servers, "settings-nav-mcp"),
+#if ARIAMIST_HAS_PLUGINS
+      item(kPlugins, app::images::ic_plugin, app::strings::plugins, "settings-nav-plugins"),
+#endif
+      item(kAbout, app::images::ic_info, app::strings::settings_about, "settings-nav-about"),
+    }.With(Spacing(3.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    Spacer(),
+  }.With(
+      CrossAlign(CrossAxisAlignment::Stretch),
+      Spacing(8.0F),
+      Padding(EdgeInsets::Symmetric(8.0F, 8.0F)),
+      Background(theme.colors.surface_container_low)
+  );
+}
+
+[[huxerui::composable]]
+View SettingsPage() {
+  auto state = UseService<AgentAppState>();
+  auto workspace = UseService<Workspace>();
+  auto dialogs = UseDialog();
+  const bool compact = UseViewportClass() == ViewportClass::Compact;
+  const auto& theme = UseTheme();
+  const int section = workspace->settings_section.Get();
+  auto edit = [dialogs, state](ModelVersion model) {
+    state->notice = ModelNotice::None;
+    state->error = std::nullopt;
+    dialogs.Show([model](DialogContext context) { return ModelDialog(context, model); });
+  };
+  View compact_nav;
+  if (compact) {
+    compact_nav = Flow {
+      CompactPillButton(app::strings::settings_general, [workspace] { workspace->settings_section = kGeneral; },
+                        std::nullopt, section == kGeneral, true, "settings-nav-general"),
+      CompactPillButton(app::strings::settings_models, [workspace] { workspace->settings_section = kModels; },
+                        std::nullopt, section == kModels, true, "settings-nav-models"),
+      CompactPillButton(app::strings::settings_instructions, [workspace] { workspace->settings_section = kInstructions; },
+                        std::nullopt, section == kInstructions, true, "settings-nav-instructions"),
+      CompactPillButton(app::strings::mcp_servers, [workspace] { workspace->settings_section = kMcp; },
+                        std::nullopt, section == kMcp, true, "settings-nav-mcp"),
+#if ARIAMIST_HAS_PLUGINS
+      CompactPillButton(app::strings::plugins, [workspace] { workspace->settings_section = kPlugins; },
+                        std::nullopt, section == kPlugins, true, "settings-nav-plugins"),
+#endif
+      CompactPillButton(app::strings::settings_about, [workspace] { workspace->settings_section = kAbout; },
+                        std::nullopt, section == kAbout, true, "settings-nav-about"),
+    }.With(Spacing(6.0F));
+  }
+  return Column {
+    ScrollView {
+      Row {
+        Column {
+          compact ? std::move(compact_nav) : View{},
+          SettingsSectionBody(section),
+        }.With(
+            Frame{.max_width = 640.0F},
+            Grow(),
+            Padding(EdgeInsets::Symmetric(20.0F, 18.0F)),
+            Spacing(12.0F),
+            CrossAlign(CrossAxisAlignment::Stretch)
+        ),
+      }.With(MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Start)),
+    }.With(Grow(1.0F), ScrollBar()),
+    Divider(),
+    Row {
+      Spacer(),
+      Row {
+        state->Models().empty() ? View{} : SecondaryButton(app::strings::add_model, [edit] { edit({}); }),
+        Spacer(),
+        Button(app::strings::done).OnClick([workspace] { workspace->show_settings = false; }),
+      }.With(Frame{.max_width = 640.0F}, Grow(), CrossAlign(CrossAxisAlignment::Center)),
+      Spacer(),
+    }.With(
+        Padding(EdgeInsets::Symmetric(18.0F, 10.0F)),
+        CrossAlign(CrossAxisAlignment::Center),
+        Background(theme.colors.surface_container)
+    ),
+  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface)).Key("settings-page");
+}
+
 [[huxerui::composable]]
 View SettingsDialog(DialogContext dialog) {
   auto state = UseService<AgentAppState>();
-  auto appearance = state->Preference("appearance");
-  auto language = state->Preference("language");
   auto dialogs = UseDialog();
   auto edit = [dialogs, state](ModelVersion model) {
     state->notice = ModelNotice::None;
     state->error = std::nullopt;
     dialogs.Show([model](DialogContext context) { return ModelDialog(context, model); });
   };
-  std::vector<View> rows;
-  for (const auto& model : state->Models(true)) rows.push_back(ModelRow(model).Key(model.ref.id.value));
-  return SettingsPanel({
-    Text(app::strings::settings, TextRole::Title),
-    Text(app::strings::appearance, TextRole::Label),
-    Row {
-      Chip(app::strings::system, appearance != "light" && appearance != "dark")
-          .OnChanged([state](bool) { state->SetPreference("appearance", "system"); }),
-      Chip(app::strings::light, appearance == "light").OnChanged([state](bool) { state->SetPreference("appearance", "light"); }),
-      Chip(app::strings::dark, appearance == "dark").OnChanged([state](bool) { state->SetPreference("appearance", "dark"); }),
-    }.With(Spacing(6.0F)),
-    Text(app::strings::language, TextRole::Label),
-    Row {
-      Chip(app::strings::system, language != "en" && language != "zh").OnChanged([state](bool) { state->SetPreference("language", "system"); }),
-      Chip("English", language == "en").OnChanged([state](bool) { state->SetPreference("language", "en"); }).Key("lang-en"),
-      Chip("中文", language == "zh").OnChanged([state](bool) { state->SetPreference("language", "zh"); }).Key("lang-zh"),
-    }.With(Spacing(6.0F)),
-    Text(app::strings::default_model, TextRole::Label),
-    state->error->has_value() ? Text(HostError(state->error->value())).With(Foreground(UseTheme().colors.error)) : View{},
-    rows.empty() ? View(Text(state->next->model && state->next->model->id.value == "ariamist.echo" ?
-                                UseString(app::strings::local_echo) : state->model_label.Get()))
-                 : Column(std::move(rows)).With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)),
-    Chip(app::strings::user_rules).OnClick([dialogs] { dialogs.Show([](DialogContext d) { return RuleEditor(d, {}); }); }),
-    Chip(app::strings::mcp_servers).OnClick([dialogs] { dialogs.Show(McpDialog); }).Key("mcp-settings"),
-#if ARIAMIST_DESKTOP
-    UpdateSettings(),
-#endif
+  return DialogFrame(DialogSize::Wide, {
+    GeneralSection(),
+    ModelsSection(),
+    McpSection(),
+    AboutSection(),
   }, Row {
-    state->Models().empty() ? View{} : Chip(app::strings::add_model).OnClick([edit] { edit({}); }),
+    state->Models().empty() ? View{} : SecondaryButton(app::strings::add_model, [edit] { edit({}); }),
     Spacer(),
     Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }),
   }.With(CrossAlign(CrossAxisAlignment::Center)));
@@ -303,35 +697,58 @@ View SettingsDialog(DialogContext dialog) {
 [[huxerui::composable]]
 View ModelPicker(std::optional<kit::RunStartBinding> running) {
   auto state = UseService<AgentAppState>();
+  auto workspace = UseService<Workspace>();
   auto anchor = UseViewHandle();
   auto menu = UseMenu();
   const auto echo = UseString(app::strings::local_echo);
   const auto next = state->MissingSelection() ? UseString(app::strings::choose_model)
                     : state->next->model && state->next->model->id.value == "ariamist.echo" ? echo : state->model_label.Get();
+  const auto& theme = UseTheme();
+  const auto& draft = workspace->drafts[state->active->value];
+  std::optional<ModelVersion> selected_model;
+  if (state->next->model) {
+    for (const auto& model : state->Models()) {
+      if (model.ref.id == state->next->model->id && model.ref.id.value.starts_with("user-")) selected_model = model;
+    }
+  }
   return Flow {
-    state->UsingPreset() ? AgentActivity() : View{},
-    state->Collaborative() ? Collaboration() : View{},
-    state->CanUseImages() ? ImagePicker() : View{},
-    running ? Text(StringVariant::Format(app::strings::running_model,
-        running->model.id.value == "ariamist.echo" ? echo : state->Describe(running->model)), TextRole::Label) : View{},
-    Chip(StringVariant::Format(state->HasOverride() ? app::strings::once_model : app::strings::next_model, next)).With(anchor).OnClick([state, anchor, menu, echo] {
-      std::vector<MenuEntry> entries;
-      std::vector<MenuEntry> once;
-      for (const auto& model : state->Models()) {
-        once.emplace_back(MenuItem(model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref), [state, ref = model.ref] { state->SelectOnce(ref); }));
-      }
-      entries.emplace_back(MenuItem(app::strings::use_once, std::move(once)));
-      if (state->HasOverride()) entries.emplace_back(MenuItem(app::strings::clear_override, [state] { state->SelectOnce({}); }));
-      entries.emplace_back(MenuSection{});
-      entries.emplace_back(MenuItem(app::strings::use_default, [state] { state->SelectModel({}, true); }));
-      for (const auto& model : state->Models()) {
-        entries.emplace_back(MenuItem(model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref), [state, id = model.ref.id] {
-          state->SelectModel(id, true);
-        }).Checked(!state->HasOverride() && state->next->model == model.ref));
-      }
-      menu.Show(anchor, std::move(entries));
-    }),
-  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center));
+    ComposerAddMenu(),
+    Row {
+      Text(next, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+          .With(Foreground(theme.colors.on_surface)),
+      Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
+    }.With(anchor, Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
+           Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.min_height = 26.0F},
+           Background(theme.colors.surface_container_low),
+           Border{.color = theme.colors.outline, .width = 1.0F},
+           CornerRadius(13.0F),
+           SurfaceHover(theme, 13.0F))
+        .OnClick([state, anchor, menu, echo, selected_model] {
+          std::vector<MenuEntry> entries;
+          if (selected_model) {
+            std::vector<MenuEntry> efforts;
+            for (const auto& choice : reasoning_efforts) {
+              efforts.emplace_back(MenuItem(choice.label, [state, model = *selected_model, effort = choice.value] {
+                state->SetReasoningEffort(std::move(model), effort);
+              }).Checked(selected_model->reasoning_effort == choice.value));
+            }
+            entries.emplace_back(MenuItem("Reasoning effort", std::move(efforts)));
+            entries.emplace_back(MenuSection{});
+          }
+          entries.emplace_back(MenuItem(app::strings::use_default, [state] { state->SelectModel({}, true); }));
+          for (const auto& model : state->Models()) {
+            entries.emplace_back(MenuItem(model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref), [state, id = model.ref.id] {
+              state->SelectModel(id, true);
+            }).Checked(state->next->model == model.ref));
+          }
+          menu.Show(anchor, std::move(entries), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
+        }).Key("model-picker"),
+    selected_model && !selected_model->reasoning_effort.empty()
+        ? Badge(EffortText(selected_model->reasoning_effort)) : View{},
+    running ? Badge(StringVariant::Format(app::strings::running_model,
+        running->model.id.value == "ariamist.echo" ? echo : state->Describe(running->model)), BadgeTone::Accent) : View{},
+    !draft.skills->empty() ? Badge("skills/" + draft.skills->front().id.value, BadgeTone::Accent) : View{},
+  }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center));
 }
 
 } // namespace ariamist

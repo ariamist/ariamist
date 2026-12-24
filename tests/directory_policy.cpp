@@ -78,10 +78,10 @@ Task<void> TestPolicy(std::string path) {
   request.invocation->effect = kit::ToolEffect::Read;
   co_await expect(ExecuteTool, Deny);
   request.invocation->actor.session = session;
-  for (const auto& name : {"edit_file", "revert_edit", "run_command"}) {
+  for (const auto& name : {"edit_file", "revert_edit", "create_file", "run_command", "shell"}) {
     request.tool = kit::ToolRef{{name}, 1};
     request.invocation->tool = *request.tool;
-    request.invocation->effect = std::string_view(name) == "run_command" ?
+    request.invocation->effect = std::string_view(name) == "run_command" || std::string_view(name) == "shell" ?
         kit::ToolEffect::ExternalSubmit : kit::ToolEffect::WriteResource;
     request.invocation->phase = kit::ToolAccessPhase::Prepare;
     co_await expect(PrepareTool, Allow);

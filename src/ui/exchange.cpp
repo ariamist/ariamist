@@ -1,4 +1,5 @@
 #include <app_resources.h>
+#include "ui/design.h"
 #include "ui/workspace.h"
 
 #include <algorithm>
@@ -31,27 +32,26 @@ View RequestEditor(DialogContext dialog, kit::SessionSummary target, std::string
   auto session = UseState(state->active.Get());
   const auto title = target.title_source == kit::SessionTitleSource::Placeholder ?
                      UseString(app::strings::new_conversation) : target.title;
-  std::vector<View> choices;
+  std::vector<SegmentOption> choices;
   for (int value : {1, 5, 10})
-    choices.push_back(Chip(StringVariant::Format(app::strings::exchange_minutes, value), minutes.Get() == value)
-        .OnChanged([minutes, value](bool) { minutes = value; }));
-  return SettingsPanel({
-    Text(state->AgentLabel(target.agent) + " · " + title, TextRole::Title),
-    Text(target.id.value, TextRole::Label),
-    Text(app::strings::exchange_note),
-    TextField(text).Label(app::strings::exchange_share).LineLimits(TextFieldLineLimits::MultiLine(2, 6))
+    choices.push_back({StringVariant::Format(app::strings::exchange_minutes, value), minutes.Get() == value,
+                       [minutes, value] { minutes = value; }});
+  return DialogFrame(DialogSize::Standard, {
+    DialogHeader(state->AgentLabel(target.agent) + " · " + title, target.id.value),
+    StatusBanner(BannerTone::Info, app::strings::exchange_note),
+    TextField(text).Variant(TextFieldVariant::Outlined).Label(app::strings::exchange_share)
+        .LineLimits(TextFieldLineLimits::MultiLine(2, 6))
         .OnChanged([text](const TextEditingValue& v) { text = v; }).Key("share-text"),
-    Text(app::strings::exchange_time, TextRole::Label),
-    Flow(std::move(choices)).With(Spacing(6.0F)),
+    SettingRow(app::strings::exchange_time, SegmentBar(std::move(choices))),
   }, Row {
-    Chip(app::strings::cancel).OnClick([dialog] { dialog.Dismiss(); }),
     Spacer(),
+    SecondaryButton(app::strings::cancel, [dialog] { dialog.Dismiss(); }),
     Button(app::strings::exchange_send).OnClick([=] {
       if (state->active.Get() != session.Get()) return;
       state->Share(target.id, text->text, std::chrono::minutes(minutes.Get()));
       dialog.Dismiss();
     }).With(Enabled{!state->busy && !text->text.empty() && text->text.size() <= 16384}).Key("share-send"),
-  }.With(CrossAlign(CrossAxisAlignment::Center)));
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 
 [[huxerui::composable]]
@@ -79,27 +79,32 @@ View RequestCard(kit::CollaborationSummary item, DialogContext dialog) {
     });
     return [worker] { worker.Cancel(); };
   }, item.id.value);
-  if (failed) return Text(app::strings::exchange_failed);
+  if (failed) return StatusBanner(BannerTone::Error, app::strings::exchange_failed);
   auto record = data.Get();
-  if (!record) return Text(app::strings::exchange_inbox);
-  if (record->outcome || !remaining.Get()) return Text(app::strings::exchange_expired);
+  if (!record) return StatusBanner(BannerTone::Info, app::strings::exchange_inbox);
+  if (record->outcome || !remaining.Get()) return StatusBanner(BannerTone::Warning, app::strings::exchange_expired);
   const auto& work = std::get<kit::WorkRequest>(record->request->body);
   auto decide = [=](bool accept) {
     if (state->active.Get() != item.to || state->busy) return;
     state->DecideRequest(item.id, accept);
     dialog.Dismiss();
   };
-  return Column {
-    Text(StringVariant::Format(app::strings::exchange_source, Source(state, item.from)), TextRole::Label),
-    Text(work.input.text),
-    Text(StringVariant::Format(app::strings::exchange_left, remaining.Get()), TextRole::Label),
-    Text(app::strings::exchange_preview, TextRole::Label),
+  const auto& theme = UseTheme();
+  return SectionCard({
     Row {
-      Chip(app::strings::exchange_decline).OnClick([decide] { decide(false); }).Key("request-decline"),
+      Text(StringVariant::Format(app::strings::exchange_source, Source(state, item.from)), TextRole::Label)
+          .With(Grow(), Foreground(theme.colors.on_surface_variant)),
+      Badge(StringVariant::Format(app::strings::exchange_left, remaining.Get()), BadgeTone::Warning),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+    Text(work.input.text),
+    Text(app::strings::exchange_preview, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+    Row {
       Spacer(),
-      Button(app::strings::exchange_accept).OnClick([decide] { decide(true); }).Key("request-accept"),
-    }.With(Enabled{!state->busy}, CrossAlign(CrossAxisAlignment::Center)),
-  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch));
+      SecondaryButton(app::strings::exchange_decline, [decide] { decide(false); }, !state->busy, "request-decline"),
+      Button(app::strings::exchange_accept).OnClick([decide] { decide(true); })
+          .With(Enabled{!state->busy}).Key("request-accept"),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+  }, 10.0F, 8.0F);
 }
 
 StringResource Outcome(std::string_view status) {
@@ -122,14 +127,19 @@ View Waiting(Message id, DialogContext dialog) {
     });
     return [worker] { worker.Cancel(); };
   }, id.value);
-  return Column {
-    Text(UseString(app::strings::agent_reply) + " · " + id.value, TextRole::Label),
-    queued.Get() ? Chip(app::strings::exchange_withdraw).OnClick([=] {
-      host->WithdrawRequest(id);
-      dialog.Dismiss();
-    }).With(Enabled{!host->busy}).Key("withdraw-" + id.value) : View{},
-  }.With(Spacing(6.0F));
+  return SectionCard({
+    Row {
+      Text(UseString(app::strings::agent_reply) + " · " + id.value, TextRole::Label)
+          .LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+      queued.Get() ? SecondaryButton(app::strings::exchange_withdraw, [=] {
+        host->WithdrawRequest(id);
+        dialog.Dismiss();
+      }, !host->busy, "withdraw-" + id.value) : View{},
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+  }, 8.0F, 0.0F);
 }
+
+} // namespace
 
 [[huxerui::composable]]
 View CollaborationDialog(DialogContext dialog) {
@@ -138,23 +148,24 @@ View CollaborationDialog(DialogContext dialog) {
   auto dialogs = UseDialog();
   auto chat = state->conversation.Get();
   auto snapshot = chat ? chat->Snapshot() : nullptr;
-  if (!snapshot) return Text(app::strings::exchange_failed);
+  if (!snapshot) return StatusBanner(BannerTone::Error, app::strings::exchange_failed);
   auto& draft = workspace->drafts[snapshot->summary.id.value];
   auto excerpt = draft.sources->quote ? draft.sources->quote->text : std::string{};
-  std::vector<View> rows{Text(app::strings::exchange, TextRole::Title)};
+  std::vector<View> rows{DialogHeader(app::strings::exchange)};
   for (const auto& item : snapshot->inbox) {
     if (item.delivery != kit::DeliveryState::Queued || item.to != snapshot->summary.id || item.in_reply_to) continue;
     rows.push_back(RequestCard(item, dialog).Key("request-" + item.id.value));
   }
   auto choices = state->Recipients();
-  if (!choices.empty()) rows.push_back(Text(app::strings::exchange_to, TextRole::Label));
+  if (!choices.empty()) rows.push_back(SectionTitle(app::strings::exchange_to));
   for (const auto& target : choices) {
     auto title = target.title_source == kit::SessionTitleSource::Placeholder ? UseString(app::strings::new_conversation) : target.title;
-    rows.push_back(Chip(state->AgentLabel(target.agent) + " · " + title).OnClick([dialogs, target, excerpt, dialog] {
-      dialog.Dismiss();
-      dialogs.Show([target, excerpt](DialogContext context) { return RequestEditor(context, target, excerpt); });
-    }).With(Enabled{!state->busy && !snapshot->summary.active_run && !snapshot->summary.queued_inputs})
-        .Key("recipient-" + target.id.value));
+    rows.push_back(SecondaryButton(state->AgentLabel(target.agent) + " · " + title,
+        [dialogs, target, excerpt, dialog] {
+          dialog.Dismiss();
+          dialogs.Show([target, excerpt](DialogContext context) { return RequestEditor(context, target, excerpt); });
+        }, !state->busy && !snapshot->summary.active_run && !snapshot->summary.queued_inputs,
+        "recipient-" + target.id.value));
   }
   for (auto it = snapshot->runs.rbegin(); it != snapshot->runs.rend(); ++it) {
     if (it->result && it->result->structured) {
@@ -162,16 +173,31 @@ View CollaborationDialog(DialogContext dialog) {
       if (!details || !details->contains("request") || !details->contains("status")) continue;
       auto id = std::get_if<std::string>(&details->at("request").value);
       auto status = std::get_if<std::string>(&details->at("status").value);
-      if (id && status) rows.push_back(Text(UseString(Outcome(*status)) + " · " + *id, TextRole::Label));
+      if (id && status) {
+        const auto tone = *status == "received" ? BadgeTone::Success
+                        : *status == "expired" || *status == "declined" ? BadgeTone::Warning
+                        : BadgeTone::Neutral;
+        rows.push_back(Row {
+          Badge(Outcome(*status), tone),
+          Text(*id, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+              .With(Grow(), Foreground(UseTheme().colors.on_surface_variant)),
+        }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)));
+      }
     }
     for (auto& wait : it->waits) {
       if (auto id = std::get_if<Message>(&wait.subject); id && wait.kind == kit::WaitKind::Reply)
         rows.push_back(Waiting(*id, dialog).Key("waiting-" + id->value));
     }
   }
-  if (rows.size() == 1) rows.push_back(Text(app::strings::exchange_empty));
-  return SettingsPanel(std::move(rows), Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }));
+  if (rows.size() == 1) rows.push_back(Text(app::strings::exchange_empty, TextRole::Label)
+      .With(Foreground(UseTheme().colors.on_surface_variant)));
+  return DialogFrame(DialogSize::Standard, std::move(rows), Row {
+    Spacer(),
+    Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }),
+  });
 }
+
+namespace {
 
 [[huxerui::composable]]
 View ReplyEditor(DialogContext dialog, Chat chat, kit::InteractionSnapshot item, std::string answer) {
@@ -198,19 +224,21 @@ View ReplyEditor(DialogContext dialog, Chat chat, kit::InteractionSnapshot item,
       else { failed = true; sending = false; }
     });
   };
-  return SettingsPanel({
-    Text(app::strings::exchange_review, TextRole::Title),
-    Text(StringVariant::Format(app::strings::exchange_recipient, recipient), TextRole::Label),
-    Text(app::strings::exchange_note),
-    TextField(text).Label(app::strings::exchange_draft).LineLimits(TextFieldLineLimits::MultiLine(3, 8))
+  return DialogFrame(DialogSize::Standard, {
+    DialogHeader(app::strings::exchange_review, StringVariant::Format(app::strings::exchange_recipient, recipient)),
+    StatusBanner(BannerTone::Info, app::strings::exchange_note),
+    TextField(text).Variant(TextFieldVariant::Outlined).Label(app::strings::exchange_draft)
+        .LineLimits(TextFieldLineLimits::MultiLine(3, 8))
         .OnChanged([text](const TextEditingValue& v) { text = v; }).Key("reply-text"),
-    failed.Get() ? Text(app::strings::exchange_failed) : View{},
-  }, Flow {
-    Chip(app::strings::close).OnClick([dialog] { dialog.Dismiss(); }),
-    Chip(app::strings::exchange_decline).OnClick([submit] { submit(false); }),
+    failed.Get() ? StatusBanner(BannerTone::Error, app::strings::exchange_failed) : View{},
+  }, Row {
+    SecondaryButton(app::strings::exchange_decline, [submit] { submit(false); }, !sending.Get()),
+    Spacer(),
+    SecondaryButton(app::strings::close, [dialog] { dialog.Dismiss(); }, !sending.Get()),
     Button(app::strings::exchange_return).OnClick([submit] { submit(true); })
-        .With(Enabled{!recipient.empty() && !text->text.empty() && text->text.size() <= 16384}).Key("reply-send"),
-  }.With(Spacing(6.0F), Enabled{!sending.Get()}));
+        .With(Enabled{!sending.Get() && !recipient.empty() && !text->text.empty() && text->text.size() <= 16384})
+        .Key("reply-send"),
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 
 [[huxerui::composable]]
@@ -233,6 +261,7 @@ std::optional<View> ReviewReply(const kit::InteractionSnapshot& item, Chat chat)
 [[huxerui::composable]]
 View Collaboration() {
   auto dialogs = UseDialog();
-  return Chip(app::strings::exchange).OnClick([dialogs] { dialogs.Show(CollaborationDialog); }).Key("collaboration");
+  return CompactPillButton(app::strings::exchange, [dialogs] { dialogs.Show(CollaborationDialog); },
+                           app::images::ic_exchange, false, true, "collaboration");
 }
 } // namespace ariamist
