@@ -9,14 +9,42 @@ function(huxerui_configure_platform_app target_name install_component)
     set(package_directory usr)
     if (HUXERUI_LINUX_SYSTEM_PACKAGE)
         set(package_directory "usr/lib/org.ariamist.app")
+        install(TARGETS ${target_name}
+                RUNTIME DESTINATION "${package_directory}/bin"
+                COMPONENT "${install_component}"
+        )
+        # System packages resolve system shared libraries through package-manager
+        # dependencies; ship only HuxerUI's own shared library beside the app.
+        set(huxerui_runtime_target "")
+        foreach (candidate HuxerUI::huxerui huxerui)
+            if (TARGET ${candidate})
+                get_target_property(aliased ${candidate} ALIASED_TARGET)
+                if (aliased)
+                    set(candidate ${aliased})
+                endif ()
+                get_target_property(kind ${candidate} TYPE)
+                if (kind STREQUAL "SHARED_LIBRARY")
+                    set(huxerui_runtime_target ${candidate})
+                endif ()
+                break()
+            endif ()
+        endforeach ()
+        set_target_properties(${target_name} PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+        if (huxerui_runtime_target)
+            install(TARGETS ${huxerui_runtime_target}
+                    LIBRARY DESTINATION "${package_directory}/lib"
+                    COMPONENT "${install_component}"
+            )
+        endif ()
+    else ()
+        install(TARGETS ${target_name}
+                RUNTIME DESTINATION "${package_directory}/bin"
+                COMPONENT "${install_component}"
+        )
+        _huxerui_install_runtime_dependencies(${target_name} "${install_component}"
+                "${package_directory}" "bin/$<TARGET_FILE_NAME:${target_name}>"
+        )
     endif ()
-    install(TARGETS ${target_name}
-            RUNTIME DESTINATION "${package_directory}/bin"
-            COMPONENT "${install_component}"
-    )
-    _huxerui_install_runtime_dependencies(${target_name} "${install_component}"
-            "${package_directory}" "bin/$<TARGET_FILE_NAME:${target_name}>"
-    )
     get_target_property(HUXERUI_LINUX_APP_RESOURCES
             ${target_name}
             HUXERUI_RESOURCE_PACKAGE
@@ -47,7 +75,7 @@ set(CPACK_PACKAGING_INSTALL_PREFIX "/")
 set(CPACK_PACKAGE_RELOCATABLE OFF)
 
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "org.ariamist.app")
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "libgtk-4-1 (>= 4.14), librsvg2-common, libgtk-4-media-gstreamer, gstreamer1.0-plugins-good")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "librsvg2-common, libgtk-4-media-gstreamer, gstreamer1.0-plugins-good")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gstreamer1.0-libav")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 

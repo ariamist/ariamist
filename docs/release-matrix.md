@@ -47,7 +47,7 @@ Windows Server 2022 上的 MSVC 构建通过了原始目录和授权测试。此
 
 | 平台 | 构建、安装与更新渠道 | 数据目录 |
 | --- | --- | --- |
-| Linux | `huxerui package linux --config release -f appimage`。同样使用 `-f rpm` 或 `-f deb` 在对应发行版打包。AppImage 添加执行权限后运行，系统包由原包管理器安装和升级 | `$XDG_DATA_HOME/ariamist`，默认 `~/.local/share/ariamist` |
+| Linux | `huxerui package linux --config release -f appimage`。同样使用 `-f rpm` 或 `-f deb` 在对应发行版打包。AppImage 自带运行依赖，添加执行权限后运行；系统包只含程序、`libhuxerui.so` 和资源，系统共享库与 GTK/WebKitGTK/GStreamer 等依赖由包管理器按 `Depends`/`Requires` 自动安装和升级 | `$XDG_DATA_HOME/ariamist`，默认 `~/.local/share/ariamist` |
 | Windows | 在 MSVC 环境构建，使用 Windows 平台的 WiX 安装器。发行时签署可执行文件和安装包，保持升级标识 | `%LOCALAPPDATA%\ariamist\data` |
 | macOS | 用 Xcode 工具链构建应用，签名、公证后通过 DMG 分发。保持相同 Bundle ID 和签名团队 | `~/Library/Application Support/org.ariamist.app` |
 | Web | `huxerui build web --config release`。整组部署 HTML、JS、Wasm、data 和图标，访问 `ariamist.html`。保持 HTTPS 同源，开发可用回环 HTTP | 当前来源的 IndexedDB，挂载名 `/huxerui/org.ariamist.app`，数据文件 `ariamist.cbor` |
