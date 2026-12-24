@@ -81,23 +81,75 @@ View ModelFeedback() {
   return View{};
 }
 
-struct Protocol {
-  std::string label;
-  std::string provider;
-  std::string protocol;
+struct WireProtocol {
+  std::string_view id;
+  std::string_view label;
+  std::string_view default_provider;
+  std::string_view default_url;
 };
 
-const Protocol protocols[] = {
-    {"OpenAI Chat", "openai", "chat-completions"},
-    {"DeepSeek", "deepseek", "chat-completions"},
-    {"GLM", "zhipu", "chat-completions"},
-    {"Gemini Chat", "google", "chat-completions"},
-    {"Compatible", "compatible", "chat-completions"},
-    {"Anthropic Messages", "anthropic", "messages"},
-    {"OpenAI Responses", "openai", "responses"},
-    {"Gemini GenerateContent", "google", "generate-content"},
-    {"Gemini Interactions", "google", "interactions"},
+constexpr WireProtocol wire_protocols[] = {
+    {"chat-completions", "OpenAI Chat Completions", "openai", "https://api.openai.com/v1"},
+    {"responses", "OpenAI Responses", "openai", "https://api.openai.com/v1"},
+    {"messages", "Anthropic Messages", "anthropic", "https://api.anthropic.com/v1"},
+    {"generate-content", "Gemini GenerateContent", "google", "https://generativelanguage.googleapis.com/v1beta"},
+    {"interactions", "Gemini Interactions", "google", "https://generativelanguage.googleapis.com/v1beta"},
 };
+
+struct ChatDialect {
+  std::string_view provider;
+  std::string_view label;
+};
+
+constexpr ChatDialect chat_dialects[] = {
+    {"openai", "OpenAI"},
+    {"deepseek", "DeepSeek"},
+    {"zhipu", "GLM"},
+    {"google", "Gemini"},
+    {"compatible", "Compatible"},
+};
+
+struct ProviderPreset {
+  std::string_view id;
+  std::string_view label;
+  std::string_view protocol;
+  std::string_view provider;
+  std::string_view base_url;
+  bool custom = false;
+};
+
+constexpr ProviderPreset provider_presets[] = {
+    {"openai", "OpenAI", "chat-completions", "openai", "https://api.openai.com/v1"},
+    {"deepseek", "DeepSeek", "chat-completions", "deepseek", "https://api.deepseek.com"},
+    {"glm-cn", "GLM (bigmodel.cn)", "chat-completions", "zhipu", "https://open.bigmodel.cn/api/paas/v4"},
+    {"glm-zai", "GLM (z.ai)", "chat-completions", "zhipu", "https://api.z.ai/api/paas/v4"},
+    {"anthropic", "Anthropic Claude", "messages", "anthropic", "https://api.anthropic.com/v1"},
+    {"gemini", "Google Gemini", "generate-content", "google", "https://generativelanguage.googleapis.com/v1beta"},
+    {"gemini-chat", "Gemini (OpenAI Chat)", "chat-completions", "google", "https://generativelanguage.googleapis.com/v1beta/openai"},
+    {"kimi-cn", "Kimi (moonshot.cn)", "chat-completions", "compatible", "https://api.moonshot.cn/v1"},
+    {"kimi-global", "Kimi Global (moonshot.ai)", "chat-completions", "compatible", "https://api.moonshot.ai/v1"},
+    {"openrouter", "OpenRouter", "chat-completions", "compatible", "https://openrouter.ai/api/v1"},
+    {"siliconflow", "SiliconFlow", "chat-completions", "compatible", "https://api.siliconflow.cn/v1"},
+    {"xai", "xAI (Grok)", "chat-completions", "compatible", "https://api.x.ai/v1"},
+    {"mistral", "Mistral AI", "chat-completions", "compatible", "https://api.mistral.ai/v1"},
+    {"groq", "Groq", "chat-completions", "compatible", "https://api.groq.com/openai/v1"},
+    {"ollama", "Ollama (Local)", "chat-completions", "compatible", "http://127.0.0.1:11434/v1"},
+    {"custom", "", "", "", "", true},
+};
+
+int WireProtocolIndex(std::string_view protocol) {
+  for (int i = 0; i < std::size(wire_protocols); ++i) {
+    if (wire_protocols[i].id == protocol) return i;
+  }
+  return 0;
+}
+
+int ChatDialectIndex(std::string_view provider) {
+  for (int i = 0; i < std::size(chat_dialects); ++i) {
+    if (chat_dialects[i].provider == provider) return i;
+  }
+  return std::size(chat_dialects) - 1;
+}
 
 struct EffortChoice {
   std::string value;
@@ -133,25 +185,55 @@ namespace {
 [[huxerui::composable]]
 View ModelDialog(DialogContext dialog, ModelVersion input) {
   auto state = UseService<AgentAppState>();
-  int index = 0;
-  for (int i = 0; i < std::size(protocols); ++i) {
-    if (protocols[i].provider == input.endpoint.provider && protocols[i].protocol == input.endpoint.protocol) index = i;
+  constexpr int custom_index = static_cast<int>(std::size(provider_presets)) - 1;
+  int initial_provider = 0;
+  if (!input.endpoint.protocol.empty()) {
+    initial_provider = custom_index;
+    for (int i = 0; i < custom_index; ++i) {
+      const auto& preset = provider_presets[i];
+      if (input.endpoint.protocol == preset.protocol && input.endpoint.provider == preset.provider &&
+          input.endpoint.base_url.value_or("") == preset.base_url) {
+        initial_provider = i;
+        break;
+      }
+    }
   }
-  auto selected = UseState(index);
+  auto selected_preset = UseState(initial_provider);
+  auto selected_protocol = UseState(WireProtocolIndex(input.endpoint.protocol.empty()
+      ? provider_presets[initial_provider].protocol : input.endpoint.protocol));
+  auto selected_dialect = UseState(ChatDialectIndex(input.endpoint.protocol == "chat-completions"
+      ? input.endpoint.provider : provider_presets[initial_provider].provider));
   auto images = UseState(input.image_input);
   auto effort = UseState(input.reasoning_effort);
   std::size_t effort_index = 0;
   for (std::size_t i = 0; i < std::size(reasoning_efforts); ++i)
     if (reasoning_efforts[i].value == effort.Get()) effort_index = i;
-  const auto& protocol = protocols[selected.Get()].protocol;
+
+  const auto& wire = wire_protocols[selected_protocol.Get()];
+  const std::string protocol(wire.id);
+  std::string provider_tag(wire.default_provider);
+  if (protocol == "chat-completions") provider_tag = std::string(chat_dialects[selected_dialect.Get()].provider);
   const bool supports_images = protocol == "chat-completions" || protocol == "generate-content" ||
                                protocol == "interactions";
   auto name = UseState(TextEditingValue::FromText(input.endpoint.model));
-  auto url = UseState(TextEditingValue::FromText(input.endpoint.base_url.value_or("https://api.openai.com/v1")));
+  auto url = UseState(TextEditingValue::FromText(input.endpoint.base_url.value_or(std::string(wire.default_url))));
   auto token = UseState(TextEditingValue{});
+
+  View dialect_field;
+  if (protocol == "chat-completions") {
+    dialect_field = Column {
+      Text(app::strings::model_chat_dialect, TextRole::Label)
+          .With(Foreground(UseTheme().colors.on_surface_variant)),
+      Select(chat_dialects, static_cast<std::size_t>(selected_dialect.Get()), [](const ChatDialect& item) {
+        return Text(StringVariant(item.label)).Key("model-dialect-" + std::string(item.provider));
+      }).OnChanged([selected_dialect](std::size_t next) {
+        selected_dialect = static_cast<int>(next);
+      }).Key("model-chat-dialect"),
+    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch));
+  }
+
   auto submit = [=](bool test) {
-    const auto& type = protocols[selected.Get()];
-    ModelVersion model{input.ref, {type.provider, name->text, type.protocol, url->text}, "",
+    ModelVersion model{input.ref, {provider_tag, name->text, protocol, url->text}, "",
                        supports_images && images.Get(), effort.Get()};
     if (test) {
       state->TestConnection(std::move(model), token->text);
@@ -162,20 +244,42 @@ View ModelDialog(DialogContext dialog, ModelVersion input) {
   };
   const bool valid = !state->busy && !token->text.empty() && !name->text.empty() && !url->text.empty();
   Lifecycle([state] { return [state] { state->CancelTest(); }; });
+
   return DialogFrame(DialogSize::Standard, {
     DialogHeader(input.ref.id.value.empty() ? app::strings::add_model : app::strings::edit_model),
     Column {
+      Text(app::strings::model_provider, TextRole::Label)
+          .With(Foreground(UseTheme().colors.on_surface_variant)),
+      Select(provider_presets, static_cast<std::size_t>(selected_preset.Get()), [](const ProviderPreset& item) {
+        return Text(item.custom ? StringVariant(app::strings::model_provider_custom) : StringVariant(item.label))
+            .Key("model-provider-" + std::string(item.id));
+      }).OnChanged([selected_preset, selected_protocol, selected_dialect, url, images](std::size_t next) {
+        const int idx = static_cast<int>(next);
+        if (selected_preset.Get() == idx) return;
+        const auto& next_preset = provider_presets[idx];
+        selected_preset = idx;
+        if (next_preset.custom) return;
+        const int next_protocol = WireProtocolIndex(next_preset.protocol);
+        if (next_protocol != selected_protocol.Get()) images = false;
+        selected_protocol = next_protocol;
+        if (next_preset.protocol == "chat-completions") selected_dialect = ChatDialectIndex(next_preset.provider);
+        url = TextEditingValue::FromText(std::string(next_preset.base_url));
+      }).Key("model-provider-select"),
+    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    Column {
       Text(app::strings::model_protocol, TextRole::Label)
           .With(Foreground(UseTheme().colors.on_surface_variant)),
-      Select(protocols, static_cast<std::size_t>(selected.Get()), [](const Protocol& item) {
-        return Text(item.label).Key(item.provider + "-" + item.protocol);
-      }).OnChanged([selected, images](std::size_t next) {
-        const int idx = static_cast<int>(next);
-        if (selected.Get() != idx) images = false;
-        selected = idx;
-      }),
+      Select(wire_protocols, static_cast<std::size_t>(selected_protocol.Get()), [](const WireProtocol& item) {
+        return Text(StringVariant(item.label)).Key("model-wire-" + std::string(item.id));
+      }).OnChanged([selected_protocol, images](std::size_t next) {
+        const int next_index = static_cast<int>(next);
+        if (next_index != selected_protocol.Get()) images = false;
+        selected_protocol = next_index;
+      }).Key("model-protocol-select"),
     }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    dialect_field,
     TextField(url).Variant(TextFieldVariant::Outlined).Label(app::strings::base_url)
+        .Placeholder(StringVariant(wire.default_url))
         .OnChanged([url](const TextEditingValue& value) { url = value; }).Key("model-url"),
     TextField(name).Variant(TextFieldVariant::Outlined).Label(app::strings::model)
         .OnChanged([name](const TextEditingValue& value) { name = value; }).Key("model-name"),

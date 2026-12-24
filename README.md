@@ -8,7 +8,7 @@ Ariamist 是一款跨平台 AI 助手，使用 C++23、[HuxerUI](https://github.
 
 ### 能力概览
 
-- **多模型与推理控制**：支持 5 个独立线路协议——OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini GenerateContent 和 Gemini Interactions。DeepSeek、GLM、Gemini Chat 不是独立协议，而是 Chat Completions 下的预设方言（共用同一端点，仅思考开关与推理字段格式不同），其余第三方兼容服务归入通用 `Compatible` 预设。按模型版本独立设置推理强度与图片输入，提供连接测试、限流重试和系统钥匙串凭据管理，内置免密钥本地 Echo。
+- **多模型与推理控制**：模型设置提供「供应商预设」目录，内置 OpenAI、DeepSeek、GLM（国内/国际）、Anthropic Claude、Google Gemini（原生/OpenAI 兼容）、Kimi（国内/国际）、OpenRouter、SiliconFlow、xAI、Mistral、Groq、本地 Ollama 等预设，选中即填充协议、Chat 方言和默认接口地址；预设只负责首次填充，协议、方言和接口地址之后都可随时修改，也可选「自定义」自由组合 5 个独立线路协议（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini GenerateContent、Gemini Interactions）与任意端点。按模型版本独立设置推理强度与图片输入，提供连接测试、限流重试和系统钥匙串凭据管理，内置免密钥本地 Echo。
 - **受审批的工作区工具**：逐目录、逐会话、逐模型授权。支持文本读取、字面搜索、多段替换、`create_file`、`mkdir`、`wc_lines` 和 `shell` 命令；修改与命令逐次预览审批，命令有输出与超时上限，取消时终止进程组，并保存本地执行回执与版本历史，可本地提议修订或回滚。
 - **多智能体与跨会话协作**：自定义带指令、默认模型、目录权限和限额的角色预设，单层委派最多 2 个并发子任务；跨会话文本请求需明确收发授权、审阅回复和 1–10 分钟时限，不自动共享历史或权限。
 - **工作台工具面板**：右侧标签页包含旁聊（划词追问）、上下文、本地终端、内嵌浏览器和文件浏览预览；支持图片附件、语音输入（平台可用时）、Git 分支显示与本地切换。
@@ -39,7 +39,7 @@ Ariamist is a cross-platform AI assistant built with C++23, [HuxerUI](https://gi
 
 ### Capabilities
 
-- **Models and reasoning**: five wire protocols — OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini GenerateContent and Gemini Interactions. DeepSeek, GLM and Gemini Chat are not separate protocols, just Chat Completions presets/dialects sharing the same endpoint with different thinking-switch and reasoning-field conventions; other compatible services use the generic `Compatible` preset. Per-revision reasoning effort and image toggle, connection tests, rate-limit retries, OS keyring credentials and a key-free local Echo model.
+- **Models and reasoning**: a provider preset picker with presets for OpenAI, DeepSeek, GLM (CN/global), Anthropic Claude, Google Gemini (native/OpenAI-compatible), Kimi (CN/global), OpenRouter, SiliconFlow, xAI, Mistral, Groq and local Ollama — picking a preset fills in its protocol, Chat dialect and base URL as defaults only. Protocol, dialect and base URL stay editable afterwards, and Custom lets you freely combine the five wire protocols (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini GenerateContent, Gemini Interactions) with any base URL. Per-revision reasoning effort and image toggle, connection tests, rate-limit retries, OS keyring credentials and a key-free local Echo model.
 - **Approval-gated workspace tools**: per-folder, per-chat and per-model grants for text read, literal search, multi-hunk edits, `create_file`, `mkdir`, `wc_lines` and `shell`; each edit and command is previewed and approved with output/timeout limits, process-group cancellation, local receipts, version review and local rollback proposals.
 - **Multi-agent delegation and collaboration**: role presets with instructions, model, folder permissions and limits; one-level delegation with up to two concurrent children; cross-chat text requests with an allowlist, reviewed replies and 1–10 minute deadlines that never share history or permissions automatically.
 - **Workbench panels**: tabbed right dock with side chat (selection follow-ups), context, local terminal, embedded browser and file browser/preview; image attachments, voice input (where available) and Git branch display/local branch switching.

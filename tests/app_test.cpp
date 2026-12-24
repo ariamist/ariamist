@@ -562,15 +562,64 @@ void ModelTest(std::string_view mode, const char* path) {
     f.ui.Pump(std::chrono::milliseconds(400));
     name.Tap();
     name.ReplaceText("model-a");
+    auto provider_select = f.ui.Find(UiSelector::Key("model-provider-select"));
+    auto protocol_select = f.ui.Find(UiSelector::Key("model-protocol-select"));
+    f.Wait([&] { return provider_select.Exists() && protocol_select.Exists() &&
+                         f.ui.Find(UiSelector::Key("model-chat-dialect")).Exists(); });
+    provider_select.Tap();
+    auto deepseek_preset = f.ui.Find(UiSelector::Key("model-provider-deepseek"));
+    f.Wait([&] { return deepseek_preset.Exists() && deepseek_preset.One().in_viewport; });
+    deepseek_preset.Tap();
+    f.ui.Pump(std::chrono::milliseconds(300));
+    auto url_field = f.ui.Find(UiSelector::Key("model-url"));
+    f.Wait([&] { return url_field.Exists() && url_field.One().value.value_or("") == "https://api.deepseek.com"; });
+    for (int i = 0; i < 3 && !url_field.One().focused; ++i) {
+      url_field.Tap();
+      f.ui.Pump(std::chrono::milliseconds(200));
+    }
+    f.Wait([&] { return url_field.One().focused; });
+    url_field.ReplaceText("https://proxy.example.test/v1");
+    f.Wait([&] { return url_field.One().value.value_or("") == "https://proxy.example.test/v1"; });
+    auto messages_protocol = f.ui.Find(UiSelector::Key("model-wire-messages"));
+    for (int i = 0; i < 3 && !(messages_protocol.Exists() && messages_protocol.One().in_viewport); ++i) {
+      protocol_select.Tap();
+      f.ui.Pump(std::chrono::milliseconds(200));
+    }
+    f.Wait([&] { return messages_protocol.Exists() && messages_protocol.One().in_viewport; });
+    messages_protocol.Tap();
+    f.ui.Pump(std::chrono::milliseconds(300));
+    f.Wait([&] { return !f.ui.Find(UiSelector::Key("model-chat-dialect")).Exists(); });
+    url_field = f.ui.Find(UiSelector::Key("model-url"));
+    Check(url_field.One().value.value_or("") == "https://proxy.example.test/v1",
+          "protocol change overwrote custom base URL");
+    auto openai_preset = f.ui.Find(UiSelector::Key("model-provider-openai"));
+    for (int i = 0; i < 3 && !(openai_preset.Exists() && openai_preset.One().in_viewport); ++i) {
+      provider_select.Tap();
+      f.ui.Pump(std::chrono::milliseconds(200));
+    }
+    f.Wait([&] { return openai_preset.Exists() && openai_preset.One().in_viewport; });
+    openai_preset.Tap();
+    f.ui.Pump(std::chrono::milliseconds(300));
+    url_field = f.ui.Find(UiSelector::Key("model-url"));
+    f.Wait([&] { return url_field.One().value.value_or("") == "https://api.openai.com/v1" &&
+                         f.ui.Find(UiSelector::Key("model-chat-dialect")).Exists(); });
     auto effort_select = f.ui.Find(UiSelector::Key("model-reasoning-effort"));
     f.Wait([&] { return effort_select.Exists() && effort_select.One().in_viewport; });
-    effort_select.Tap();
     auto high = f.ui.Find(UiSelector::Key("effort-high"));
+    for (int i = 0; i < 4 && !(high.Exists() && high.One().in_viewport); ++i) {
+      effort_select.Tap();
+      f.ui.Pump(std::chrono::milliseconds(200));
+    }
     f.Wait([&] { return high.Exists() && high.One().in_viewport; });
     high.Tap();
     f.Wait([&] { return high.Count() == 1 && effort_select.Find(UiSelector::Text("High")).Exists(); });
     auto secret = f.ui.Find(UiSelector::Key("model-secret"));
-    secret.Tap();
+    f.Wait([&] { return secret.Exists() && secret.One().in_viewport; });
+    for (int i = 0; i < 3 && !secret.One().focused; ++i) {
+      secret.Tap();
+      f.ui.Pump(std::chrono::milliseconds(200));
+    }
+    f.Wait([&] { return secret.One().focused; });
     const std::string key = std::getenv("ARIAMIST_TEST_TOKEN");
     secret.ReplaceText(key);
     f.ui.Pump();

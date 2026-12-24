@@ -28,7 +28,23 @@ Native builds use `ariamist.sqlite3` in the application data directory. AgentKit
 
 **Settings** saves the theme, language (system, English or Chinese) and global model. The model selector on the composer changes the model used by this conversation; choose **Use default** to follow the global model. The active run keeps its original model and version.
 
-Choose **Add model** and enter the protocol, base URL, model name and API key. **Test connection** sends a short `Reply with OK.` prompt to the configured endpoint without chat history. A provider can charge for this request. Five wire protocols are supported: OpenAI Chat Completions (`chat-completions`), OpenAI Responses (`responses`), Anthropic Messages (`messages`), Gemini GenerateContent (`generate-content`) and Gemini Interactions (`interactions`). In the model dialog, Chat Completions appears as five presets — OpenAI Chat, DeepSeek, GLM, Gemini Chat and Compatible — that all call the same `/chat/completions` endpoint. Each Chat Completions preset only selects a dialect (`OpenAI`, `DeepSeek`, `GlmCompatible`, `GeminiCompatible` or generic `Compatible`) that adjusts request conventions such as the `thinking` switch and reasoning-effort fields; `base_url` is entered manually for every preset. DeepSeek and GLM are therefore dialects, not separate endpoint protocols, and other OpenAI-compatible providers use the **Compatible** preset.
+Choose **Add model**, optionally pick a **Provider preset** to fill defaults, then confirm or edit the protocol, base URL, model name and API key. **Test connection** sends a short `Reply with OK.` prompt to the configured endpoint without chat history. A provider can charge for this request. The model dialog starts with a **Provider preset** selector. Choosing a built-in preset fills its wire protocol, Chat dialect and default base URL **as initial defaults only** — the **API protocol**, **Chat dialect** (for Chat Completions) and **Base URL** controls always remain visible and editable afterwards, so a preset never locks an outdated URL or endpoint choice. Choose **Custom** in the preset list to stop auto-filling and edit protocol, dialect and base URL freely without changing the current field values. The **API protocol** control covers the **five wire protocols**: OpenAI Chat Completions (`chat-completions`), OpenAI Responses (`responses`), Anthropic Messages (`messages`), Gemini GenerateContent (`generate-content`) and Gemini Interactions (`interactions`). The **Chat dialect** selector (`OpenAI`, `DeepSeek`, `GLM`, `Gemini` or `Compatible`) only adjusts request conventions such as the `thinking` switch and reasoning-effort fields on the shared `/chat/completions` endpoint; DeepSeek and GLM therefore have dialects on top of Chat Completions rather than separate wire protocols.
+
+Built-in provider presets (all endpoints and model names remain editable before saving):
+
+| Provider preset | Wire protocol | Chat dialect / provider tag | Default base URL |
+| --- | --- | --- | --- |
+| OpenAI | `chat-completions` | `OpenAI` (`openai`) | `https://api.openai.com/v1` |
+| DeepSeek | `chat-completions` | `DeepSeek` (`deepseek`) | `https://api.deepseek.com` |
+| GLM (`bigmodel.cn` or `z.ai`) | `chat-completions` | `GLM` (`zhipu`) | `https://open.bigmodel.cn/api/paas/v4` or `https://api.z.ai/api/paas/v4` |
+| Anthropic Claude | `messages` | `anthropic` | `https://api.anthropic.com/v1` |
+| Google Gemini | `generate-content` | `google` | `https://generativelanguage.googleapis.com/v1beta` |
+| Gemini (OpenAI Chat) | `chat-completions` | `Gemini` (`google`) | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| Kimi (`moonshot.cn` or Global `moonshot.ai`) | `chat-completions` | `compatible` | `https://api.moonshot.cn/v1` or `https://api.moonshot.ai/v1` |
+| OpenRouter / SiliconFlow / xAI / Mistral / Groq | `chat-completions` | `compatible` | `https://openrouter.ai/api/v1`, `https://api.siliconflow.cn/v1`, `https://api.x.ai/v1`, `https://api.mistral.ai/v1` or `https://api.groq.com/openai/v1` |
+| Ollama (Local) | `chat-completions` | `compatible` | `http://127.0.0.1:11434/v1` (loopback HTTP allowed; enter any non-empty placeholder API key) |
+
+When reopening an existing model, an exact match on protocol, provider tag and base URL selects its provider preset; any other combination opens as **Custom** with its saved values intact. Changing the wire protocol resets the image-input toggle.
 
 Use **…** to edit or disable a saved model. Edits publish new revisions. To delete a model and its credentials, switch the global and session defaults away from it, finish or cancel outstanding work, disable the model and confirm deletion. This removes all revisions, including those needed to retry old requests.
 

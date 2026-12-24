@@ -29,8 +29,8 @@ const features = [
     Icon: Cpu,
     title: zh ? '多模型与推理强度' : 'Multi-model and reasoning effort',
     text: zh
-      ? '支持 5 个独立协议：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini GenerateContent 和 Gemini Interactions。DeepSeek、GLM、Gemini Chat 并非独立协议，而是 Chat Completions 的预设方言（共用同一端点，仅思考开关和推理字段不同），其他兼容服务走通用 Compatible 预设。支持按版本设置推理强度与图片、钥匙串凭据和本地 Echo。'
-      : 'Five wire protocols: OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini GenerateContent and Gemini Interactions. DeepSeek, GLM and Gemini Chat are not separate protocols, just Chat Completions presets/dialects sharing one endpoint with different thinking and reasoning field conventions; other compatible services use the generic Compatible preset. Includes per-revision effort and images, keyring credentials and local Echo.',
+      ? '内置 OpenAI、DeepSeek、GLM、Claude、Gemini、Kimi、OpenRouter、SiliconFlow、xAI、Mistral、Groq、Ollama 等供应商预设，选中即填充协议、Chat 方言和接口地址；预设仅作初始填充，之后可自由修改，也支持 5 个独立协议与任意自定义端点。支持按版本设置推理强度与图片、钥匙串凭据和本地 Echo。'
+      : 'Built-in provider presets for OpenAI, DeepSeek, GLM, Claude, Gemini, Kimi, OpenRouter, SiliconFlow, xAI, Mistral, Groq and Ollama fill in protocol, Chat dialect and base URL once — everything stays editable afterwards, with five wire protocols and custom endpoints. Includes per-revision effort/images, keyring credentials and local Echo.',
   },
   {
     Icon: ShieldCheck,
