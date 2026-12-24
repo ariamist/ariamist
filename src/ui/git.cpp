@@ -177,6 +177,7 @@ View ChatContextBar() {
         .OnClick(std::move(switch_root)).Key("folder-chip-" + entry.id));
   }
 
+#if ARIAMIST_HAS_GIT
   const auto info = workspace->git_info.Get();
   if (info.repo && !path.empty()) {
     auto branches = info.branches;
@@ -212,6 +213,7 @@ View ChatContextBar() {
           .LineLimit(1).Overflow(TextOverflow::Ellipsis)
           .With(Frame{.max_width = 220.0F}, Foreground(theme.colors.error)));
   }
+#endif
 
   if (chips.empty()) return View{};
   return ScrollView {

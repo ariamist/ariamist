@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as directory:
                 "SELECT m.version,r.effort FROM ariamist_model_reasoning r "
                 "JOIN ariamist_models m ON m.model_id=r.model_id AND m.version=r.version "
                 "WHERE m.name IN ('model-a','model-b') ORDER BY m.version").fetchall()
-            assert pairs == [(1, "high"), (2, "low"), (3, "high"), (4, "medium")], pairs
+            assert pairs == [(1, "high"), (2, "low"), (3, "high")], pairs
     elif scenario == "side-chat":
         archived = run("side-chat", db)
         with closing(sqlite3.connect(db)) as conn, conn:

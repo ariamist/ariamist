@@ -8,6 +8,12 @@ Default builds only check release metadata. For a distribution build, set `-DARI
 
 With a verification key and a supported self-managed installation, select **Download update** and wait for verification. **Install and restart** requires confirmation. Finish active and queued work first and save drafts. After handoff, Ariamist closes AgentKit and the profile through the normal window close path. A successful startup into the expected version confirms update health. For package-manager installations, use the original installation channel. Web, Android and iOS builds omit the desktop updater.
 
+## GitHub Actions release builds
+
+`.github/workflows/linux.yml` resolves HuxerUI and all `Lib-*` dependencies to their upstream default-branch `HEAD` at configure time (recorded in each build's `ariamist-dependencies.txt`); subsequent test steps in the same job reuse those resolved revisions with `ARIAMIST_OFFLINE=ON` so tests run against the exact packaged sources. Standard branch pushes, pull requests and `workflow_dispatch` run the six-target build matrix without publishing a release. Pushing a `v*` tag (for example `v0.1.0`) or running `workflow_dispatch` with a non-empty `release_tag` also runs the **Publish GitHub Release** job once the build matrix finishes.
+
+macOS and iOS matrix legs are non-blocking (`continue-on-error: true`) because macOS runner quota and signing are optional for CI releases. The release job always runs after the matrix, collects the packages that were produced, and requires a Windows installer plus Linux DEB/RPM packages so an incomplete desktop build fails loudly instead of publishing an empty release. Attached packages are the Windows setup executable, Linux RPM and DEB, Web bundle archive and an **unsigned** Android release APK (`arm64-v8a` and `x86_64`); sign the APK externally with your release key before sideloading or store distribution. A macOS DMG is attached only if the optional macOS job succeeded. iOS simulator builds are not uploaded as user packages. Note that GitHub Releases created by CI contain CI build outputs, not the Ed25519-signed `update-manifest.json` produced by the offline release tool described above.
+
 ## Preparing a desktop release
 
 Set `ARIAMIST_UPDATE_PUBLIC_KEY` when configuring **each desktop Release build**. Use the same Base64 public key for every target. The build report records the SHA-256 digest of the Base64 text. Default builds have an empty digest and cannot be prepared as update candidates.
