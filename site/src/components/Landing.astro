@@ -29,8 +29,8 @@ const features = [
     Icon: Cpu,
     title: zh ? '多模型与推理强度' : 'Multi-model and reasoning effort',
     text: zh
-      ? '支持 OpenAI Chat（OpenAI、DeepSeek、GLM 及通用兼容端点）、Anthropic Messages、OpenAI Responses 和 Gemini GenerateContent / Interactions。每个模型版本可独立设置推理强度与图片输入，支持连接测试、限流自动重试和系统钥匙串凭据存储，也内置免密钥本地 Echo。'
-      : 'Connect OpenAI Chat (OpenAI, DeepSeek, GLM and compatible endpoints), Anthropic Messages, OpenAI Responses and Gemini GenerateContent / Interactions. Set reasoning effort and image input per model revision, with connection tests, rate-limit retries, OS keyring credentials and a built-in local Echo model.',
+      ? '支持 5 个独立协议：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini GenerateContent 和 Gemini Interactions。DeepSeek、GLM、Gemini Chat 并非独立协议，而是 Chat Completions 的预设方言（共用同一端点，仅思考开关和推理字段不同），其他兼容服务走通用 Compatible 预设。支持按版本设置推理强度与图片、钥匙串凭据和本地 Echo。'
+      : 'Five wire protocols: OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini GenerateContent and Gemini Interactions. DeepSeek, GLM and Gemini Chat are not separate protocols, just Chat Completions presets/dialects sharing one endpoint with different thinking and reasoning field conventions; other compatible services use the generic Compatible preset. Includes per-revision effort and images, keyring credentials and local Echo.',
   },
   {
     Icon: ShieldCheck,
