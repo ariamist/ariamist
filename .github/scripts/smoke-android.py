@@ -4,11 +4,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 sdk = Path(os.environ["ANDROID_HOME"])
 tools = sdk / "cmdline-tools/latest/bin"
@@ -94,6 +96,71 @@ def start():
     return pid
 
 
+def parse_ui_xml(data):
+    root = ET.fromstring(data)
+    nodes = []
+    for el in root.iter("node"):
+        match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", el.get("bounds", ""))
+        if not match:
+            continue
+        x1, y1, x2, y2 = (int(value) for value in match.groups())
+        if x2 <= x1 or y2 <= y1:
+            continue
+        nodes.append({
+            "text": el.get("text") or "",
+            "desc": el.get("content-desc") or "",
+            "class": el.get("class") or "",
+            "clickable": el.get("clickable") == "true",
+            "enabled": el.get("enabled") == "true",
+            "bounds": (x1, y1, x2, y2),
+        })
+    return nodes
+
+
+def center_of(bounds):
+    return ((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
+
+
+def text_point(nodes, label, icon=False):
+    matches = []
+    for node in nodes:
+        if not node["enabled"]:
+            continue
+        width = node["bounds"][2] - node["bounds"][0]
+        if icon:
+            ok = node["text"] == label or node["desc"] == label
+            ok = ok and width < 200
+        else:
+            ok = node["text"] == label
+        if ok:
+            matches.append(node)
+    if not matches:
+        return None
+    chosen = min(matches, key=lambda node: (node["bounds"][2] - node["bounds"][0]) *
+                 (node["bounds"][3] - node["bounds"][1]))
+    return center_of(chosen["bounds"])
+
+
+def row_action_point(nodes, anchor_text):
+    anchors = [n for n in nodes if n["enabled"] and n["text"] == anchor_text]
+    if not anchors:
+        return None
+    anchor = min(anchors, key=lambda n: n["bounds"][2] - n["bounds"][0])
+    _, ay1, ax2, ay2 = anchor["bounds"]
+    cy = (ay1 + ay2) // 2
+    candidates = []
+    for node in nodes:
+        if not node["enabled"] or not node["clickable"]:
+            continue
+        x1, y1, x2, y2 = node["bounds"]
+        if y1 <= cy <= y2 and x2 > ax2 and (x2 - x1) < 240:
+            candidates.append(node)
+    if not candidates:
+        return None
+    right = max(n["bounds"][2] for n in candidates)
+    return (right - 22, cy)
+
+
 def check_avd():
     if adb("emu", "avd", "name").decode().splitlines()[:1] != [avd]:
         raise RuntimeError("Another emulator owns the selected port")
@@ -159,25 +226,70 @@ def exercise():
     if first == second or wait_for(committed) != original:
         raise RuntimeError("Session or reply changed after process reclamation")
     (evidence / "restart.png").write_bytes(adb("exec-out", "screencap", "-p"))
-    # Pixel 5, portrait, English. Make a group, a nested project and a chat using touch menus.
-    def tap(x, y):
-        shell("input", "tap", str(x), str(y))
+    # Pixel 5, portrait, English. Resolve live accessibility node bounds so
+    # title-bar and row sizing changes do not invalidate fixed pixel taps.
+    def tap_point(point):
+        shell("input", "tap", str(point[0]), str(point[1]))
         time.sleep(0.8)
 
+    def nodes_now():
+        shell("uiautomator", "dump", "/data/local/tmp/ariamist-ui.xml", check=False)
+        data = adb("exec-out", "cat", "/data/local/tmp/ariamist-ui.xml", check=False)
+        try:
+            return parse_ui_xml(data)
+        except ET.ParseError:
+            return []
+
+    def tap_label(label, icon=False):
+        point = wait_for(lambda: text_point(nodes_now(), label, icon), timeout=15)
+        tap_point(point)
+
+    def tap_row_action(anchor):
+        point = wait_for(lambda: row_action_point(nodes_now(), anchor), timeout=15)
+        tap_point(point)
+
+    def open_sidebar():
+        if text_point(nodes_now(), "Projects"):
+            return
+        tap_label("Sidebar", icon=True)
+        wait_for(lambda: text_point(nodes_now(), "Projects"), timeout=15)
+
     def name(value):
+        edit = wait_for(lambda: next((n for n in nodes_now()
+                                     if "android.widget.EditText" in n["class"] and n["enabled"]), None), timeout=15)
+        tap_point(center_of(edit["bounds"]))
+        for _ in range(3):
+            try:
+                wait_for(lambda: "mInputShown=true" in shell("dumpsys", "input_method"), timeout=8)
+                break
+            except TimeoutError:
+                edit = next((n for n in nodes_now()
+                             if "android.widget.EditText" in n["class"] and n["enabled"]), None)
+                if edit:
+                    tap_point(center_of(edit["bounds"]))
         shell("input", "text", value)
         time.sleep(0.5)
-        tap(864, 902)
+        tap_label("Save")
 
-    tap(246, 205)
-    tap(997, 369)
-    tap(819, 489)
+    def tree_named(label):
+        result = snapshot()
+        if not result:
+            return None
+        tree = result[2]
+        return next((item for item in tree.get("nodes", []) if item["name"] == label), None)
+
+    open_sidebar()
+    tap_row_action("Projects")
+    tap_label("New group")
     name("mobile")
-    tap(990, 719)
-    tap(753, 952)
+    wait_for(lambda: tree_named("mobile"), timeout=20)
+    tap_row_action("mobile")
+    tap_label("New project")
     name("project")
-    tap(989, 826)
-    tap(750, 950)
+    wait_for(lambda: (tree_named("project") or {}).get("parent") ==
+             (tree_named("mobile") or {}).get("id", ""), timeout=20)
+    tap_row_action("project")
+    tap_label("New chat")
 
     def saved_project():
         result = snapshot()
@@ -198,7 +310,7 @@ def exercise():
     start()
     if wait_for(saved_project) != saved:
         raise RuntimeError("Lost Android project after restart")
-    tap(246, 205)
+    open_sidebar()
     (evidence / "projects.png").write_bytes(adb("exec-out", "screencap", "-p"))
     print("Android API 35 x86_64 Echo, project tree, background process reclamation and cold restart passed")
 
