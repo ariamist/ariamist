@@ -36,7 +36,7 @@ jobs:
           - {target: ios, runner: macos-15, nonblocking: true}
           - {target: linux, runner: ubuntu-24.04}
           - {target: android, runner: ubuntu-24.04}
-          - {target: web, runner: ubuntu-24.04}
+          - {target: web, runner: ubuntu-24.04, nonblocking: true}
     defaults:
       run:
         shell: bash
@@ -311,8 +311,7 @@ jobs:
           - Windows: x64 setup installer (`*-Setup-*.exe`).
           - Linux: RPM and DEB packages (`x86_64`).
           - Android: release APK (`arm64-v8a` and `x86_64`, unsigned build output — sign externally before distribution or sideload).
-          - Web: static bundle (`ariamist-{version}-web.tar.gz`, serve from an HTTPS or loopback origin under the same site root).
-          - macOS and iOS build jobs are non-blocking and optional in this release; macOS DMG is attached only if that job produced one. iOS simulator builds are not distributed as release packages.
+          - Web bundle (`ariamist-{version}-web.tar.gz`), macOS DMG and other non-blocking outputs: attached only when the corresponding job produced them. macOS, iOS and Web build jobs are non-blocking; iOS simulator builds are not distributed as release packages.
 
           See the repository `docs/usage.md`, `docs/release-matrix.md` and `docs/updates.md` for platform boundaries, folder authorization and update notes.
           """
