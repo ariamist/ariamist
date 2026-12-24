@@ -169,6 +169,10 @@ jobs:
       - name: Run host tests
         if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         run: |
+          if [[ "$TARGET" == windows ]]; then
+            # Place shared runtime DLLs next to ariamist_tests.exe so Windows loader finds them.
+            find "$BUILD_PATH" -name '*.dll' -exec cp -n {} "$BUILD_PATH" \;
+          fi
           command=(ctest --test-dir "$BUILD_PATH" --output-on-failure --no-tests=error --output-junit results.xml)
           if [[ "$TARGET" == linux ]]; then
             ARIAMIST_TEST_USE_DISPLAY=1 GDK_BACKEND=x11 xvfb-run -a "${command[@]}"
@@ -320,7 +324,9 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber release-assets/*
           else
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            # Omit --target: commits touching .github/workflows otherwise require a workflows scope
+            # that GITHUB_TOKEN cannot receive, and the tag already exists on tag pushes.
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
               --title "Ariamist ${version}" --notes-file release-notes.md release-assets/*
           fi
         env:
