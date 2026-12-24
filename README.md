@@ -6,6 +6,17 @@
 
 Ariamist 是一款跨平台 AI 助手，使用 C++23、[HuxerUI](https://github.com/HuxerUI/HuxerUI) 和 [AgentKit](https://github.com/HuxerUI/Lib-AgentKit) 构建。你可以切换模型、继续上次的对话，让多个智能体分工，并在桌面端审阅和批准文件修改。
 
+### 能力概览
+
+- **多模型与推理控制**：支持 OpenAI Chat（OpenAI、DeepSeek、GLM 及兼容端点）、Anthropic Messages、OpenAI Responses 和 Gemini GenerateContent / Interactions；按模型版本设置推理强度与图片输入，提供连接测试、限流重试和系统钥匙串凭据管理，内置免密钥本地 Echo。
+- **受审批的工作区工具**：逐目录、逐会话、逐模型授权。支持文本读取、字面搜索、多段替换、`create_file`、`mkdir`、`wc_lines` 和 `shell` 命令；修改与命令逐次预览审批，命令有输出与超时上限，取消时终止进程组，并保存本地执行回执与版本历史，可本地提议修订或回滚。
+- **多智能体与跨会话协作**：自定义带指令、默认模型、目录权限和限额的角色预设，单层委派最多 2 个并发子任务；跨会话文本请求需明确收发授权、审阅回复和 1–10 分钟时限，不自动共享历史或权限。
+- **工作台工具面板**：右侧标签页包含旁聊（划词追问）、上下文、本地终端、内嵌浏览器和文件浏览预览；支持图片附件、语音输入（平台可用时）、Git 分支显示与本地切换。
+- **命令、规则与技能**：`/new`、`/compact`、`/goal`、`/settings` 斜杠命令，`@目录别名/路径` 多目录引用，按目标路径分层加载 `AGENTS.md` 及全局/项目指令，以及版本化工作区技能（只读说明与参考资料）。
+- **MCP 与插件**：HTTP（HTTPS 或回环地址）与 Linux stdio MCP 服务，按工具白名单授权并逐次审批；桌面端支持本地插件包检查、按摘要安装、启停、卸载和 Prompt 扩展。
+- **项目树与多目录工作区**：多级分组、项目与未分配会话，拖拽或菜单整理，多根目录别名与主目录，重启恢复选择但不保留目录授权。
+- **平台边界**：本地目录/命令工具、插件与桌面更新面向桌面端（工具链以 Linux 实测最完整，stdio MCP 仅 Linux）；Web 与移动端不提供本地目录、命令、stdio MCP 或插件能力。完整说明与限制见[使用指南](docs/usage.md)。
+
 ### 快速开始
 
 以 Linux 为例，先安装 Git、HuxerUI CLI、CMake、支持 C++23 的编译器和[系统依赖](docs/build.md#prerequisites)。首次构建需要联网。
@@ -25,6 +36,17 @@ huxerui run linux
 ## English
 
 Ariamist is a cross-platform AI assistant built with C++23, [HuxerUI](https://github.com/HuxerUI/HuxerUI) and [AgentKit](https://github.com/HuxerUI/Lib-AgentKit). Switch models, resume conversations, delegate tasks to other agents and review file changes before approving them on desktop.
+
+### Capabilities
+
+- **Models and reasoning**: OpenAI Chat (OpenAI, DeepSeek, GLM and compatible endpoints), Anthropic Messages, OpenAI Responses and Gemini GenerateContent / Interactions; per-revision reasoning effort and image toggle, connection tests, rate-limit retries, OS keyring credentials and a key-free local Echo model.
+- **Approval-gated workspace tools**: per-folder, per-chat and per-model grants for text read, literal search, multi-hunk edits, `create_file`, `mkdir`, `wc_lines` and `shell`; each edit and command is previewed and approved with output/timeout limits, process-group cancellation, local receipts, version review and local rollback proposals.
+- **Multi-agent delegation and collaboration**: role presets with instructions, model, folder permissions and limits; one-level delegation with up to two concurrent children; cross-chat text requests with an allowlist, reviewed replies and 1–10 minute deadlines that never share history or permissions automatically.
+- **Workbench panels**: tabbed right dock with side chat (selection follow-ups), context, local terminal, embedded browser and file browser/preview; image attachments, voice input (where available) and Git branch display/local branch switching.
+- **Commands, rules and skills**: `/new`, `/compact`, `/goal` and `/settings` slash commands, `@alias/path` references across roots, layered `AGENTS.md` by target path plus global/project instructions, and versioned workspace skills (instructions and references only).
+- **MCP and plugins**: HTTP (HTTPS or loopback) and Linux stdio MCP with per-tool allowlists and per-call approvals; desktop plugins inspected and installed from local packages with digest approval, enable/disable/uninstall and a Prompt extension point.
+- **Project tree and multi-root workspaces**: nested groups, projects and unassigned chats, drag-and-drop or menu organization, aliased multi-root folders and a primary root; selections persist across restarts while folder grants do not.
+- **Platform boundaries**: local folder/shell tools, plugins and desktop updates target desktop (most thoroughly tested on Linux; stdio MCP is Linux-only). Web and mobile omit local folder/command tools, stdio MCP and plugins. See the [user guide](docs/usage.md) for details.
 
 ### Quick start
 

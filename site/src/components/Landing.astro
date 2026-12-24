@@ -1,5 +1,18 @@
 ---
-import { MessageSquareText, Network, ShieldCheck } from '@lucide/astro';
+import {
+  BookOpenText,
+  Brain,
+  Cpu,
+  FileDiff,
+  GitBranch,
+  Layers,
+  MessageSquareText,
+  Network,
+  PanelRight,
+  Plug,
+  ShieldCheck,
+  Sparkles,
+} from '@lucide/astro';
 import logo from '../../../resources/images/ariamist.png';
 import ThemePicker from './ThemePicker.astro';
 import '../styles/site.css';
@@ -10,24 +23,93 @@ const zh = lang === 'zh-CN';
 const other = zh ? { lang: 'en', name: 'English', path: 'en.html' } : { lang: 'zh-CN', name: '中文', path: './' };
 const start = zh ? '快速开始' : 'Get started';
 const repo = 'https://github.com/ariamist/ariamist';
+const usageDoc = repo + '/blob/main/docs/usage.md';
 const features = [
   {
-    Icon: MessageSquareText,
-    title: zh ? '接着上次聊' : 'Resume a conversation',
-    text: zh ? '对话历史保存在本机。为每个对话选定模型，也可以只为下一条消息临时切换。'
-             : 'Your chat history stays on your device. Choose a model for a conversation or switch for just one message.',
-  },
-  {
-    Icon: Network,
-    title: zh ? '让智能体分工' : 'Delegate to agents',
-    text: zh ? '为不同角色设置指令。把调研和审阅分给不同的智能体，在主对话中查看结果。'
-             : 'Give each agent a role. Assign research to one and review to another, then see their results in the main chat.',
+    Icon: Cpu,
+    title: zh ? '多模型与推理强度' : 'Multi-model and reasoning effort',
+    text: zh
+      ? '支持 OpenAI Chat（OpenAI、DeepSeek、GLM 及通用兼容端点）、Anthropic Messages、OpenAI Responses 和 Gemini GenerateContent / Interactions。每个模型版本可独立设置推理强度与图片输入，支持连接测试、限流自动重试和系统钥匙串凭据存储，也内置免密钥本地 Echo。'
+      : 'Connect OpenAI Chat (OpenAI, DeepSeek, GLM and compatible endpoints), Anthropic Messages, OpenAI Responses and Gemini GenerateContent / Interactions. Set reasoning effort and image input per model revision, with connection tests, rate-limit retries, OS keyring credentials and a built-in local Echo model.',
   },
   {
     Icon: ShieldCheck,
-    title: zh ? '确认每次修改' : 'Review each edit',
-    text: zh ? '在桌面端指定可访问的文件夹。先看差异再批准写入，需要时可以回滚到之前的版本。'
-             : 'On desktop, choose which folder an agent can access. Read the diff before approving a change and roll back if needed.',
+    title: zh ? '受审批的工作区工具' : 'Approval-gated workspace tools',
+    text: zh
+      ? '按目录、会话和模型版本分别授权。模型可读取文本、搜索字面量，并请求多段替换、create_file、mkdir、wc_lines 或 shell 命令；修改与命令逐次预览批准，拒绝不产生副作用。命令输出限 128 KiB，超时或取消终止进程组，本地保存执行回执。'
+      : 'Grant folder access per chat and model revision. Agents read text and search literals, and request multi-hunk edits, create_file, mkdir, wc_lines or shell commands. Every change and command is previewed and approved individually; denials cause no side effects. Shell output is capped at 128 KiB, process groups are killed on timeout or cancel, and receipts stay local.',
+  },
+  {
+    Icon: FileDiff,
+    title: zh ? '版本审阅与本地回滚' : 'Version review and rollback',
+    text: zh
+      ? '每个会话按文件追踪已批准的修改版本，提供代码差异、Markdown、表格和日志视图，并展示来源与审批链路。可基于最新版本本地提议修订或回滚，无需重新调用模型；原文件内容变动时拒绝覆盖。'
+      : 'Track approved file versions per conversation with code diff, Markdown, tabular and log views plus full approval provenance. Propose a revision or rollback locally without calling the model; writes are refused if the file on disk has changed.',
+  },
+  {
+    Icon: Network,
+    title: zh ? '多智能体委派与协作' : 'Agent delegation and collaboration',
+    text: zh
+      ? '配置带指令、默认模型、目录权限和执行限额的智能体预设，单层委派最多 2 个并发子任务。跨会话协作以文本请求方式进行，需指定允许的发送方、审阅回复并设置 1–10 分钟时限，不自动共享历史、文件或权限。'
+      : 'Create agent presets with instructions, a default model, folder permissions and run limits, delegating up to two concurrent child tasks one level deep. Cross-chat collaboration exchanges explicit text requests with an allowlist, reviewed replies and 1–10 minute deadlines, never history, files or permissions.',
+  },
+  {
+    Icon: PanelRight,
+    title: zh ? '标签式右侧工具栏' : 'Tabbed right dock',
+    text: zh
+      ? '旁聊、上下文、终端、浏览器和文件作为独立标签共存，随时新建或关闭。旁聊用于划词追问，使用隔离的无工具助手且不进入历史列表；浏览器内置地址栏与前进、后退、刷新；文件面板浏览授权目录并预览文本或 Markdown。'
+      : 'Side chat, Context, Terminal, Browser and Files live side by side as closable tabs. Side chat follows selected text with an isolated tool-free assistant and stays out of history. Browser includes address bar, back, forward and reload. Files browses granted folders and previews text or Markdown.',
+  },
+  {
+    Icon: BookOpenText,
+    title: zh ? '斜杠命令、技能与规则' : 'Commands, skills and rules',
+    text: zh
+      ? '内置 /new、/compact 上下文压缩、/goal 目标模式和 /settings 命令，支持用 @目录别名/路径 引用多根目录文件。按目标路径分层加载从根到子目录的 AGENTS.md（子目录优先），可叠加全局与项目指令，桌面端还能选择版本化工作区技能（只读说明，不执行脚本）。'
+      : 'Built-in /new, /compact context compaction, /goal and /settings commands, plus @alias/path references across roots. Load layered AGENTS.md from root to subfolder (deeper rules win) alongside global and project instructions, and pick versioned workspace skills on desktop (instructions and references only, no scripts run).',
+  },
+  {
+    Icon: Plug,
+    title: zh ? 'MCP 工具生态' : 'MCP server integration',
+    text: zh
+      ? '支持 HTTP（HTTPS 或本机回环，Bearer 令牌存钥匙串且不跟随跳转）与 Linux stdio 服务。隔离测试发现后按会话和模型版本勾选工具白名单，每次调用单独审批；启动自动重连，断连的未知结果绝不自动重发。'
+      : 'Connect HTTP MCP servers (HTTPS or loopback, keyring bearer tokens, no redirects) and Linux stdio servers. Test discovery in isolation, allowlist individual tools per chat and model revision, and approve each call. Servers reconnect at startup and unknown outcomes are never resent automatically.',
+  },
+  {
+    Icon: GitBranch,
+    title: zh ? '项目分组与 Git 上下文' : 'Project tree and Git context',
+    text: zh
+      ? '多级分组与项目管理会话，支持拖拽或菜单移动、折叠状态记忆、搜索分页和最近会话。项目可关联多个带别名的根目录并指定主目录；原生非 Web 端还在输入框上方显示当前 Git 分支与改动数，可直接切换本地分支。'
+      : 'Organize chats into nested groups and projects with drag-and-drop or menus, saved collapse state, paged search and recent chats. Projects link multiple aliased root folders with a primary root. Native non-Web builds also show the current Git branch and change count above the composer with local branch switching.',
+  },
+  {
+    Icon: Sparkles,
+    title: zh ? '图片、语音与插件' : 'Images, voice and plugins',
+    text: zh
+      ? '支持 PNG/JPEG 图片粘贴或拖入（需模型开启视觉能力）、平台可用时的语音转文字输入，以及桌面插件管理：检查本地插件包、核对摘要后安装、启用或禁用、卸载，并通过 Prompt 扩展点向输入框提供提示词模板。'
+      : 'Paste or drop PNG/JPEG images (on vision-enabled models), dictate with system speech recognition where available, and manage desktop plugins: inspect local packages, approve installs by digest, enable or disable, uninstall, and expose prompt templates through the Prompt extension point.',
+  },
+];
+const boundaries = [
+  {
+    Icon: Layers,
+    title: zh ? '桌面端（Linux / Windows / macOS）' : 'Desktop (Linux / Windows / macOS)',
+    text: zh
+      ? '提供完整目录工具、审批与版本审阅、插件和桌面更新检查。文件与命令工具在 Linux 已完成端到端实测，Windows 与 macOS 的原生权限及取消流程仍需专项验收；stdio MCP 目前仅支持 Linux。自管理安装包在配置公钥后可下载并安装 Ed25519 签名更新。'
+      : 'Full folder tools, approvals, version review, plugins and desktop update checks. File and command tools are verified end to end on Linux; native permission and cancellation flows on Windows and macOS still need dedicated validation. Stdio MCP is Linux-only. Self-managed builds configured with a public key can download and install Ed25519-signed updates.',
+  },
+  {
+    Icon: MessageSquareText,
+    title: zh ? 'Web 与移动端（Web / Android / iOS）' : 'Web and mobile (Web / Android / iOS)',
+    text: zh
+      ? '支持多模型对话、MCP HTTP、项目分组与本地持久化（Web 使用 IndexedDB，密钥仅在当前页面内存；Android 使用 Keystore 保护凭据）。这些平台不提供本地目录或命令工具、stdio MCP、插件和桌面更新器。'
+      : 'Support multi-model chat, MCP over HTTP, project organization and local persistence (IndexedDB on Web with keys kept in page memory only, and Android Keystore on Android). They do not register local folder or command tools, stdio MCP, plugins or the desktop updater.',
+  },
+  {
+    Icon: Brain,
+    title: zh ? '工具调用前提与数据边界' : 'Tool prerequisites and data boundaries',
+    text: zh
+      ? '目录与命令工具需要已保存、支持函数调用的 Chat Completions 模型并逐目录授权；本地 Echo、环境变量模型与旁聊不开放这些工具。文件夹授权和跨会话权限仅保留在内存中，重启后需重新授权。'
+      : 'Folder and shell tools require a saved Chat Completions model with function calling and per-folder grants; local Echo, environment models and side chats do not receive them. Folder and cross-chat permissions live in memory only and must be granted again after restart.',
   },
 ];
 ---
@@ -47,8 +129,8 @@ const features = [
   </script>
   <title>Ariamist · {zh ? '跨平台 AI 工作台' : 'A cross-platform AI workspace'}</title>
   <meta name="description" content={zh
-    ? '用 Ariamist 管理对话与模型，让智能体分工，审阅每一次文件修改。'
-    : 'Manage conversations and models, delegate work to agents and review file changes with Ariamist.'} />
+    ? '跨平台 AI Agent 工作台：多模型与推理控制、受审批的文件与命令工具、多智能体协作、MCP 与插件。'
+    : 'A cross-platform AI agent workspace with multi-model reasoning controls, approval-gated file and shell tools, multi-agent collaboration, MCP and plugins.'} />
   <link rel="alternate" hreflang={other.lang} href={other.path} />
   <link rel="icon" href={logo.src} />
 </head>
@@ -58,6 +140,7 @@ const features = [
     <nav>
       <a href="#features">{zh ? '功能' : 'Features'}</a>
       <a href="#start">{start}</a>
+      <a href={usageDoc}>{zh ? '使用指南' : 'User guide'} ↗</a>
       <a href={repo + '/tree/main/docs'}>{zh ? '文档' : 'Docs'} ↗</a>
       <a class="language" href={other.path} lang={other.lang} hreflang={other.lang}>{other.name}</a>
       <ThemePicker zh={zh} />
@@ -84,14 +167,43 @@ const features = [
         </a>
       </div>
     </section>
-    <section class="wrap features" id="features" aria-label={zh ? '主要功能' : 'Key features'}>
-      {features.map(({ Icon, title, text }) => (
-        <article>
-          <Icon aria-hidden="true" size={34} />
-          <h2>{title}</h2>
-          <p>{text}</p>
-        </article>
-      ))}
+    <section class="wrap feature-section" id="features" aria-label={zh ? 'Agent 能力概览' : 'Agent capabilities'}>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">{zh ? '能力概览' : 'CAPABILITIES'}</p>
+          <h2>{zh ? '当前 Agent 能做什么' : 'What the agent can do today'}</h2>
+        </div>
+        <a class="doc-link" href={usageDoc}>{zh ? '查看完整使用指南' : 'Read the full user guide'} ↗</a>
+      </div>
+      <div class="features">
+        {features.map(({ Icon, title, text }) => (
+          <article>
+            <Icon aria-hidden="true" size={28} />
+            <h3>{title}</h3>
+            <p>{text}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+    <section class="wrap boundary-section" aria-label={zh ? '平台能力边界' : 'Platform boundaries'}>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">{zh ? '边界说明' : 'BOUNDARIES'}</p>
+          <h2>{zh ? '各平台与工具前提' : 'Platform and tool boundaries'}</h2>
+        </div>
+        <a class="doc-link" href={repo + '/blob/main/docs/release-matrix.md'}>{zh ? '交付与验收矩阵' : 'Release matrix'} ↗</a>
+      </div>
+      <div class="boundaries">
+        {boundaries.map(({ Icon, title, text }) => (
+          <article>
+            <div class="boundary-title">
+              <Icon aria-hidden="true" size={22} />
+              <h3>{title}</h3>
+            </div>
+            <p>{text}</p>
+          </article>
+        ))}
+      </div>
     </section>
     <section id="start" class="wrap start">
       <div>
