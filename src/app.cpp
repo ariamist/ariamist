@@ -214,13 +214,17 @@ View AgentWorkspace() {
 
   View right_card;
   if (show_right) {
-    right_card = ariamist::RightSidebar();
+    right_card = ariamist::RightSidebar().With(ClipChildren(), Grow(1.0F));
     if (!compact) {
-      right_card = std::move(right_card).With(
+      const float radius = theme.shapes.extra_large;
+      const float inset = radius * 0.3F;
+      right_card = Column { std::move(right_card) }.With(
           Frame{.width = 320.0F},
+          CrossAlign(CrossAxisAlignment::Stretch),
+          Padding(EdgeInsets::Symmetric(inset, inset)),
+          Background(theme.colors.surface),
           Border{.color = theme.colors.outline, .width = 1.0F},
-          CornerRadius(theme.shapes.extra_large),
-          ClipChildren()
+          CornerRadius(radius)
       );
     }
   }
