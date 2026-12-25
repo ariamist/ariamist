@@ -251,7 +251,7 @@ View TerminalPanel() {
   auto state = UseService<AgentAppState>();
   auto tasks = UseTaskScope();
   auto dialogs = UseDialog();
-  auto menu = UseMenu();
+  auto popup = UsePopup();
   auto anchor = UseViewHandle();
   auto holder = UseState(std::shared_ptr<TerminalState>{});
   auto selected_connection = UseState(std::string{});
@@ -318,21 +318,26 @@ View TerminalPanel() {
     StringVariant label = current_label.empty() ? StringVariant(app::strings::connection_local)
                                                 : StringVariant(current_label);
     auto open_menu = [=, connections = connections, dialogs = dialogs] {
-      std::vector<MenuEntry> items;
-      items.push_back(MenuItem(app::strings::connection_local, [selected_connection] {
-        selected_connection = std::string{};
-      }).Checked(selected_id.empty()));
-      if (!connections.empty()) items.push_back(MenuSection{});
+      std::vector<CheckPopupEntry> items;
+      items.push_back({
+          .label = app::strings::connection_local,
+          .checked = selected_id.empty(),
+          .on_click = [selected_connection] { selected_connection = std::string{}; },
+      });
+      if (!connections.empty()) items.push_back({.kind = CheckPopupEntry::Kind::Section});
       for (const auto& item : connections) {
-        items.push_back(MenuItem(StringVariant(ConnectionLabel(item)),
-            [selected_connection, id = item.id] { selected_connection = id; })
-            .Checked(selected_id == item.id));
+        items.push_back({
+            .label = StringVariant(ConnectionLabel(item)),
+            .checked = selected_id == item.id,
+            .on_click = [selected_connection, id = item.id] { selected_connection = id; },
+        });
       }
-      items.push_back(MenuSection{});
-      items.push_back(MenuItem(app::strings::connection_manage, [dialogs] {
-        dialogs.Show(ConnectionDialog);
-      }));
-      menu.Show(anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
+      items.push_back({.kind = CheckPopupEntry::Kind::Section});
+      items.push_back({
+          .label = app::strings::connection_manage,
+          .on_click = [dialogs] { dialogs.Show(ConnectionDialog); },
+      });
+      ShowCheckPopup(popup, anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
     };
     toolbar = Column {
       Row {

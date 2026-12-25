@@ -4,6 +4,7 @@ module;
 
 export module ariamist.agent;
 export import ariamist.projects;
+export import ariamist.workspace;
 
 export namespace ariamist {
   using ariamist::AgentAppState;

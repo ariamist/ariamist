@@ -7,6 +7,7 @@
 #include <thread>
 #include <set>
 #include <source_location>
+#include <cmath>
 #include <cstdlib>
 
 #include <huxerui/huxerui.h>
@@ -125,9 +126,36 @@ void EchoTest(bool retry) {
   auto hello = chat.Find(UiSelector::Text("hello"));
   auto echo = chat.Find(UiSelector::Text("Echo: hello"));
   ui.PumpUntil([&] { return echo.Count() == 1 && hello.Count() == 1; });
+  if (!retry) {
+    const auto user_bubble = chat.Find(UiSelector::Key("chat-user-bubble")).One();
+    const auto reply_text = echo.One();
+    Check(user_bubble.bounds.x > reply_text.bounds.x,
+          "user message should sit on the right of assistant message");
+    Check(!chat.Find(UiSelector::Text("You")).Exists() &&
+          !chat.Find(UiSelector::Text("Assistant")).Exists(),
+          "speaker labels You/Assistant should be hidden in chat");
+    ui.Find(UiSelector::Key("toggle-right-sidebar")).Tap();
+    auto main_div = ui.Find(UiSelector::Key("main-header-divider"));
+    auto right_div = ui.Find(UiSelector::Key("right-header-divider"));
+    ui.PumpUntil([&] { return main_div.Exists() && right_div.Exists(); });
+    const float diff = std::abs(main_div.One().bounds.y - right_div.One().bounds.y);
+    Check(diff <= 0.1F, "main and right sidebar header dividers misaligned");
+    ui.Find(UiSelector::Key("toggle-right-sidebar")).Tap();
+    ui.PumpUntil([&] { return !right_div.Exists(); });
+  }
   ui.Find(UiSelector::Key("sidebar-new-standalone-chat")).Tap();
   ui.PumpUntil([&] { return f.state->active.Get() != id && ui.Find(UiSelector::Key("composer")).Exists() &&
       !ui.Find(UiSelector::Text("Echo: hello")).Exists(); });
+  if (!retry) {
+    auto back = ui.Find(UiSelector::Key("nav-back"));
+    auto forward = ui.Find(UiSelector::Key("nav-forward"));
+    ui.PumpUntil([&] { return back.Exists() && back.One().enabled; });
+    back.Tap();
+    ui.PumpUntil([&] { return f.state->active.Get() == id; });
+    ui.PumpUntil([&] { return forward.Exists() && forward.One().enabled; });
+    forward.Tap();
+    ui.PumpUntil([&] { return f.state->active.Get() != id; });
+  }
   Check(f.attempts == (retry ? 2 : 1), "duplicate startup");
   f.Close();
 }
@@ -136,10 +164,37 @@ void StreamTest(std::string_view mode) {
   auto script = std::make_shared<test::Script>();
   script->fail = mode == "failure";
   Fixture f(false, script);
-  f.Send();
   auto& ui = f.ui;
+  auto send_btn = ui.Find(UiSelector::Key("chat-send/Send"));
+  ui.PumpUntil([&] { return send_btn.Exists(); });
+  const auto send_bounds = send_btn.One().bounds;
+  f.Send();
   auto stop = ui.Find(UiSelector::Key("agent-chat-stop"));
   ui.PumpUntil([&] { return stop.Exists() && ui.Find(UiSelector::Text("First chunk")).Exists(); });
+  const auto stop_bounds = stop.One().bounds;
+  Check(std::abs(stop_bounds.x - send_bounds.x) <= 1.0F &&
+        std::abs(stop_bounds.y - send_bounds.y) <= 1.0F &&
+        std::abs(stop_bounds.width - send_bounds.width) <= 1.0F &&
+        std::abs(stop_bounds.height - send_bounds.height) <= 1.0F,
+        "stop button should replace send button in place at the bottom-right corner");
+  Check(!ui.Find(UiSelector::Key("chat-sending-message")).Exists() &&
+        !ui.Find(UiSelector::Key("chat-run-progress")).Exists() &&
+        !ui.Find(UiSelector::Key("chat-work-progress")).Exists() &&
+        !ui.Find(UiSelector::Key("chat-stop-progress")).Exists(),
+        "redundant running status shown outside stop button");
+  Check(!ui.Find(UiSelector::Key("chat-send/Send")).Exists(),
+        "send and stop buttons should share one slot when input is empty");
+  if (mode == "stream") {
+    ui.Find(UiSelector::Key("composer")).ReplaceText("follow up while running");
+    ui.Pump();
+    Check(stop.Exists() && !ui.Find(UiSelector::Key("chat-send/Send")).Exists() &&
+          !ui.Find(UiSelector::Key("chat-send/Queue message")).Exists(),
+          "send button should not add a second slot while running");
+    ui.Find(UiSelector::Key("composer")).ReplaceText("");
+    ui.Pump();
+  }
+  Check(!ui.Find(UiSelector::Text("Running · script")).Exists(),
+        "running model badge should not be shown in composer");
   if (mode == "cancel") stop.Tap();
   if (mode != "shutdown") {
     ui.PumpUntil([&] { return !stop.Exists(); }, {.timeout = std::chrono::seconds(5)});
@@ -399,17 +454,19 @@ void PaginationTest() {
   state->SaveProjects(tree);
   f.Wait([&] { return !state->busy; });
   Check(state->Projects() == tree, "session assignment failed");
+  auto search_btn = f.ui.Find(UiSelector::Key("global-search"));
+  f.Wait([&] { return search_btn.Exists(); });
+  search_btn.Tap();
   auto search = f.ui.Find(UiSelector::Key("project-search"));
   f.Wait([&] { return search.Exists(); });
   search.Tap();
   search.ReplaceText("Nested needle");
   auto match = f.ui.Find(UiSelector::Key("open-" + deep.id.value));
-  f.Wait([&] { return match.Exists() && f.ui.Find(UiSelector::Key("toggle-" + first)).Exists(); });
+  f.Wait([&] { return match.Exists(); });
   match.Tap();
-  f.Wait([&] { return !state->busy && state->active.Get() == deep.id; });
-  search.Tap();
-  search.ReplaceText("");
-  f.Wait([&] { return !f.ui.Find(UiSelector::Key("toggle-" + first)).Exists(); });
+  f.Wait([&] { return !state->busy && state->active.Get() == deep.id && !search.Exists(); });
+  auto filter_btn = f.ui.Find(UiSelector::Key("sidebar-filter"));
+  f.Wait([&] { return filter_btn.Exists(); });
   tree.Remove(middle);
   Check(tree.Find(bottom)->parent == top && tree.Valid(), "group promotion");
   tree.Remove(first);
@@ -456,7 +513,7 @@ void LocaleTest(std::string_view mode, const char* path) {
     f.Wait([&] { return key("lang-zh").Exists(); });
     key("lang-zh").Tap();
     f.Wait([&] { return !state->busy && state->Preference("language") == "zh"; });
-    f.Wait([&] { return text("完成").Exists(); });
+    f.Wait([&] { return text("返回对话").Exists(); });
     f.Wait([&] { return !key("lang-en").Exists(); });
 #if ARIAMIST_DESKTOP
     key("settings-nav-mcp").Tap();
@@ -464,9 +521,9 @@ void LocaleTest(std::string_view mode, const char* path) {
     key("settings-nav-about").Tap();
     f.Wait([&] { return text("检查更新").Exists(); });
 #endif
-    text("完成").Tap();
+    key("settings-back").Tap();
     ui.Pump(std::chrono::milliseconds(400));
-    f.Wait([&] { return text("对话").Exists() && text("设置").Count() == 1; });
+    f.Wait([&] { return text("项目").Exists() && text("设置").Count() == 1; });
     key("toggle-sidebar").Tap();
     f.Wait([&] { return !state->busy && !text("设置").Exists(); });
     state->SetPreference("appearance", "dark");
@@ -484,14 +541,16 @@ void LocaleTest(std::string_view mode, const char* path) {
     ui.SetWindowMetrics({.viewport = {480, 360}});
     ui.Pump();
     text("设置").Tap();
-    f.Wait([&] { return text("完成").Exists(); });
+    f.Wait([&] { return key("settings-nav-models").Exists(); });
     ui.Pump(std::chrono::milliseconds(400));
+    Check(!text("添加模型").Exists(), "add model button should only appear in models section");
+    key("settings-nav-models").Tap();
+    f.Wait([&] { return text("添加模型").Exists(); });
     auto visible = [&](const std::string& label) {
       const auto node = text(label).One();
       Check(node.in_viewport && node.bounds.y >= 0 && node.bounds.y + node.bounds.height <= 360,
             "compact dialog action clipped");
     };
-    visible("完成");
     visible("添加模型");
     text("添加模型").Tap();
     f.Wait([&] { return text("关闭").Exists(); });
@@ -501,8 +560,8 @@ void LocaleTest(std::string_view mode, const char* path) {
     text("关闭").Tap();
     f.Wait([&] { return !text("关闭").Exists(); });
     ui.Pump(std::chrono::milliseconds(400));
-    text("完成").Tap();
-    f.Wait([&] { return !text("完成").Exists(); });
+    key("settings-back").Tap();
+    f.Wait([&] { return !key("settings-page").Exists(); });
     ui.Pump(std::chrono::milliseconds(400));
     if (!key("composer").Exists()) key("toggle-sidebar").Tap();
     f.Wait([&] { return key("composer").Exists(); });
@@ -553,7 +612,11 @@ void ModelTest(std::string_view mode, const char* path) {
     auto settings = f.ui.Find(UiSelector::Text("Settings"));
     f.Wait([&] { return settings.Exists(); });
     settings.Tap();
-    auto add = f.ui.Find(UiSelector::Text("Add model"));
+    auto models_nav = f.ui.Find(UiSelector::Key("settings-nav-models"));
+    f.Wait([&] { return models_nav.Exists(); });
+    Check(!f.ui.Find(UiSelector::Key("add-model")).Exists(), "add model button visible outside models section");
+    models_nav.Tap();
+    auto add = f.ui.Find(UiSelector::Key("add-model"));
     f.Wait([&] { return add.Exists(); });
     f.ui.Pump(std::chrono::milliseconds(400));
     add.Tap();
@@ -626,6 +689,7 @@ void ModelTest(std::string_view mode, const char* path) {
     Check(!secret.One().value.has_value() && !f.ui.Find(UiSelector::Text(key)).Exists(), "exposed token");
     f.ui.Find(UiSelector::Text("Save")).Tap();
     f.Wait([&] { return !state->busy && state->Models().size() == 2; });
+    f.Wait([&] { return !f.ui.Find(UiSelector::Key("model-name")).Exists(); });
     Check(state->notice.Get() == ariamist::ModelNotice::MemoryOnly, "missing memory-only notice");
     auto edited = state->Models().back();
     Check(edited.ref.version == 1 && edited.endpoint.model == "model-a" && edited.reasoning_effort == "high",
@@ -667,7 +731,7 @@ void ModelTest(std::string_view mode, const char* path) {
     f.Wait([&] { return reopened_effort.Exists() && reopened_effort.Find(UiSelector::Text("Low")).Exists(); });
     f.ui.Find(UiSelector::Text("Close")).Tap();
     f.Wait([&] { return !reopened_effort.Exists(); });
-    f.ui.Find(UiSelector::Text("Done")).Tap();
+    f.ui.Find(UiSelector::Key("settings-back")).Tap();
     f.Wait([&] { return !f.ui.Find(UiSelector::Key("settings-page")).Exists(); });
     const auto before_quick_effort = state->Models().back();
     auto picker = f.ui.Find(UiSelector::Key("model-picker"));
@@ -679,7 +743,7 @@ void ModelTest(std::string_view mode, const char* path) {
     auto quick_high = f.ui.Find(UiSelector::AllOf(UiSelector::Text("High"), UiSelector::Enabled(true)));
     f.Wait([&] { return quick_high.Count() == 1; });
     quick_high.Tap();
-    f.Wait([&] { return !state->busy && state->Models().back().ref.version == before_quick_effort.ref.version + 1; });
+    f.Wait([&] { return !effort_menu.Exists() && !state->busy && state->Models().back().ref.version == before_quick_effort.ref.version + 1; });
     Check(state->Models().back().reasoning_effort == "high" &&
           state->Models().back().credential_ref == before_quick_effort.credential_ref &&
           state->next->model == state->Models().back().ref,

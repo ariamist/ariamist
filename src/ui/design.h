@@ -13,6 +13,8 @@ enum class DialogSize { Compact, Standard, Wide };
 enum class BannerTone { Info, Warning, Error, Success };
 enum class BadgeTone { Neutral, Accent, Success, Warning, Danger };
 
+inline constexpr float kHeaderHeight = 44.0F;
+
 struct SegmentOption {
   huxerui::StringVariant label;
   bool selected = false;
@@ -28,6 +30,22 @@ huxerui::Indication CircleHover(const huxerui::ThemeSpec& theme);
 huxerui::Indication SurfaceHover(const huxerui::ThemeSpec& theme, float radius);
 huxerui::Indication SurfaceFocusPress(const huxerui::ThemeSpec& theme, float radius);
 huxerui::Color RowSurfaceColor(const huxerui::ThemeSpec& theme, bool selected, bool hovered);
+
+struct CheckPopupEntry {
+  enum class Kind { Item, Section, Header };
+  Kind kind = Kind::Item;
+  huxerui::StringVariant label = huxerui::StringVariant("");
+  bool checked = false;
+  bool enabled = true;
+  std::function<void()> on_click;
+  std::string key;
+};
+
+void ShowCheckPopup(huxerui::PopupHandle popup,
+                    const huxerui::ViewHandle& anchor,
+                    std::vector<CheckPopupEntry> entries,
+                    huxerui::PopupOptions options = {},
+                    std::function<void()> on_close = {});
 
 huxerui::View DialogFrame(DialogSize size, std::vector<huxerui::View> fields, huxerui::View actions);
 huxerui::View DialogHeader(huxerui::StringVariant title,

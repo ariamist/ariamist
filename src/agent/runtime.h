@@ -4,6 +4,7 @@
 #include "projects/tree.h"
 #include "agent/presets.h"
 #include "config/providers.h"
+#include "workspace/access.h"
 
 #include <huxerui/agentkit/runtime.h>
 #include <huxerui/state.h>
@@ -106,7 +107,9 @@ public:
   void AddMcp(McpGrant grant);
   void UpdateMcp(std::string id, McpAction action);
   huxerui::State<std::optional<huxerui::agentkit::ErrorCode>> mcp_error{std::nullopt};
-  void OpenFolder(std::string path, std::string project = {}, std::string relocate = {});
+  void OpenFolder(std::string path, std::string project = {}, std::string relocate = {},
+                  std::optional<bool> trust = std::nullopt);
+  void CreateProject(std::string parent, std::string name, std::string folder_path = {}, bool trust = false);
   void NewProjectChat(std::string project);
   const ProjectTree& Projects() const { (void)settings_revision.Get(); return projects_; }
   void SaveProjects(ProjectTree tree);
@@ -116,12 +119,21 @@ public:
   huxerui::agentkit::Async<EditReview> ReadReview(huxerui::agentkit::ArtifactRef ref);
   huxerui::agentkit::Async<void> PrepareReview(huxerui::agentkit::ArtifactRef ref,
                                              std::optional<std::string> replacement);
+  void ForkFrom(huxerui::agentkit::MessageRef ref, huxerui::agentkit::Sequence sequence);
+  std::vector<huxerui::agentkit::ToolCallId> RevertibleEditsFrom(const huxerui::agentkit::Message& message) const;
+  void RewindTo(huxerui::agentkit::Message message, bool revert_files,
+                std::function<void(std::string)> restore_draft);
+  huxerui::State<std::optional<int>> rewind_failed_count{std::nullopt};
   std::optional<FolderStatus> Folder() const;
   std::vector<FolderAccess> Folders() const;
   huxerui::agentkit::Async<std::vector<FileEntry>> ListFilesAsync(std::string path);
   huxerui::agentkit::Async<std::string> ReadFileAsync(std::string path);
   void SetFolderRead(FolderStatus expected, bool allow);
   void ForgetFolder(FolderStatus expected);
+  bool FolderTrusted(const huxerui::agentkit::WorkspaceId& id) const;
+  void AutoGrantFolder();
+  SessionApproval ApprovalMode() const;
+  void SetApprovalMode(SessionApproval mode);
   huxerui::State<bool> folder_unavailable{false};
   void Open(huxerui::agentkit::SessionId session);
   void LoadMore();
@@ -213,6 +225,7 @@ private:
   void ChangeMcp(huxerui::agentkit::Async<void> operation);
   std::map<std::string, std::string> temporary_keys_;
   std::set<std::string> inaccessible_keys_;
+  std::set<std::pair<huxerui::agentkit::SessionId, huxerui::agentkit::WorkspaceId>> manually_revoked_;
   std::set<huxerui::agentkit::ModelId> side_chat_models_;
   std::map<std::string, std::string> transient_preferences_;
   std::optional<huxerui::agentkit::Subscription> directory_;

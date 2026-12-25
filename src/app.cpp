@@ -1,4 +1,5 @@
 #include <app_resources.h>
+#include <algorithm>
 #include "ui/design.h"
 #include "ui/shell.h"
 #include "ui/workspace.h"
@@ -22,6 +23,21 @@ namespace kit = huxerui::agentkit;
 namespace {
 
 [[huxerui::composable]]
+View AnimatedPane(View child, float slide_from, bool fade) {
+  auto entered = UseState(false);
+  Lifecycle([entered] { entered = true; });
+  const bool on = entered.Get();
+  const TweenSpec spec{0.20, Easing::EaseOut};
+  View view = View(child).With(
+      Offset(AnimateTo(on ? Point{0.0F, 0.0F} : Point{slide_from, 0.0F}, spec))
+  );
+  if (fade) {
+    view = std::move(view).With(Opacity(AnimateTo(on ? 1.0F : 0.0F, spec)));
+  }
+  return view;
+}
+
+[[huxerui::composable]]
 View AgentWorkspace() {
   using ariamist::Phase;
   const auto state = UseService<ariamist::AgentAppState>();
@@ -30,6 +46,14 @@ View AgentWorkspace() {
   const auto workspace = UseService<ariamist::Workspace>();
   const auto composer_focus = UseViewHandle();
   workspace->composer_focus = composer_focus;
+  const auto current_folder = state->Folder();
+  const auto folder_key = current_folder ? current_folder->id.value : std::string{};
+  const auto model_key = state->next->model ? state->next->model->id.value : std::string{};
+  const bool folder_granted = current_folder && current_folder->granted;
+  const bool folder_supported = current_folder && current_folder->supported;
+  Lifecycle([state] { state->AutoGrantFolder(); },
+            state->phase.Get(), state->busy.Get(), state->active.Get(),
+            folder_key, model_key, folder_granted, folder_supported);
   const bool compact = UseViewportClass() == ViewportClass::Compact;
   const Phase phase = state->phase;
   const auto& theme = UseTheme();
@@ -74,6 +98,9 @@ View AgentWorkspace() {
     }
     if (state->CanUseImages())
       options.composer.attachment_import = ariamist::ImageImporter(state, draft.sources);
+    options.renderers.message_actions = [](const kit::Message& message, std::shared_ptr<kit::Conversation> chat) {
+      return ariamist::MessageHoverActions(message, std::move(chat));
+    };
     options.composer.header = [] { return ariamist::ComposerHeader(); };
     options.composer.submit = [state, workspace, id](const TextEditingValue& value) {
       return ariamist::SubmitComposerCommand(state, workspace, id, value);
@@ -132,7 +159,7 @@ View AgentWorkspace() {
               : ariamist::CredentialPrompt(),
           ariamist::ModelPicker({}),
         }.With(Padding(EdgeInsets::Symmetric(14.0F, 10.0F)), Spacing(8.0F),
-               CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface_container_low)),
+               CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface)),
       }.With(CrossAlign(CrossAxisAlignment::Stretch)).Key(id);
     } else if (blocked_skill || blocked_image) {
       // Keep the intact draft and selection until access returns or the user removes the skill.
@@ -154,7 +181,7 @@ View AgentWorkspace() {
             ariamist::ModelPicker({}),
           }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
         }.With(Padding(EdgeInsets::Symmetric(14.0F, 10.0F)), Spacing(8.0F),
-               CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface_container_low)),
+               CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface)),
       }.With(CrossAlign(CrossAxisAlignment::Stretch)).Key(id);
     } else {
       if (folder && folder->granted) {
@@ -182,89 +209,136 @@ View AgentWorkspace() {
     banners.push_back(ariamist::StatusBanner(
         ariamist::BannerTone::Info, app::strings::restart_selection));
   }
-  View main_card = show_settings
+  if (!show_settings && phase == Phase::Ready && state->rewind_failed_count->has_value()) {
+    banners.push_back(ariamist::StatusBanner(
+        ariamist::BannerTone::Warning,
+        StringVariant::Format(app::strings::rewind_revert_failed, state->rewind_failed_count->value())));
+  }
+  const float radius = theme.shapes.extra_large;
+  const float inner_radius = std::max(0.0F, radius - 1.0F);
+  const float right_inset = radius * 0.3F;
+  const bool left_shown = !compact && (show_settings || show_sidebar);
+  const bool right_shown = !compact && show_right;
+
+  View main_pane = show_settings
       ? Column { ariamist::SettingsPage().With(Grow(1.0F)) }
-            .With(CrossAlign(CrossAxisAlignment::Stretch), Background{theme.colors.surface})
+            .With(CrossAlign(CrossAxisAlignment::Stretch))
       : Column {
-          banners.empty() ? View{} : Column(std::move(banners)).With(
-              Padding(EdgeInsets::Symmetric(10.0F, 6.0F)),
-              Spacing(6.0F),
-              CrossAlign(CrossAxisAlignment::Stretch),
-              Background(theme.colors.surface)
-          ),
+          ariamist::MainTitleHeader(),
+          banners.empty() ? View{} : Column {
+            Column(std::move(banners)).With(
+                Padding(EdgeInsets::Symmetric(compact ? 10.0F : 16.0F, 8.0F)),
+                Spacing(6.0F),
+                CrossAlign(CrossAxisAlignment::Stretch)
+            ),
+            Divider(),
+          }.With(CrossAlign(CrossAxisAlignment::Stretch)),
           ProvideEnvironment(
               kit::AgentChatLayoutStyle{
                   .content_width = 840.0F,
-                  .chat_bubbles = true,
+                  .chat_bubbles = false,
                   .show_run_activity = true,
+                  .default_queue = state->Preference("send_mode") == "queue",
               },
               std::move(body).With(Grow(1.0F))
           ),
-        }.With(
-            CrossAlign(CrossAxisAlignment::Stretch),
-            Background{theme.colors.surface}
-        );
+        }.With(CrossAlign(CrossAxisAlignment::Stretch));
+  main_pane = std::move(main_pane).With(Background(theme.colors.surface));
   if (!compact) {
-    main_card = std::move(main_card).With(
-        Border{.color = theme.colors.outline, .width = 1.0F},
-        CornerRadius(theme.shapes.extra_large),
+    main_pane = std::move(main_pane).With(
+        CornerRadius(CornerRadii{
+            inner_radius,
+            right_shown ? 0.0F : inner_radius,
+            right_shown ? 0.0F : inner_radius,
+            inner_radius,
+        }),
         ClipChildren()
     );
   }
 
-  View right_card;
-  if (show_right) {
-    right_card = ariamist::RightSidebar().With(ClipChildren(), Grow(1.0F));
-    if (!compact) {
-      const float radius = theme.shapes.extra_large;
-      const float inset = radius * 0.3F;
-      right_card = Column { std::move(right_card) }.With(
-          Frame{.width = 320.0F},
+  View content;
+  if (compact && show_settings) {
+    content = std::move(main_pane);
+  } else if (compact && show_sidebar) {
+    content = Column { ariamist::Sidebar().With(Grow(1.0F)) }
+        .With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface_container_low));
+  } else if (compact && show_right) {
+    content = ariamist::RightSidebar().With(ClipChildren(), Grow(1.0F));
+  } else if (compact) {
+    content = std::move(main_pane);
+  } else {
+    // Keep the outer card unclipped so PlatformViews (WebView/Terminal)
+    // inside the right sidebar stay out of rounded path clips.
+    const float left_width = std::clamp(workspace->left_sidebar_width.Get(), 180.0F, 440.0F);
+    const float right_width = std::clamp(workspace->right_sidebar_width.Get(), 220.0F, 580.0F);
+    View right_pane;
+    if (right_shown) {
+      // Keep the header flush at y=0 so its divider aligns with main's header divider;
+      // only inset and rectangularly clip the body containing PlatformViews.
+      right_pane = Column {
+        AnimatedPane(ariamist::RightSidebarHeader(), 18.0F, true),
+        Divider().Key("right-header-divider"),
+        AnimatedPane(
+            Column { ariamist::RightSidebarBody().With(ClipChildren(), Grow(1.0F)) }.With(
+                Grow(1.0F),
+                Padding(EdgeInsets{.right = right_inset, .bottom = right_inset}),
+                CrossAlign(CrossAxisAlignment::Stretch)
+            ),
+            18.0F,
+            false
+        ).With(Grow(1.0F)),
+      }.With(
           CrossAlign(CrossAxisAlignment::Stretch),
-          Padding(EdgeInsets::Symmetric(inset, inset)),
           Background(theme.colors.surface),
-          Border{.color = theme.colors.outline, .width = 1.0F},
-          CornerRadius(radius)
+          CornerRadius(CornerRadii{0.0F, inner_radius, inner_radius, 0.0F})
+      ).Key("right-sidebar-pane");
+    }
+    View card_body = right_shown
+        ? View(SplitLayout {
+              std::move(main_pane).With(Frame{.min_width = 280.0F}, Grow(1.0F)).Key("split-main"),
+              std::move(right_pane).With(Frame{.width = right_width, .min_width = 220.0F, .max_width = 580.0F})
+                  .Key("split-right"),
+          }.Orientation(Axis::Horizontal).ShowSeparators(true)
+              .OnChanged([workspace](const std::vector<SplitChange>& changes) {
+                for (const auto& change : changes) {
+                  if (change.index == 1 && change.frame.width) {
+                    workspace->right_sidebar_width = std::clamp(*change.frame.width, 220.0F, 580.0F);
+                  }
+                }
+              }).With(Grow(1.0F)))
+        : View(std::move(main_pane).With(Grow(1.0F)));
+    View main_card = Row { std::move(card_body).With(Grow(1.0F)) }.With(
+        Padding(1.0F),
+        Spacing(0.0F),
+        CrossAlign(CrossAxisAlignment::Stretch),
+        Background(theme.colors.surface),
+        Border{.color = theme.colors.outline, .width = 1.0F},
+        CornerRadius(radius)
+    );
+    if (left_shown) {
+      View nav = show_settings ? ariamist::SettingsNav() : ariamist::Sidebar();
+      View left_pane = AnimatedPane(std::move(nav), -18.0F, true)
+          .With(Frame{.width = left_width, .min_width = 180.0F, .max_width = 440.0F})
+          .Key(show_settings ? "settings-nav-pane" : "sidebar-pane");
+      content = SplitLayout {
+        std::move(left_pane),
+        std::move(main_card).With(Frame{.min_width = 320.0F}, Grow(1.0F)).Key("split-card"),
+      }.Orientation(Axis::Horizontal).ShowSeparators(false)
+          .OnChanged([workspace](const std::vector<SplitChange>& changes) {
+            for (const auto& change : changes) {
+              if (change.index == 0 && change.frame.width) {
+                workspace->left_sidebar_width = std::clamp(*change.frame.width, 180.0F, 440.0F);
+              }
+            }
+          }).With(
+              Padding(EdgeInsets{.top = 0.0F, .right = 8.0F, .bottom = 8.0F, .left = 0.0F})
+          );
+    } else {
+      content = Row { std::move(main_card).With(Grow(1.0F)) }.With(
+          Padding(EdgeInsets{.top = 0.0F, .right = 8.0F, .bottom = 8.0F, .left = 8.0F}),
+          CrossAlign(CrossAxisAlignment::Stretch)
       );
     }
-  }
-
-  View content;
-  if (show_settings && !compact) {
-    content = Row {
-      ariamist::SettingsNav().With(Frame{.width = 248.0F}),
-      std::move(main_card).With(Grow(1.0F)),
-    }.With(
-        Padding(EdgeInsets{.top = 0.0F, .right = 8.0F, .bottom = 8.0F, .left = 0.0F}),
-        CrossAlign(CrossAxisAlignment::Stretch)
-    );
-  } else if (show_settings) {
-    content = std::move(main_card);
-  } else if (compact && show_sidebar) {
-    content = ariamist::Sidebar();
-  } else if (compact && show_right) {
-    content = std::move(right_card);
-  } else if (show_sidebar) {
-    content = Row {
-      ariamist::Sidebar().With(Frame{.width = 248.0F}),
-      std::move(main_card).With(Grow(1.0F)),
-      show_right ? std::move(right_card) : View{},
-    }.With(
-        Padding(EdgeInsets{.top = 0.0F, .right = 8.0F, .bottom = 8.0F, .left = 0.0F}),
-        Spacing(show_right ? 8.0F : 0.0F),
-        CrossAlign(CrossAxisAlignment::Stretch)
-    );
-  } else if (compact) {
-    content = std::move(main_card);
-  } else {
-    content = Row {
-      std::move(main_card).With(Grow(1.0F)),
-      show_right ? std::move(right_card) : View{},
-    }.With(
-        Padding(EdgeInsets{.top = 0.0F, .right = 8.0F, .bottom = 8.0F, .left = 8.0F}),
-        Spacing(show_right ? 8.0F : 0.0F),
-        CrossAlign(CrossAxisAlignment::Stretch)
-    );
   }
   return Column {
     ariamist::WorkspaceTitleBar(),
@@ -297,7 +371,7 @@ View ThemedWorkspace() {
     tokens.typography.label_large = 12.5F;
     tokens.typography.title_large = 15.0F;
     tokens.typography.headline_small = 20.0F;
-    tokens.colors.outline = ariamist::WithAlpha(tokens.colors.on_surface, dark ? 0.14F : 0.13F);
+    tokens.colors.outline = ariamist::WithAlpha(tokens.colors.on_surface, dark ? 0.16F : 0.15F);
     return Theme {
       ink::InkThemeDefinition(tokens),
       ProvideEnvironment(locale, Scope([] { return AgentWorkspace(); })),

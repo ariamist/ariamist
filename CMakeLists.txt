@@ -8,18 +8,40 @@ if (CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "D
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
 endif ()
 
-project(ariamist VERSION 0.1.0 LANGUAGES NONE)
+project(ariamist VERSION 0.1.1 LANGUAGES NONE)
 
 option(ARIAMIST_BUILD_TESTS "Build offline host tests" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/HuxerUIProject.cmake")
 
-file(GLOB_RECURSE APP_SOURCE_FILES CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cc"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cxx"
+file(GLOB_RECURSE ARIAMIST_CORE_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/agent/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/config/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/mcp/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/projects/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/storage/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/updates/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/workspace/*.cpp"
 )
-set(ARIAMIST_SHARED_SOURCES ${APP_SOURCE_FILES})
-list(REMOVE_ITEM ARIAMIST_SHARED_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/application.cpp")
+list(REMOVE_ITEM ARIAMIST_CORE_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/workspace/command.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/workspace/posix.cpp"
+)
+set(ARIAMIST_PROCESS_HOOK_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/workspace/command.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/workspace/posix.cpp"
+)
+file(GLOB_RECURSE ARIAMIST_UI_SHARED_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/plugins/*.cpp"
+)
+list(APPEND ARIAMIST_UI_SHARED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/app.cpp"
+        ${ARIAMIST_PROCESS_HOOK_SOURCES}
+)
+set(APP_SOURCE_FILES
+        ${ARIAMIST_UI_SHARED_SOURCES}
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/application.cpp"
+)
 set(ARIAMIST_DESKTOP OFF)
 # The CLI resolves the Android/iOS library graph on the host before cross-compiling.
 if (NOT HUXERUI_LIBRARY_GRAPH_ONLY AND (WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
@@ -84,6 +106,12 @@ if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     endif ()
     option(ARIAMIST_USE_MODULES "Build Ariamist with named C++ modules" ${ARIAMIST_MODULES_DEFAULT})
     function(ariamist_configure_cpp target)
+        ariamist_configure_common(${target})
+        if (ARIAMIST_USE_MODULES)
+            set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES ON)
+        endif ()
+    endfunction()
+    function(ariamist_configure_common target)
         target_compile_features(${target} PRIVATE cxx_std_23)
         if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
             target_compile_definitions(${target} PRIVATE ARIAMIST_LINUX_WORKSPACE=1)
@@ -109,19 +137,25 @@ if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         if (ARIAMIST_DESKTOP)
             target_compile_definitions(${target} PRIVATE ARIAMIST_HAS_PLUGINS=1)
         endif ()
-        if (ARIAMIST_USE_MODULES)
-            set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES ON)
-            target_sources(${target} PRIVATE FILE_SET CXX_MODULES FILES src/agent/runtime.cppm src/storage/profile.cppm
-                src/projects/tree.cppm src/config/providers.cppm src/workspace/access.cppm src/mcp/connection.cppm)
-            if (ARIAMIST_DESKTOP)
-                target_sources(${target} PRIVATE FILE_SET CXX_MODULES FILES src/updates/updates.cppm)
-            endif ()
-        endif ()
         if (MSVC)
             target_compile_options(${target} PRIVATE /bigobj)
         endif ()
     endfunction()
+    add_library(ariamist_core STATIC ${ARIAMIST_CORE_SOURCES})
+    set_target_properties(ariamist_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(ariamist_core PUBLIC src)
+    ariamist_configure_common(ariamist_core)
+    if (ARIAMIST_USE_MODULES)
+        set_property(TARGET ariamist_core PROPERTY CXX_SCAN_FOR_MODULES ON)
+        target_sources(ariamist_core PUBLIC FILE_SET CXX_MODULES FILES
+            src/agent/runtime.cppm src/storage/profile.cppm src/projects/tree.cppm
+            src/config/providers.cppm src/workspace/access.cppm src/mcp/connection.cppm)
+        if (ARIAMIST_DESKTOP)
+            target_sources(ariamist_core PUBLIC FILE_SET CXX_MODULES FILES src/updates/updates.cppm)
+        endif ()
+    endif ()
     ariamist_configure_cpp(ariamist)
+    target_link_libraries(ariamist PRIVATE ariamist_core)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildReport.cmake")
 endif ()
 huxerui_add_resources(ariamist
@@ -182,11 +216,20 @@ if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         find_package(nlohmann_json 3.12 REQUIRED)
     endif ()
     target_link_libraries(ariamist PRIVATE nlohmann_json::nlohmann_json)
+    target_link_libraries(ariamist_core PUBLIC HuxerUI::AgentKit nlohmann_json::nlohmann_json)
+    if (TARGET HuxerUI::huxerui)
+        target_link_libraries(ariamist_core PUBLIC HuxerUI::huxerui)
+    elseif (TARGET HuxerUI::huxerui_static)
+        target_link_libraries(ariamist_core PUBLIC HuxerUI::huxerui_static)
+    endif ()
 endif ()
 
 if (ARIAMIST_DESKTOP)
     ariamist_use_library(Archive)
     ariamist_use_library(DesktopUpdater)
+    if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+        target_link_libraries(ariamist_core PUBLIC HuxerUI::DesktopUpdater)
+    endif ()
     add_executable(ariamist_release EXCLUDE_FROM_ALL tools/release/main.cpp tools/release/manifest.cpp)
     target_compile_definitions(ariamist_release PRIVATE ARIAMIST_USE_MODULES=$<BOOL:${ARIAMIST_USE_MODULES}>)
     if (ARIAMIST_USE_MODULES)
@@ -204,6 +247,7 @@ if (EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         target_sources(ariamist PRIVATE platform/web/profile.cpp)
         target_include_directories(ariamist PRIVATE "${ARIAMIST_AGENTKIT_ROOT}/support" platform/web)
         target_compile_definitions(ariamist PRIVATE ARIAMIST_WEB_STORAGE=1)
+        target_compile_definitions(ariamist_core PUBLIC ARIAMIST_WEB_STORAGE=1)
     endif ()
 else ()
     ariamist_use_library(SQLite)
@@ -215,12 +259,14 @@ else ()
             target_compile_definitions(${storage_target} PRIVATE __STDC_WANT_LIB_EXT1__=1)
         endif ()
         target_compile_definitions(ariamist PRIVATE ARIAMIST_HAS_VAULT=1)
+        target_compile_definitions(ariamist_core PUBLIC ARIAMIST_HAS_VAULT=1)
         get_target_property(ARIAMIST_AGENTKIT_ROOT HuxerUI::AgentKit SOURCE_DIR)
         add_library(ariamist_sqlite STATIC "${ARIAMIST_AGENTKIT_ROOT}/support/sqlite_session_store.cpp")
         target_include_directories(ariamist_sqlite PUBLIC "${ARIAMIST_AGENTKIT_ROOT}/support")
         target_link_libraries(ariamist_sqlite PUBLIC HuxerUI::AgentKitRuntime HuxerUI::SQLite PRIVATE HuxerUI::huxerui)
         target_compile_features(ariamist_sqlite PUBLIC cxx_std_23)
         target_compile_definitions(ariamist_sqlite INTERFACE ARIAMIST_HAS_SQLITE=1)
+        target_link_libraries(ariamist_core PUBLIC ariamist_sqlite HuxerUI::SecureStorage)
         target_link_libraries(ariamist PRIVATE ariamist_sqlite)
     endif ()
 endif ()
@@ -230,7 +276,8 @@ if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     if (NOT TARGET HuxerUI::testing)
         find_package(HuxerUI CONFIG REQUIRED COMPONENTS testing)
     endif ()
-    add_executable(ariamist_tests tests/app_test.cpp ${ARIAMIST_SHARED_SOURCES})
+    add_executable(ariamist_tests tests/app_test.cpp ${ARIAMIST_UI_SHARED_SOURCES})
+    target_link_libraries(ariamist_tests PRIVATE ariamist_core)
     target_include_directories(ariamist_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/huxerui-resources/ariamist/include")
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_compile_definitions(ariamist_tests PRIVATE ARIAMIST_PROCESS_TESTS=1)

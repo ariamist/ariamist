@@ -108,7 +108,8 @@ View ChatRow(kit::SessionSummary row, float indent_left = 0.0F) {
 }
 
 Task<void> PickFolderAsync(std::shared_ptr<FilePicker> picker, std::shared_ptr<AgentAppState> state,
-                           std::shared_ptr<Workspace> workspace, State<bool> picking, std::string project = {}) {
+                           std::shared_ptr<Workspace> workspace, DialogHandle dialogs,
+                           State<bool> picking, std::string project = {}) {
   auto selected = co_await picker->OpenDirectoryAsync();
   picking = false;
   if (!selected) co_return;
@@ -117,9 +118,12 @@ Task<void> PickFolderAsync(std::shared_ptr<FilePicker> picker, std::shared_ptr<A
     state->folder_unavailable = true;
     co_return;
   }
-  workspace->show_settings = false;
-  workspace->compact_list = false;
-  state->OpenFolder(file->Path(), std::move(project));
+  const auto path = file->Path();
+  ShowTrustFolderDialog(dialogs, path, [state, workspace, path, project = std::move(project)](bool trust) {
+    workspace->show_settings = false;
+    workspace->compact_list = false;
+    state->OpenFolder(path, project, {}, trust);
+  });
 }
 
 } // namespace
@@ -128,10 +132,11 @@ void LaunchPickFolder(std::shared_ptr<AgentAppState> host,
                       std::shared_ptr<Workspace> workspace,
                       std::shared_ptr<FilePicker> picker,
                       TaskScope tasks,
+                      DialogHandle dialogs,
                       std::string project) {
   if (!picker || !picker->CanOpenDirectories() || host->busy) return;
   auto picking = State<bool>{true};
-  tasks.Launch(PickFolderAsync(std::move(picker), std::move(host), std::move(workspace), picking, std::move(project)));
+  tasks.Launch(PickFolderAsync(std::move(picker), std::move(host), std::move(workspace), std::move(dialogs), picking, std::move(project)));
 }
 
 namespace {
@@ -270,10 +275,11 @@ struct SectionLabels {
 };
 
 std::vector<Branch> Branches(const ProjectTree& tree, const AgentAppState::Rows& rows, bool archive,
-                             const Pages& pages, const std::string& query, bool recent,
+                             const Pages& pages, const std::string& query, SidebarSort sort,
                              bool projects_collapsed, const SectionLabels& labels) {
   std::vector<Branch> result;
   const auto search = Lower(query);
+  const bool flat = sort != SidebarSort::Tree;
   std::map<std::string, std::vector<const kit::SessionSummary*>> grouped;
   std::set<std::string> hits;
   auto mark = [&](std::string id) {
@@ -285,15 +291,23 @@ std::vector<Branch> Branches(const ProjectTree& tree, const AgentAppState::Rows&
     if ((row.lifecycle == kit::SessionLifecycle::Archived) != archive) continue;
     auto id = tree.Of(row.id.value).project;
     if (!search.empty() && !Lower(row.title + " " + tree.Path(id)).contains(search)) continue;
-    if (recent) {
+    if (flat) {
       result.push_back({Branch::Kind::Chat, id, id.empty() ? labels.unassigned : tree.Path(id), 0, 0, row});
-      if (result.size() == 50) break;
+      if (result.size() == 50 && sort == SidebarSort::Recent) break;
     } else {
       grouped[id].push_back(&row);
       mark(id);
     }
   }
-  if (recent) return result;
+  if (flat) {
+    if (sort == SidebarSort::Title) {
+      std::sort(result.begin(), result.end(), [](const Branch& a, const Branch& b) {
+        return Lower(a.chat ? a.chat->title : "") < Lower(b.chat ? b.chat->title : "");
+      });
+      if (result.size() > 50) result.resize(50);
+    }
+    return result;
+  }
 
   std::map<std::string, std::vector<const ProjectNode*>> children;
   for (const auto& node : tree.nodes) children[node.parent].push_back(&node);
@@ -331,7 +345,7 @@ std::vector<Branch> Branches(const ProjectTree& tree, const AgentAppState::Rows&
     if (projects_expanded) {
       if (tree.nodes.empty()) {
         if (search.empty()) {
-          result.push_back({Branch::Kind::EmptyHint, "__projects_empty__", labels.projects_empty, 1});
+          result.push_back({Branch::Kind::EmptyHint, "__projects_empty__", labels.projects_empty, 0});
         }
       } else {
         std::vector<std::pair<const ProjectNode*, int>> stack;
@@ -339,7 +353,7 @@ std::vector<Branch> Branches(const ProjectTree& tree, const AgentAppState::Rows&
           for (auto p = children[id].rbegin(); p != children[id].rend(); ++p)
             if (search.empty() || hits.contains((*p)->id)) stack.emplace_back(*p, depth);
         };
-        push({}, 1);
+        push({}, 0);
         while (!stack.empty()) {
           auto [node, depth] = stack.back();
           stack.pop_back();
@@ -366,7 +380,7 @@ std::vector<Branch> Branches(const ProjectTree& tree, const AgentAppState::Rows&
     const bool chats_expanded = !tree.collapsed || !search.empty();
     result.push_back({Branch::Kind::SectionChats, "", labels.chats, 0, standalone.size(), {}, chats_expanded});
     if (chats_expanded) {
-      push_chats({}, 1);
+      push_chats({}, 0);
     }
   }
   return result;
@@ -383,11 +397,37 @@ View CountBadge(std::size_t count) {
 }
 
 [[huxerui::composable]]
+View FilterButton(std::string key = "sidebar-filter") {
+  auto workspace = UseService<Workspace>();
+  auto popup = UsePopup();
+  auto anchor = UseViewHandle();
+  const bool archive = workspace->sidebar_archive.Get();
+  const auto sort = workspace->sidebar_sort.Get();
+  const bool filtered = archive || sort != SidebarSort::Tree;
+  return ActionIcon(app::images::ic_filter, app::strings::sidebar_filter, [workspace, popup, anchor, archive, sort] {
+    ShowCheckPopup(popup, anchor, {
+        {.label = app::strings::chats, .checked = !archive,
+         .on_click = [workspace] { workspace->sidebar_archive = false; }},
+        {.label = app::strings::archived, .checked = archive,
+         .on_click = [workspace] { workspace->sidebar_archive = true; }},
+        {.kind = CheckPopupEntry::Kind::Section},
+        {.label = app::strings::sidebar_sort_tree, .checked = sort == SidebarSort::Tree,
+         .on_click = [workspace] { workspace->sidebar_sort = SidebarSort::Tree; }},
+        {.label = app::strings::sidebar_sort_recent, .checked = sort == SidebarSort::Recent,
+         .on_click = [workspace] { workspace->sidebar_sort = SidebarSort::Recent; }},
+        {.label = app::strings::sidebar_sort_title, .checked = sort == SidebarSort::Title,
+         .on_click = [workspace] { workspace->sidebar_sort = SidebarSort::Title; }},
+    });
+  }, filtered, true, std::move(key), 22.0F).With(anchor);
+}
+
+[[huxerui::composable]]
 View BranchRow(Branch branch, State<Pages> pages) {
   auto host = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto dialogs = UseDialog();
   auto menu = UseMenu();
+  auto popup = UsePopup();
   auto anchor = UseViewHandle();
   auto tasks = UseTaskScope();
   auto picker = UseService<FilePicker>();
@@ -419,11 +459,12 @@ View BranchRow(Branch branch, State<Pages> pages) {
   if (branch.kind == Branch::Kind::SectionProjects) {
     View row = Row {
       Row {
-        Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
-             theme.colors.on_surface_variant),
         Text(branch.name, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
             .With(Foreground(hovered.Get() ? theme.colors.on_surface : theme.colors.on_surface_variant)),
         branch.count > 0 ? CountBadge(branch.count) : View{},
+        Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
+             theme.colors.on_surface_variant)
+            .With(Opacity(hovered.Get() ? 1.0F : 0.0F)),
         Spacer(),
       }.With(Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
              Padding(EdgeInsets::Symmetric(5.0F, 5.0F)), Grow(), Indication{})
@@ -449,7 +490,7 @@ View BranchRow(Branch branch, State<Pages> pages) {
             if (host->CanOpenFolder()) {
               items.emplace_back(MenuSection{});
               items.emplace_back(MenuItem(app::strings::open_folder, [=] {
-                LaunchPickFolder(host, workspace, picker, tasks);
+                LaunchPickFolder(host, workspace, picker, tasks, dialogs);
               }));
             }
             items.emplace_back(MenuSection{});
@@ -462,6 +503,7 @@ View BranchRow(Branch branch, State<Pages> pages) {
             }));
             menu.Show(anchor, std::move(items));
           }).Key("sidebar-new-project"),
+      FilterButton("sidebar-filter"),
     }.With(CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets{.right = 2.0F}),
            CornerRadius(theme.shapes.small),
@@ -481,11 +523,12 @@ View BranchRow(Branch branch, State<Pages> pages) {
   if (branch.kind == Branch::Kind::SectionChats) {
     View row = Row {
       Row {
-        Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
-             theme.colors.on_surface_variant),
         Text(branch.name, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
             .With(Foreground(hovered.Get() ? theme.colors.on_surface : theme.colors.on_surface_variant)),
         branch.count > 0 ? CountBadge(branch.count) : View{},
+        Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
+             theme.colors.on_surface_variant)
+            .With(Opacity(hovered.Get() ? 1.0F : 0.0F)),
         Spacer(),
       }.With(Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
              Padding(EdgeInsets::Symmetric(5.0F, 5.0F)), Grow(), Indication{},
@@ -529,7 +572,9 @@ View BranchRow(Branch branch, State<Pages> pages) {
 
   auto p = host->Projects().Find(id);
   const bool is_group = p && p->group;
-  const auto node_icon = is_group ? app::images::ic_group : app::images::ic_project;
+  const auto node_icon = is_group
+      ? app::images::ic_group
+      : (branch.expanded ? app::images::ic_folder_open : app::images::ic_folder);
   auto toggle = [=] {
     auto tree = host->Projects();
     if (auto node = tree.Find(id)) node->collapsed = !node->collapsed;
@@ -538,12 +583,16 @@ View BranchRow(Branch branch, State<Pages> pages) {
   };
   return Row {
     Row {
-      Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
-           theme.colors.on_surface_variant),
       Icon(node_icon, 13.0F, theme.colors.on_surface_variant),
       Text(branch.name, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-          .With(Grow(), Foreground(theme.colors.on_surface)),
+          .With(Foreground(theme.colors.on_surface)),
       branch.count > 0 ? CountBadge(branch.count) : View{},
+      is_group
+          ? Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
+                 theme.colors.on_surface_variant)
+                .With(Opacity(hovered.Get() ? 1.0F : 0.0F))
+          : View{},
+      Spacer(),
     }.With(Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets{.top = 5.0F, .right = 4.0F, .bottom = 5.0F, .left = 5.0F + indent_left}),
            Grow(), Indication{}, Tooltip(host->Projects().Path(id)))
@@ -577,13 +626,12 @@ View Sidebar() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto dialog = UseDialog();
-  auto archive = UseState(false);
-  auto recent = UseState(false);
-  auto query = UseState(TextEditingValue{});
   auto pages = UseState(Pages{});
   const auto& theme = UseTheme();
   const auto& tree = state->Projects();
   const bool projects = !tree.nodes.empty();
+  const bool archive = workspace->sidebar_archive.Get();
+  const auto sort = workspace->sidebar_sort.Get();
   const SectionLabels labels{
       .projects = UseString(app::strings::sidebar_projects),
       .chats = UseString(app::strings::sidebar_chats),
@@ -591,29 +639,25 @@ View Sidebar() {
       .project_empty = UseString(app::strings::project_empty),
       .unassigned = UseString(app::strings::project_unassigned),
   };
-  auto visible = Branches(tree, state->sessions.Get(), archive.Get(), pages.Get(), query->text,
-                          recent.Get(), workspace->projects_section_collapsed.Get(), labels);
+  auto visible = Branches(tree, state->sessions.Get(), archive, pages.Get(), {},
+                          sort, workspace->projects_section_collapsed.Get(), labels);
   const bool show_settings = workspace->show_settings.Get();
+  View filter_header;
+  if (sort != SidebarSort::Tree) {
+    const auto mode_label = sort == SidebarSort::Recent ? app::strings::sidebar_sort_recent : app::strings::sidebar_sort_title;
+    filter_header = Column {
+      Row {
+        Text(mode_label, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+        archive ? Badge(app::strings::archived, BadgeTone::Neutral) : View{},
+        Spacer(),
+        FilterButton("sidebar-filter"),
+      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center),
+             Padding(EdgeInsets::Symmetric(4.0F, 2.0F))),
+      Divider(),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
+  }
   return Column {
-    Row {
-      SegmentBar({
-          {app::strings::chats, !archive && !recent, [=] { archive = false; recent = false; }},
-          {app::strings::archived, archive.Get(), [=] { archive = true; recent = false; }},
-      }, true, true).With(Grow()),
-    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center)),
-    Row {
-      TextField(query).Variant(TextFieldVariant::Outlined).Placeholder(app::strings::project_search)
-          .LeadingIcon(app::images::ic_search)
-          .OnChanged([=](const TextEditingValue& value) {
-            query = value;
-            if (!value.text.empty() && state->has_more) state->LoadDirectory();
-          }).With(Grow()).Key("project-search"),
-      (projects || !state->sessions->empty()) ? ActionIcon(app::images::ic_clock, app::strings::project_recent, [=] {
-        recent = !recent.Get();
-        archive = false;
-      }, recent.Get(), true, {}, 28.0F) : View{},
-    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
-    Divider(),
+    std::move(filter_header),
     VirtualList(visible, [pages](const Branch& branch) { return BranchRow(branch, pages); })
         .With(Grow(), ScrollBar(), Spacing(2.0F)),
     state->has_more ? SecondaryButton(app::strings::load_more, [state, projects, pages] {
@@ -636,8 +680,113 @@ View Sidebar() {
       }, true, {}, show_settings),
     }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Spacing(8.0F),
-         Padding(EdgeInsets::Symmetric(8.0F, 8.0F)),
-         Background(theme.colors.surface_container_low));
+         Padding(EdgeInsets::Symmetric(8.0F, 8.0F)));
+}
+
+[[huxerui::composable]]
+View SearchDialog(DialogContext dialog) {
+  auto state = UseService<AgentAppState>();
+  auto workspace = UseService<Workspace>();
+  auto query = UseState(TextEditingValue{});
+  auto input_focus = UseViewHandle();
+  const auto& theme = UseTheme();
+  const auto placeholder = UseString(app::strings::new_conversation);
+  Lifecycle([input_focus] { input_focus.RequestFocus(true); });
+
+  const auto needle = Lower(query->text);
+  const auto& tree = state->Projects();
+  const auto rows = state->sessions.Get();
+  std::vector<View> results;
+  std::function<void()> first_action;
+
+  // Match text inside the currently open conversation first when searching.
+  if (!needle.empty()) {
+    if (auto current = state->conversation.Get()) {
+      if (auto snapshot = current->Snapshot()) {
+        for (const auto& message : snapshot->messages) {
+          for (const auto& block : message.blocks) {
+            const auto* text = std::get_if<kit::TextBlock>(&block.body);
+            if (!text || !Lower(text->text).contains(needle)) continue;
+            const auto snippet = text->text.size() > 96 ? text->text.substr(0, 96) + "…" : text->text;
+            auto open_current = [dialog, workspace] {
+              workspace->show_settings = false;
+              workspace->compact_list = false;
+              dialog.Dismiss();
+            };
+            if (!first_action) first_action = open_current;
+            results.push_back(Row {
+              Icon(app::images::ic_file_text, 13.0F, theme.colors.on_surface_variant),
+              Text(snippet, TextRole::Label).LineLimit(2).Overflow(TextOverflow::Ellipsis)
+                  .With(Grow(), Foreground(theme.colors.on_surface)),
+            }.With(Spacing(8.0F), Padding(EdgeInsets::Symmetric(10.0F, 7.0F)),
+                   CrossAlign(CrossAxisAlignment::Center),
+                   CornerRadius(theme.shapes.small),
+                   SurfaceHover(theme, theme.shapes.small))
+                .OnClick(open_current).Key("search-content-" + message.ref.message.value));
+            if (results.size() >= 3) break;
+          }
+          if (results.size() >= 3) break;
+        }
+      }
+    }
+  }
+
+  std::size_t shown = 0;
+  for (const auto& row : rows) {
+    const auto title = row.title_source == kit::SessionTitleSource::Placeholder ? placeholder : row.title;
+    const auto project_id = tree.Of(row.id.value).project;
+    const auto path = project_id.empty() ? std::string{} : tree.Path(project_id);
+    if (!needle.empty() && !Lower(title + " " + path).contains(needle)) continue;
+    const bool archived = row.lifecycle == kit::SessionLifecycle::Archived;
+    auto open = [dialog, state, workspace, row, archived] {
+      workspace->show_settings = false;
+      workspace->compact_list = false;
+      if (archived) state->Update(row, kit::UnarchiveSession{});
+      else state->Open(row.id);
+      dialog.Dismiss();
+    };
+    if (!first_action) first_action = open;
+    results.push_back(Row {
+      Column {
+        Text(title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+            .With(Foreground(theme.colors.on_surface)),
+        !path.empty() ? Text(path, TextRole::Label).LineLimit(1).Overflow(TextOverflow::StartEllipsis)
+            .With(Foreground(theme.colors.on_surface_variant)) : View{},
+      }.With(Grow(), Spacing(2.0F), CrossAlign(CrossAxisAlignment::Start)),
+      archived ? Badge(app::strings::archived, BadgeTone::Neutral) : View{},
+    }.With(Spacing(8.0F), Padding(EdgeInsets::Symmetric(10.0F, 7.0F)),
+           CrossAlign(CrossAxisAlignment::Center),
+           CornerRadius(theme.shapes.small),
+           SurfaceHover(theme, theme.shapes.small))
+        .OnClick(open).Key("open-" + row.id.value));
+    if (++shown >= 30) break;
+  }
+
+  if (results.empty()) {
+    results.push_back(Text(app::strings::search_empty, TextRole::Label)
+        .With(Padding(EdgeInsets::Symmetric(8.0F, 12.0F)), Foreground(theme.colors.on_surface_variant)));
+  }
+
+  auto tasks = UseTaskScope();
+  return DialogFrame(DialogSize::Wide, {
+    DialogHeader(app::strings::search_dialog_title),
+    TextField(query).Variant(TextFieldVariant::Outlined).Placeholder(app::strings::project_search)
+        .LeadingIcon(app::images::ic_search)
+        .OnChanged([query, state](const TextEditingValue& value) {
+          query = value;
+          if (!value.text.empty() && state->has_more) state->LoadDirectory();
+        })
+        .OnSubmitted([tasks, first_action] {
+          if (first_action) tasks.Post(first_action);
+        })
+        .With(input_focus).Key("project-search"),
+    ScrollView {
+      Column(std::move(results)).With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    }.With(Frame{.max_height = 320.0F}, ScrollBar()),
+  }, Row {
+    Spacer(),
+    SecondaryButton(app::strings::close, [dialog] { dialog.Dismiss(); }),
+  });
 }
 
 [[huxerui::composable]]
@@ -647,6 +796,7 @@ View ComposerAddMenu() {
   auto picker = UseService<FilePicker>();
   auto dialogs = UseDialog();
   auto menu = UseMenu();
+  auto popup = UsePopup();
   auto anchor = UseViewHandle();
   auto tasks = UseTaskScope();
   auto img_failed = UseState(false);
@@ -677,8 +827,7 @@ View ComposerAddMenu() {
         MainAlign(MainAxisAlignment::Center),
         CrossAlign(CrossAxisAlignment::Center),
         Frame{.width = 26.0F, .height = 26.0F},
-        Background(theme.colors.surface_container_low),
-        Border{.color = theme.colors.outline, .width = 1.0F},
+        Background(Color::Transparent()),
         CornerRadius(13.0F),
         CircleHover(theme),
         Enabled{!state->busy},
@@ -692,7 +841,7 @@ View ComposerAddMenu() {
       }
       if (can_skill) {
         items.emplace_back(MenuItem(skill_label, [=] {
-          LaunchSkillsMenu(state, selected_skills, tasks, menu, anchor);
+          LaunchSkillsMenu(state, selected_skills, tasks, popup, anchor);
         }));
       }
 #if ARIAMIST_HAS_PLUGINS
@@ -708,7 +857,7 @@ View ComposerAddMenu() {
 #endif
       if (can_folder) {
         items.emplace_back(MenuItem(app::strings::project_add, [=] {
-          LaunchPickFolder(state, workspace, picker, tasks, project_id);
+          LaunchPickFolder(state, workspace, picker, tasks, dialogs, project_id);
         }));
       }
       if (!items.empty()) items.emplace_back(MenuSection{});
@@ -791,7 +940,7 @@ View SideChatPanel() {
       ProvideEnvironment(
           kit::AgentChatLayoutStyle{
               .content_width = 0.0F,
-              .chat_bubbles = true,
+              .chat_bubbles = false,
               .show_run_activity = false,
           },
           kit::AgentChat(std::move(current), std::move(options))
@@ -872,7 +1021,7 @@ View ContextPanel() {
         .With(Foreground(theme.colors.on_surface_variant)));
     if (state->CanOpenFolder()) {
       workspace_card.push_back(SecondaryButton(app::strings::project_add, [=] {
-        LaunchPickFolder(state, workspace, picker, tasks, project_id);
+        LaunchPickFolder(state, workspace, picker, tasks, dialogs, project_id);
       }, !state->busy));
     }
   }
@@ -942,7 +1091,7 @@ void CloseRightTab(const std::shared_ptr<Workspace>& workspace, std::uint64_t id
 } // namespace
 
 [[huxerui::composable]]
-View RightSidebar() {
+View RightSidebarHeader() {
   auto workspace = UseService<Workspace>();
   auto menu = UseMenu();
   auto anchor = UseViewHandle();
@@ -951,14 +1100,9 @@ View RightSidebar() {
   const auto active_id = workspace->active_right_tab.Get();
 
   std::vector<View> tab_items;
-  std::vector<View> pages;
   tab_items.reserve(tabs.size());
-  pages.reserve(tabs.size());
-  std::size_t selected = 0;
-  for (std::size_t i = 0; i < tabs.size(); ++i) {
-    const auto tab = tabs[i];
+  for (const auto& tab : tabs) {
     const bool active = tab.id == active_id;
-    if (active) selected = i;
     auto label = tab.kind == RightTabKind::SideChat ? app::strings::side_chat_tab
                : tab.kind == RightTabKind::Context ? app::strings::context_tab
                : tab.kind == RightTabKind::Terminal ? app::strings::terminal_tab
@@ -982,6 +1126,39 @@ View RightSidebar() {
            CornerRadius(theme.shapes.extra_small),
            SurfaceHover(theme, theme.shapes.extra_small))
         .Key("right-tab-" + std::to_string(tab.id)));
+  }
+
+  return Row {
+    ScrollView {
+      Row(std::move(tab_items)).With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center)),
+    }.ScrollAxis(Axis::Horizontal).With(Grow()),
+    ActionIcon(app::images::ic_plus, app::strings::right_tab_add, [workspace, menu, anchor] {
+      menu.Show(anchor, {
+          MenuItem(app::strings::side_chat_tab, [workspace] { AddRightTab(workspace, RightTabKind::SideChat); }),
+          MenuItem(app::strings::context_tab, [workspace] { AddRightTab(workspace, RightTabKind::Context); }),
+          MenuItem(app::strings::terminal_tab, [workspace] { AddRightTab(workspace, RightTabKind::Terminal); }),
+          MenuItem(app::strings::browser_tab, [workspace] { AddRightTab(workspace, RightTabKind::Browser); }),
+          MenuItem(app::strings::files_tab, [workspace] { AddRightTab(workspace, RightTabKind::Files); }),
+      });
+    }, false, true, "right-tab-add", 24.0F).With(anchor),
+  }.With(Frame{.height = kHeaderHeight},
+         Padding(EdgeInsets{.right = 12.0F, .left = 10.0F}),
+         Spacing(6.0F),
+         CrossAlign(CrossAxisAlignment::Center));
+}
+
+[[huxerui::composable]]
+View RightSidebarBody() {
+  auto workspace = UseService<Workspace>();
+  const auto tabs = workspace->right_tabs.Get();
+  const auto active_id = workspace->active_right_tab.Get();
+
+  std::vector<View> pages;
+  pages.reserve(tabs.size());
+  std::size_t selected = 0;
+  for (std::size_t i = 0; i < tabs.size(); ++i) {
+    const auto tab = tabs[i];
+    if (tab.id == active_id) selected = i;
     View page;
     switch (tab.kind) {
       case RightTabKind::SideChat: page = SideChatPanel(); break;
@@ -994,28 +1171,103 @@ View RightSidebar() {
     pages.push_back(std::move(page).With(Grow(1.0F)).Key("right-tab-page-" + std::to_string(tab.id)));
   }
   if (!pages.empty() && selected >= pages.size()) selected = pages.size() - 1;
+  if (pages.empty()) return View(Spacer());
+  return IndexedPages(std::move(pages), selected).With(Grow(1.0F));
+}
 
-  View content;
-  if (!pages.empty()) content = IndexedPages(std::move(pages), selected).With(Grow(1.0F));
-
+[[huxerui::composable]]
+View RightSidebar() {
+  const auto& theme = UseTheme();
   return Column {
-    Row {
-      ScrollView {
-        Row(std::move(tab_items)).With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center)),
-      }.ScrollAxis(Axis::Horizontal).With(Grow()),
-      ActionIcon(app::images::ic_plus, app::strings::right_tab_add, [workspace, menu, anchor] {
-        menu.Show(anchor, {
-            MenuItem(app::strings::side_chat_tab, [workspace] { AddRightTab(workspace, RightTabKind::SideChat); }),
-            MenuItem(app::strings::context_tab, [workspace] { AddRightTab(workspace, RightTabKind::Context); }),
-            MenuItem(app::strings::terminal_tab, [workspace] { AddRightTab(workspace, RightTabKind::Terminal); }),
-            MenuItem(app::strings::browser_tab, [workspace] { AddRightTab(workspace, RightTabKind::Browser); }),
-            MenuItem(app::strings::files_tab, [workspace] { AddRightTab(workspace, RightTabKind::Files); }),
-        });
-      }, false, true, "right-tab-add", 24.0F).With(anchor),
-    }.With(Padding(EdgeInsets::Symmetric(8.0F, 6.0F)), Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
-    Divider(),
-    std::move(content),
+    RightSidebarHeader(),
+    Divider().Key("right-header-divider"),
+    RightSidebarBody().With(Grow(1.0F)),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface));
+}
+
+namespace {
+
+std::string PlainMessageText(const kit::Message& message) {
+  std::string out;
+  for (const auto& block : message.blocks) {
+    if (const auto* text = std::get_if<kit::TextBlock>(&block.body)) {
+      if (!out.empty() && !text->text.empty()) out += "\n";
+      out += text->text;
+    }
+  }
+  return out;
+}
+
+[[huxerui::composable]]
+View RewindConfirmDialog(DialogContext dialog, kit::Message message, std::size_t edit_count) {
+  auto state = UseService<AgentAppState>();
+  auto workspace = UseService<Workspace>();
+  auto revert_files = UseState(false);
+  const auto& theme = UseTheme();
+  return DialogFrame(DialogSize::Standard, {
+    DialogHeader(app::strings::rewind_title),
+    Text(app::strings::rewind_message, TextRole::Body)
+        .With(Foreground(theme.colors.on_surface_variant)),
+    Checkbox(StringVariant::Format(app::strings::rewind_revert_files, static_cast<int>(edit_count)),
+             revert_files.Get())
+        .OnChanged([revert_files](bool checked) { revert_files = checked; })
+        .With(Enabled{edit_count > 0})
+        .Key("rewind-revert-checkbox"),
+  }, Row {
+    Spacer(),
+    SecondaryButton(app::strings::cancel, [dialog] { dialog.Dismiss(); }),
+    Button(app::strings::rewind_confirm).OnClick([dialog, state, workspace, message, revert_files] {
+      const bool should_revert = revert_files.Get();
+      dialog.Dismiss();
+      state->RewindTo(message, should_revert, [state, workspace](std::string text) {
+        workspace->drafts[state->active->value].text = TextEditingValue::FromText(std::move(text));
+      });
+    }).Key("rewind-confirm"),
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+}
+
+} // namespace
+
+[[huxerui::composable]]
+View MessageHoverActions(kit::Message message, std::shared_ptr<kit::Conversation>) {
+  auto state = UseService<AgentAppState>();
+  auto dialogs = UseDialog();
+  auto tasks = UseTaskScope();
+  auto copied = UseState(false);
+  const auto is_user = message.author == kit::MessageAuthor::User;
+  const auto text = PlainMessageText(message);
+  const auto app = UseApplication();
+  auto copy_btn = ActionIcon(
+      copied.Get() ? app::images::ic_check : app::images::ic_copy,
+      copied.Get() ? app::strings::msg_copied : app::strings::msg_copy,
+      [clipboard = app.Clipboard(), copied, tasks, text] {
+        if (!text.empty() && clipboard && clipboard->WriteText(text)) {
+          copied = true;
+          tasks.Launch([copied]() -> Task<void> {
+            co_await Delay(std::chrono::milliseconds(1500));
+            copied = false;
+          });
+        }
+      },
+      copied.Get(), !text.empty(), "msg-copy-" + message.ref.message.value, 24.0F);
+  View second = is_user
+      ? ActionIcon(app::images::ic_undo, app::strings::msg_rewind,
+            [dialogs, state, message] {
+              const auto edits = state->RevertibleEditsFrom(message);
+              dialogs.Show([message, count = edits.size()](DialogContext d) {
+                return RewindConfirmDialog(d, message, count);
+              });
+            },
+            false, !state->busy, "msg-rewind-" + message.ref.message.value, 24.0F)
+      : ActionIcon(app::images::ic_fork, app::strings::msg_fork,
+            [state, ref = message.ref, seq = message.sequence] {
+              state->ForkFrom(ref, seq);
+            },
+            false, !state->busy, "msg-fork-" + message.ref.message.value, 24.0F);
+  return Row {
+    std::move(copy_btn),
+    std::move(second),
+  }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center));
 }
 
 } // namespace ariamist

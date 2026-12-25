@@ -28,6 +28,33 @@ using namespace huxerui;
 namespace {
 
 [[huxerui::composable]]
+View WindowCaptionButton(ImageResource icon, StringVariant tooltip, std::function<void()> on_click,
+                         bool danger, std::string key) {
+  const auto& theme = UseTheme();
+  auto hovered = UseState(false);
+  const bool dark = theme.brightness == ThemeBrightness::Dark;
+  const Color hover_neutral = WithAlpha(dark ? Color::Rgb(255, 255, 255) : Color::Rgb(0, 0, 0), dark ? 0.10F : 0.07F);
+  const Color bg = hovered.Get()
+      ? (danger ? WithAlpha(theme.colors.error, dark ? 0.18F : 0.14F) : hover_neutral)
+      : Color::Transparent();
+  const Color fg = hovered.Get() && danger ? theme.colors.error
+                 : hovered.Get() ? theme.colors.on_surface
+                 : theme.colors.on_surface_variant;
+  return Row {
+    Icon(icon, 14.0F, fg),
+  }.With(
+      MainAlign(MainAxisAlignment::Center),
+      CrossAlign(CrossAxisAlignment::Center),
+      Frame{.width = 28.0F, .height = 28.0F},
+      CornerRadius(14.0F),
+      Background(bg),
+      Tooltip(std::move(tooltip))
+  ).On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
+    hovered = event.type != HoverEventType::Leave;
+  }).OnClick(std::move(on_click)).Key(std::move(key));
+}
+
+[[huxerui::composable]]
 View BrandMark() {
   auto mark = Image(app::images::ariamist).Fit(ImageFit::Contain).With(Frame{.width = 28.0F, .height = 28.0F});
 #if ARIAMIST_ALPHA_VIDEO
@@ -146,15 +173,58 @@ View WorkspaceTitleBar() {
 #endif
   const bool compact = UseViewportClass() == ViewportClass::Compact;
   const bool shown = compact ? workspace->compact_list.Get() : state->Preference("sidebar") != "hidden";
-  std::string title = "Ariamist";
-  const auto placeholder = UseString(app::strings::new_conversation);
-  for (const auto& row : state->sessions.Get()) {
-    if (row.id == state->active.Get())
-      title = row.title_source == huxerui::agentkit::SessionTitleSource::Placeholder ? placeholder : row.title;
-  }
-  const bool show_settings = state->phase.Get() == Phase::Ready && workspace->show_settings.Get();
-  const bool show_right = state->phase.Get() == Phase::Ready && !show_settings && workspace->show_right_sidebar.Get();
-  const bool wide_sidebar = state->phase.Get() == Phase::Ready && !compact && (shown || show_settings);
+  const bool ready_now = state->phase.Get() == Phase::Ready;
+  const bool show_settings = ready_now && workspace->show_settings.Get();
+  const bool show_right = ready_now && !show_settings && workspace->show_right_sidebar.Get();
+  const auto active_id = state->active.Get();
+  const int active_section = workspace->settings_section.Get();
+  auto dialogs = UseDialog();
+
+  Lifecycle([workspace, ready_now, show_settings, active_id, active_section] {
+    if (!ready_now) return;
+    const NavEntry current{show_settings, show_settings ? std::string{} : active_id.value,
+                           show_settings ? active_section : 0};
+    if (!show_settings && current.session.empty()) return;
+    if (workspace->nav_stepping) {
+      workspace->nav_stepping = false;
+      return;
+    }
+    auto history = workspace->nav_history.Get();
+    auto index = workspace->nav_index.Get();
+    if (history.empty()) {
+      history.push_back(current);
+      workspace->nav_history = std::move(history);
+      workspace->nav_index = 0;
+      return;
+    }
+    if (index >= history.size()) index = history.size() - 1;
+    if (history[index] == current) return;
+    history.resize(index + 1);
+    history.push_back(current);
+    if (history.size() > 50) history.erase(history.begin());
+    workspace->nav_index = history.size() - 1;
+    workspace->nav_history = std::move(history);
+  }, ready_now, show_settings, active_id, active_section);
+
+  const auto nav_history = workspace->nav_history.Get();
+  const auto nav_index = workspace->nav_index.Get();
+  const bool can_back = ready_now && nav_index > 0 && nav_index < nav_history.size();
+  const bool can_forward = ready_now && !nav_history.empty() && nav_index + 1 < nav_history.size();
+  auto navigate = [state, workspace](const NavEntry& target) {
+    workspace->nav_stepping = true;
+    workspace->compact_list = false;
+    if (target.settings) {
+      workspace->show_right_sidebar = false;
+      workspace->settings_section = target.settings_section;
+      workspace->show_settings = true;
+    } else {
+      workspace->show_settings = false;
+      if (!target.session.empty() && state->active.Get().value != target.session) {
+        state->Open(huxerui::agentkit::SessionId{target.session});
+      }
+    }
+  };
+
   View left_controls = Row {
     BrandMark(),
     ActionIcon(app::images::ic_sidebar, app::strings::sidebar, [state, workspace, compact, shown] {
@@ -162,46 +232,107 @@ View WorkspaceTitleBar() {
       if (compact) workspace->compact_list = next;
       else state->SetPreference("sidebar", next ? "visible" : "hidden");
     }, shown, true, "toggle-sidebar", 28.0F),
-  }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center));
-  if (wide_sidebar) {
-    left_controls = std::move(left_controls).With(
-        Frame{.width = 248.0F},
-        Padding(EdgeInsets{.right = 4.0F, .left = 8.0F})
-    );
-  } else {
-    left_controls = std::move(left_controls).With(
-        Padding(EdgeInsets{.right = 6.0F, .left = 8.0F})
-    );
+    ActionIcon(app::images::ic_arrow_left, app::strings::nav_back, [workspace, nav_history, nav_index, navigate] {
+      if (nav_index == 0 || nav_index >= nav_history.size()) return;
+      const auto next = nav_index - 1;
+      workspace->nav_index = next;
+      navigate(nav_history[next]);
+    }, false, can_back, "nav-back", 28.0F),
+    ActionIcon(app::images::ic_arrow_right, app::strings::nav_forward, [workspace, nav_history, nav_index, navigate] {
+      if (nav_history.empty() || nav_index + 1 >= nav_history.size()) return;
+      const auto next = nav_index + 1;
+      workspace->nav_index = next;
+      navigate(nav_history[next]);
+    }, false, can_forward, "nav-forward", 28.0F),
+    ActionIcon(app::images::ic_search, app::strings::search_dialog_title, [dialogs] {
+      dialogs.Show(SearchDialog);
+    }, false, ready_now, "global-search", 28.0F),
+  }.With(
+      Spacing(4.0F),
+      CrossAlign(CrossAxisAlignment::Center),
+      Padding(EdgeInsets{.right = 6.0F, .left = 10.0F})
+  );
+  std::vector<View> trailing;
+  if (ready_now && !show_settings) {
+    trailing.push_back(ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [workspace, compact] {
+      const bool next = !workspace->show_right_sidebar.Get();
+      workspace->show_right_sidebar = next;
+      if (compact && next) workspace->compact_list = false;
+    }, show_right, true, "toggle-right-sidebar", 28.0F));
   }
-  View title_group = show_settings
-      ? Row {
-          Spacer(),
-        }.With(Grow(), Padding(EdgeInsets{.right = 10.0F, .left = compact ? 2.0F : 4.0F}))
-      : Row {
-          Text(title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-              .With(Grow(), Foreground(theme.colors.on_surface)),
-          state->phase.Get() == Phase::Ready
-              ? ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [workspace, compact] {
-                  const bool next = !workspace->show_right_sidebar.Get();
-                  workspace->show_right_sidebar = next;
-                  if (compact && next) workspace->compact_list = false;
-                }, show_right, true, "toggle-right-sidebar", 28.0F)
-              : View{},
-        }.With(
-            Grow(),
-            Spacing(8.0F),
+#if ARIAMIST_DESKTOP && !defined(__APPLE__)
+  const bool maximized = window.IsMaximized();
+  trailing.push_back(WindowCaptionButton(app::images::ic_window_minimize, app::strings::window_minimize,
+      [window] { window.Minimize(); }, false, "window-minimize"));
+  trailing.push_back(WindowCaptionButton(
+      maximized ? app::images::ic_window_restore : app::images::ic_window_maximize,
+      maximized ? app::strings::window_restore : app::strings::window_maximize,
+      [window] { window.ToggleMaximize(); }, false, "window-maximize"));
+  trailing.push_back(WindowCaptionButton(app::images::ic_window_close, app::strings::window_close,
+      [window] { window.Close(); }, true, "window-close"));
+#endif
+  View right_controls = trailing.empty()
+      ? View{}
+      : Row(std::move(trailing)).With(
+            Spacing(4.0F),
             CrossAlign(CrossAxisAlignment::Center),
-            Padding(EdgeInsets{.right = 10.0F, .left = compact ? 2.0F : 4.0F})
+            Padding(EdgeInsets{.right = 10.0F, .left = 6.0F})
         );
   return WindowTitleBar {
     std::move(left_controls),
-    std::move(title_group),
+    Spacer().With(Grow()),
+    std::move(right_controls),
   }.With(
-      Padding(EdgeInsets{.top = 6.0F, .right = 0.0F, .bottom = 4.0F, .left = 0.0F}),
+      Padding(EdgeInsets{.top = 6.0F, .right = 0.0F, .bottom = 2.0F, .left = 0.0F}),
       Spacing(0.0F),
       CrossAlign(CrossAxisAlignment::Center),
       Background(theme.colors.surface_container_low)
   );
+}
+
+[[huxerui::composable]]
+View MainTitleHeader() {
+  const auto state = UseService<AgentAppState>();
+  const auto& theme = UseTheme();
+  const bool compact = UseViewportClass() == ViewportClass::Compact;
+  const auto placeholder = UseString(app::strings::new_conversation);
+  std::string title = "Ariamist";
+  std::string project_path;
+  if (state->phase.Get() == Phase::Ready) {
+    const auto active = state->active.Get();
+    for (const auto& row : state->sessions.Get()) {
+      if (row.id == active) {
+        title = row.title_source == huxerui::agentkit::SessionTitleSource::Placeholder ? placeholder : row.title;
+        break;
+      }
+    }
+    const auto& tree = state->Projects();
+    const auto project_id = tree.Of(active.value).project;
+    if (!project_id.empty()) project_path = tree.Path(project_id);
+  }
+  return Column {
+    Row {
+      project_path.empty() ? View{} : Row {
+        Text(project_path, TextRole::Label)
+            .LineLimit(1)
+            .Overflow(TextOverflow::StartEllipsis)
+            .With(Foreground(theme.colors.on_surface_variant), Tooltip(project_path)),
+        Text("/", TextRole::Label)
+            .With(Foreground(WithAlpha(theme.colors.on_surface_variant, 0.55F))),
+      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center), Frame{.max_width = compact ? 120.0F : 220.0F}),
+      Text(title, TextRole::Title)
+          .LineLimit(1)
+          .Overflow(TextOverflow::Ellipsis)
+          .With(Grow(), Foreground(theme.colors.on_surface)),
+    }.With(
+        Frame{.height = kHeaderHeight},
+        Spacing(6.0F),
+        Padding(EdgeInsets::Symmetric(compact ? 12.0F : 18.0F, 0.0F)),
+        CrossAlign(CrossAxisAlignment::Center),
+        Background(theme.colors.surface)
+    ),
+    Divider().Key("main-header-divider"),
+  }.With(CrossAlign(CrossAxisAlignment::Stretch));
 }
 
 } // namespace ariamist

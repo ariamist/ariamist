@@ -138,7 +138,7 @@ void AgentAppState::SelectModel(kit::ModelId id, bool for_session) {
 
 void AgentAppState::SetPreference(std::string key, std::string value) {
   if (key != "theme" && key != "appearance" && key != "language" && key != "sidebar" &&
-      key != "right_sidebar" && key != "tray_enabled" &&
+      key != "right_sidebar" && key != "tray_enabled" && key != "send_mode" &&
       key != "minimize_to_tray" && key != "close_action" && key != "connections") return;
   StoreSetting(std::move(key), std::move(value), false);
 }

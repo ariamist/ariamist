@@ -93,12 +93,13 @@ kit::Async<std::string> AgentAppState::ReadFileAsync(std::string path) {
   co_return Result::Success(std::move(*text));
 }
 
-void AgentAppState::OpenFolder(std::string path, std::string project, std::string relocate) {
+void AgentAppState::OpenFolder(std::string path, std::string project, std::string relocate,
+                               std::optional<bool> trust) {
   if (busy || !CanOpenFolder()) return;
   busy = true;
   error = std::nullopt;
   folder_unavailable = false;
-  tasks_.Launch([self = shared_from_this(), path = std::move(path), project, relocate]() -> huxerui::Task<void> {
+  tasks_.Launch([self = shared_from_this(), path = std::move(path), project, relocate, trust]() -> huxerui::Task<void> {
     auto directory = co_await self->folders_->Inspect(path);
     if (!directory || !self->CanOpenFolder()) {
       self->folder_unavailable = true;
@@ -122,6 +123,13 @@ void AgentAppState::OpenFolder(std::string path, std::string project, std::strin
       auto key = "workspace/" + id.value;
       auto value = directory->identity + "\n" + directory->path;
       auto saved = co_await self->profile_->set(key, value, false);
+      if (saved.Succeeded() && trust.has_value()) {
+        const auto trust_key = "folder_trust/" + id.value;
+        const std::string trust_value = *trust ? "trusted" : "untrusted";
+        auto trust_saved = co_await self->profile_->set(trust_key, trust_value, false);
+        if (trust_saved.Succeeded()) self->profile_->settings[trust_key] = trust_value;
+        else saved = std::move(trust_saved);
+      }
       if (!saved.Succeeded()) self->error = saved.Error();
       else if (self->phase.Get() == Phase::Ready) {
         self->profile_->settings[key] = value;
@@ -130,12 +138,34 @@ void AgentAppState::OpenFolder(std::string path, std::string project, std::strin
         if (!project.empty()) {
           auto updated = co_await self->StoreProjects(std::move(tree));
           if (!updated.Succeeded()) self->error = updated.Error();
+          else if (trust.value_or(false) && !self->MissingSelection() && !self->MissingKey() &&
+                   self->next->model && self->folders_->Supports(*self->next->model) &&
+                   self->projects_.Of(self->active->value).current == id.value) {
+            self->manually_revoked_.erase({self->active.Get(), id});
+            if (co_await self->folders_->Allow(self->active.Get(), id, *self->next->model)) {
+              auto refreshed = co_await self->runtime_->RefreshAccessAsync();
+              if (!refreshed.Succeeded()) self->error = refreshed.Error();
+            }
+            ++self->settings_revision;
+          }
           self->FinishOperation();
           co_return;
         }
         auto chat = co_await self->CreateConversationAsync(id);
         if (!chat.Succeeded()) self->error = chat.Error();
-        else if (self->phase.Get() == Phase::Ready && !self->pending_open_) self->conversation = chat.Value();
+        else if (self->phase.Get() == Phase::Ready && !self->pending_open_) {
+          self->conversation = chat.Value();
+          if (trust.value_or(false) && !self->MissingSelection() && !self->MissingKey() &&
+              self->next->model && self->folders_->Supports(*self->next->model)) {
+            const auto session = self->active.Get();
+            self->manually_revoked_.erase({session, id});
+            if (co_await self->folders_->Allow(session, id, *self->next->model)) {
+              auto refreshed = co_await self->runtime_->RefreshAccessAsync();
+              if (!refreshed.Succeeded()) self->error = refreshed.Error();
+            }
+            ++self->settings_revision;
+          }
+        }
       }
     }
     self->FinishOperation();
@@ -149,6 +179,8 @@ void AgentAppState::SetFolderRead(FolderStatus expected, bool allow) {
   busy = true;
   error = std::nullopt;
   folder_unavailable = false;
+  if (allow) manually_revoked_.erase({expected.session, expected.id});
+  else manually_revoked_.insert({expected.session, expected.id});
   folders_->Revoke(current->session, current->id);
   ++settings_revision;
   tasks_.Launch([self = shared_from_this(), expected, allow]() -> huxerui::Task<void> {
@@ -162,6 +194,31 @@ void AgentAppState::SetFolderRead(FolderStatus expected, bool allow) {
     ++self->settings_revision;
     self->FinishOperation();
   });
+}
+
+bool AgentAppState::FolderTrusted(const kit::WorkspaceId& id) const {
+  if (!profile_) return false;
+  const auto it = profile_->settings.find("folder_trust/" + id.value);
+  return it == profile_->settings.end() || it->second != "untrusted";
+}
+
+void AgentAppState::AutoGrantFolder() {
+  if (busy || phase.Get() != Phase::Ready || !profile_ || !folders_) return;
+  auto folder = Folder();
+  if (!folder || folder->path.empty() || !folder->supported || folder->granted || folder->other_grant) return;
+  if (!FolderTrusted(folder->id) || manually_revoked_.contains({folder->session, folder->id})) return;
+  SetFolderRead(*folder, true);
+}
+
+SessionApproval AgentAppState::ApprovalMode() const {
+  (void)settings_revision.Get();
+  return folders_ ? folders_->Approval(active.Get()) : SessionApproval::Ask;
+}
+
+void AgentAppState::SetApprovalMode(SessionApproval mode) {
+  if (!folders_ || phase.Get() != Phase::Ready) return;
+  folders_->SetApproval(active.Get(), mode);
+  ++settings_revision;
 }
 
 void AgentAppState::ForgetFolder(FolderStatus expected) {

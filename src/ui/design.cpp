@@ -92,7 +92,7 @@ ThemeSpec AriamistTheme(bool dark) {
     theme.colors.surface_container = Color::Rgb(23, 24, 30);
     theme.colors.surface_container_high = Color::Rgb(39, 41, 49);
     theme.colors.surface_container_highest = Color::Rgb(49, 52, 62);
-    theme.colors.outline = Color::Rgb(255, 255, 255, 0.085F);
+    theme.colors.outline = Color::Rgb(255, 255, 255, 0.13F);
     theme.colors.on_surface = Color::Rgb(236, 238, 244);
     theme.colors.on_surface_variant = Color::Rgb(148, 154, 170);
   } else {
@@ -102,7 +102,7 @@ ThemeSpec AriamistTheme(bool dark) {
     theme.colors.surface_container = Color::Rgb(237, 239, 243);
     theme.colors.surface_container_high = Color::Rgb(229, 232, 238);
     theme.colors.surface_container_highest = Color::Rgb(219, 223, 231);
-    theme.colors.outline = Color::Rgb(0, 0, 0, 0.085F);
+    theme.colors.outline = Color::Rgb(0, 0, 0, 0.12F);
     theme.colors.on_surface = Color::Rgb(24, 26, 32);
     theme.colors.on_surface_variant = Color::Rgb(96, 102, 117);
   }
@@ -421,6 +421,88 @@ View SegmentBar(std::vector<SegmentOption> options, bool enabled, bool expand) {
       Border{.color = theme.colors.outline, .width = 1.0F},
       CornerRadius(theme.shapes.small)
   );
+}
+
+namespace {
+
+[[huxerui::composable]]
+View CheckPopupRow(CheckPopupEntry entry, PopupHandle popup, std::shared_ptr<LayerId> layer,
+                   std::function<void()> on_close) {
+  const auto& theme = UseTheme();
+  auto hovered = UseState(false);
+  View row = Row {
+    Text(std::move(entry.label), TextRole::Label)
+        .LineLimit(1)
+        .Overflow(TextOverflow::Ellipsis)
+        .With(Grow(), Foreground(entry.enabled ? theme.colors.on_surface : theme.colors.on_surface_variant)),
+    entry.checked
+        ? View(Icon(app::images::ic_check, 13.0F, theme.colors.primary))
+        : View(Spacer().With(Frame{.width = 13.0F, .height = 13.0F})),
+  }.With(
+      Spacing(12.0F),
+      CrossAlign(CrossAxisAlignment::Center),
+      Padding(EdgeInsets::Symmetric(10.0F, 6.0F)),
+      CornerRadius(theme.shapes.small),
+      Background(entry.enabled && hovered.Get() ? theme.colors.surface_container_highest : Color::Transparent()),
+      Enabled{entry.enabled}
+  ).On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
+    hovered = event.type != HoverEventType::Leave;
+  }).OnClick([popup, layer, on_click = std::move(entry.on_click), on_close = std::move(on_close)] {
+    popup.Dismiss(*layer);
+    if (on_close) on_close();
+    if (on_click) on_click();
+  });
+  if (!entry.key.empty()) row = std::move(row).Key(std::move(entry.key));
+  return row;
+}
+
+[[huxerui::composable]]
+View CheckPopupContent(PopupHandle popup, std::shared_ptr<LayerId> layer,
+                       std::vector<CheckPopupEntry> entries, std::function<void()> on_close) {
+  const auto& theme = UseTheme();
+  std::vector<View> rows;
+  rows.reserve(entries.size());
+  for (auto& entry : entries) {
+    if (entry.kind == CheckPopupEntry::Kind::Section) {
+      rows.push_back(Divider());
+    } else if (entry.kind == CheckPopupEntry::Kind::Header) {
+      rows.push_back(Text(std::move(entry.label), TextRole::Label)
+          .With(Padding(EdgeInsets::Symmetric(10.0F, 4.0F)),
+                Foreground(theme.colors.on_surface_variant)));
+    } else {
+      rows.push_back(CheckPopupRow(std::move(entry), popup, layer, on_close));
+    }
+  }
+  return Column(std::move(rows)).With(
+      Frame{.min_width = 180.0F, .max_width = 320.0F},
+      Padding(4.0F),
+      Spacing(2.0F),
+      CrossAlign(CrossAxisAlignment::Stretch),
+      Background(theme.colors.surface),
+      Border{.color = theme.colors.outline, .width = 1.0F},
+      CornerRadius(theme.shapes.medium)
+  );
+}
+
+} // namespace
+
+void ShowCheckPopup(PopupHandle popup,
+                    const ViewHandle& anchor,
+                    std::vector<CheckPopupEntry> entries,
+                    PopupOptions options,
+                    std::function<void()> on_close) {
+  auto layer = std::make_shared<LayerId>(0);
+  if (on_close && !options.on_dismiss_request) {
+    options.on_dismiss_request = [popup, layer, on_close] {
+      popup.Dismiss(*layer);
+      on_close();
+    };
+  }
+  *layer = popup.Show(anchor,
+      [popup, layer, entries = std::move(entries), on_close = std::move(on_close)](PopupContext) mutable {
+        return CheckPopupContent(popup, layer, entries, on_close);
+      },
+      std::move(options));
 }
 
 [[huxerui::composable]]

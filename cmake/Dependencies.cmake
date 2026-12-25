@@ -86,7 +86,10 @@ function(ariamist_adapt_agentkit)
     endif ()
     foreach (name IN ITEMS agentkit-huxer-design.patch agentkit-retry.patch agentkit-optional-catalog.patch
                            agentkit-side-attachments.patch agentkit-reasoning-effort.patch
-                           agentkit-composer-hooks.patch agentkit-context-compaction.patch)
+                           agentkit-composer-hooks.patch agentkit-context-compaction.patch
+                           agentkit-send-stop-icon.patch agentkit-message-alignment.patch
+                           agentkit-message-actions.patch agentkit-queue-steer.patch
+                           agentkit-edge-scrollbar.patch)
         ariamist_patch(AgentKit "${root}" "${name}")
     endforeach ()
 endfunction()

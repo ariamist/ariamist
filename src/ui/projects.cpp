@@ -34,13 +34,20 @@ View EditName(DialogContext dialog, StringResource title, std::string initial,
   }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 
-Task<void> PickRoot(Host host, std::shared_ptr<FilePicker> picker, std::string project, std::string relocate) {
+Task<void> PickRoot(Host host, DialogHandle dialogs, std::shared_ptr<FilePicker> picker,
+              std::string project, std::string relocate) {
   if (!picker || !picker->CanOpenDirectories()) co_return;
   auto selected = co_await picker->OpenDirectoryAsync();
   if (!selected) co_return;
   auto file = selected->AsFile();
-  if (file && selected->Type() == FileType::Directory) host->OpenFolder(file->Path(), project, relocate);
-  else host->folder_unavailable = true;
+  if (file && selected->Type() == FileType::Directory) {
+    const auto path = file->Path();
+    ShowTrustFolderDialog(dialogs, path, [host, path, project, relocate](bool trust) {
+      host->OpenFolder(path, project, relocate, trust);
+    });
+  } else {
+    host->folder_unavailable = true;
+  }
 }
 
 std::vector<MenuEntry> RootActions(Host host, DialogHandle dialogs, std::string id, ProjectRoot root,
@@ -101,13 +108,106 @@ View RulePreviewDialog(DialogContext dialog) {
   return Preview(dialog);
 }
 
+namespace {
+
+[[huxerui::composable]]
+View TrustFolderDialog(DialogContext d, std::string path, std::function<void(bool trusted)> on_decide) {
+  return DialogFrame(DialogSize::Standard, {
+    DialogHeader(app::strings::trust_folder_title),
+    Text(StringVariant::Format(app::strings::trust_folder_message, path), TextRole::Body)
+        .With(Foreground(UseTheme().colors.on_surface_variant)),
+  }, Row {
+    Spacer(),
+    SecondaryButton(app::strings::trust_folder_deny, [d, on_decide] {
+      d.Dismiss();
+      if (on_decide) on_decide(false);
+    }),
+    Button(app::strings::trust_folder_allow).OnClick([d, on_decide] {
+      d.Dismiss();
+      if (on_decide) on_decide(true);
+    }).Key("trust-folder-allow"),
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+}
+
+} // namespace
+
+void ShowTrustFolderDialog(DialogHandle dialogs,
+                           std::string path,
+                           std::function<void(bool trusted)> on_decide) {
+  dialogs.Show([path = std::move(path), on_decide = std::move(on_decide)](DialogContext d) {
+    return TrustFolderDialog(d, path, on_decide);
+  });
+}
+
+[[huxerui::composable]]
+View NewProjectDialog(DialogContext dialog, std::string parent) {
+  auto host = UseService<AgentAppState>();
+  auto dialogs = UseDialog();
+  auto picker = UseService<FilePicker>();
+  auto tasks = UseTaskScope();
+  const auto& theme = UseTheme();
+  auto name = UseState(TextEditingValue{});
+  auto folder_path = UseState(std::string{});
+  auto invalid = UseState(false);
+  const bool can_pick = host->CanOpenFolder() && picker && picker->CanOpenDirectories();
+  std::vector<View> fields{
+    DialogHeader(app::strings::new_project),
+    TextField(name).Variant(TextFieldVariant::Outlined)
+        .OnChanged([name](const TextEditingValue& v) { name = v; }).Key("project-name"),
+  };
+  if (can_pick) {
+    fields.push_back(Row {
+      Icon(app::images::ic_folder, 14.0F, theme.colors.on_surface_variant),
+      Text(folder_path->empty() ? StringVariant(app::strings::project_pick_folder)
+                                : StringVariant(folder_path.Get()), TextRole::Label)
+          .LineLimit(1).Overflow(TextOverflow::MiddleEllipsis)
+          .With(Grow(), Foreground(folder_path->empty() ? theme.colors.on_surface_variant : theme.colors.on_surface)),
+      SecondaryButton(app::strings::project_add, [picker, tasks, folder_path] {
+        tasks.Launch([picker, folder_path]() -> Task<void> {
+          auto selected = co_await picker->OpenDirectoryAsync();
+          if (!selected) co_return;
+          auto file = selected->AsFile();
+          if (file && selected->Type() == FileType::Directory) folder_path = file->Path();
+        });
+      }),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+  }
+  if (invalid.Get()) fields.push_back(StatusBanner(BannerTone::Error, app::strings::project_invalid));
+  return DialogFrame(DialogSize::Compact, std::move(fields), Row {
+    Spacer(),
+    SecondaryButton(app::strings::cancel, [dialog] { dialog.Dismiss(); }),
+    Button(app::strings::save).OnClick([=] {
+      auto check = host->Projects();
+      if (check.Add(parent, name->text, false).empty()) {
+        invalid = true;
+        return;
+      }
+      const auto chosen = folder_path.Get();
+      const auto project_name = name->text;
+      dialog.Dismiss();
+      if (chosen.empty()) {
+        host->CreateProject(parent, project_name);
+      } else {
+        ShowTrustFolderDialog(dialogs, chosen, [host, parent, project_name, chosen](bool trust) {
+          host->CreateProject(parent, project_name, chosen, trust);
+        });
+      }
+    }).Key("project-save"),
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+}
+
 void ShowNewNodeDialog(DialogHandle dialogs, std::shared_ptr<AgentAppState> host,
                        std::string parent, bool group) {
-  auto title = group ? app::strings::new_group : app::strings::new_project;
+  if (!group) {
+    dialogs.Show([parent = std::move(parent)](DialogContext d) {
+      return NewProjectDialog(d, parent);
+    });
+    return;
+  }
   dialogs.Show([=](DialogContext d) {
-    return EditName(d, title, "", [=](std::string name) {
+    return EditName(d, app::strings::new_group, "", [=](std::string name) {
       auto updated = host->Projects();
-      if (updated.Add(parent, name, group).empty()) return false;
+      if (updated.Add(parent, name, true).empty()) return false;
       host->SaveProjects(std::move(updated));
       return true;
     });
@@ -204,11 +304,11 @@ View ProjectActions(std::string id) {
         host->NewProjectChat(id);
       }));
       if (host->CanOpenFolder()) {
-        items.emplace_back(MenuItem(app::strings::project_add, [=] { tasks.Launch(PickRoot(host, picker, id, {})); }));
+        items.emplace_back(MenuItem(app::strings::project_add, [=] { tasks.Launch(PickRoot(host, dialogs, picker, id, {})); }));
         for (const auto& root : p->roots) {
           bool primary = root.id == p->roots.front().id;
           auto actions = RootActions(host, dialogs, id, root, primary, p->roots.size() == 1, [=] {
-            tasks.Launch(PickRoot(host, picker, id, root.folder));
+            tasks.Launch(PickRoot(host, dialogs, picker, id, root.folder));
           });
           items.emplace_back(MenuItem((primary ? "★ " : "") + root.alias, std::move(actions)));
         }
@@ -267,7 +367,7 @@ View ProjectActions(std::string id) {
 View ProjectFolders() {
   auto host = UseService<AgentAppState>();
   auto dialogs = UseDialog();
-  auto menu = UseMenu();
+  auto popup = UsePopup();
   auto anchor = UseViewHandle();
   const auto& tree = host->Projects();
   auto chat = host->active->value;
@@ -275,17 +375,22 @@ View ProjectFolders() {
   auto project = tree.Find(member.project);
   if (!project || project->roots.empty()) return View{};
   auto label = UseString(app::strings::project_choose);
-  std::vector<MenuEntry> entries;
+  std::vector<CheckPopupEntry> entries;
   for (const auto& root : project->roots) {
     const bool current = root.folder == member.current;
     if (current) label = root.alias;
-    entries.emplace_back(MenuItem(root.alias, [=] {
-      auto updated = host->Projects();
-      if (updated.Of(chat).project == member.project) updated.chats.at(chat).current = root.folder;
-      host->SaveProjects(std::move(updated));
-    }).Checked(current));
+    entries.push_back({
+        .label = root.alias,
+        .checked = current,
+        .on_click = [=] {
+          auto updated = host->Projects();
+          if (updated.Of(chat).project == member.project) updated.chats.at(chat).current = root.folder;
+          host->SaveProjects(std::move(updated));
+        },
+    });
   }
-  entries.emplace_back(MenuItem(app::strings::rule_preview, [=] { dialogs.Show(Preview); }));
+  entries.push_back({.kind = CheckPopupEntry::Kind::Section});
+  entries.push_back({.label = app::strings::rule_preview, .on_click = [=] { dialogs.Show(Preview); }});
   const auto& theme = UseTheme();
   return Row {
     Icon(app::images::ic_folder, 13.0F, theme.colors.on_surface_variant),
@@ -297,7 +402,7 @@ View ProjectFolders() {
          Background(theme.colors.surface_container),
          Border{.color = theme.colors.outline, .width = 1.0F},
          CornerRadius(theme.shapes.small), Enabled{!host->busy})
-      .OnClick([=] { menu.Show(anchor, entries); })
+      .OnClick([=] { ShowCheckPopup(popup, anchor, entries); })
       .Key("select-folder");
 }
 

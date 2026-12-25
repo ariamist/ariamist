@@ -63,12 +63,28 @@ struct RightTab {
   bool operator==(const RightTab&) const = default;
 };
 
+enum class SidebarSort { Tree, Recent, Title };
+
+struct NavEntry {
+  bool settings = false;
+  std::string session;
+  int settings_section = 0;
+  bool operator==(const NavEntry&) const = default;
+};
+
 struct Workspace {
   huxerui::State<bool> compact_list{false};
   huxerui::State<bool> show_settings{false};
   huxerui::State<bool> show_right_sidebar{false};
   huxerui::State<int> settings_section{0};
   huxerui::State<bool> projects_section_collapsed{false};
+  huxerui::State<bool> sidebar_archive{false};
+  huxerui::State<SidebarSort> sidebar_sort{SidebarSort::Tree};
+  huxerui::State<float> left_sidebar_width{248.0F};
+  huxerui::State<float> right_sidebar_width{320.0F};
+  huxerui::State<std::vector<NavEntry>> nav_history{std::vector<NavEntry>{}};
+  huxerui::State<std::size_t> nav_index{0};
+  bool nav_stepping = false;
   huxerui::State<std::vector<RightTab>> right_tabs{std::vector<RightTab>{
       {1, RightTabKind::SideChat}, {2, RightTabKind::Context}}};
   huxerui::State<std::uint64_t> active_right_tab{1};
@@ -98,7 +114,10 @@ inline auto InstallSelection(huxerui::ApplicationContext& context) {
 }
 
 huxerui::View Sidebar();
+huxerui::View SearchDialog(huxerui::DialogContext dialog);
 huxerui::View RightSidebar();
+huxerui::View RightSidebarHeader();
+huxerui::View RightSidebarBody();
 huxerui::View TerminalPanel();
 huxerui::View BrowserPanel();
 huxerui::View FilesPanel();
@@ -109,6 +128,8 @@ bool SubmitComposerCommand(std::shared_ptr<class AgentAppState> state,
                            const std::string& session,
                            const huxerui::TextEditingValue& value);
 huxerui::View PermissionButton();
+huxerui::View MessageHoverActions(huxerui::agentkit::Message message,
+                                  std::shared_ptr<huxerui::agentkit::Conversation> conversation);
 huxerui::View VoiceButton();
 huxerui::View PluginsSection();
 void InstallGit(huxerui::ApplicationContext& context);
@@ -133,11 +154,15 @@ void LaunchPickFolder(std::shared_ptr<class AgentAppState> host,
                       std::shared_ptr<Workspace> workspace,
                       std::shared_ptr<huxerui::FilePicker> picker,
                       huxerui::TaskScope tasks,
+                      huxerui::DialogHandle dialogs,
                       std::string project = {});
+void ShowTrustFolderDialog(huxerui::DialogHandle dialogs,
+                           std::string path,
+                           std::function<void(bool trusted)> on_decide);
 void LaunchSkillsMenu(std::shared_ptr<class AgentAppState> host,
                       huxerui::State<std::vector<huxerui::agentkit::SkillRef>> selected,
                       huxerui::TaskScope tasks,
-                      huxerui::MenuHandle menu,
+                      huxerui::PopupHandle popup,
                       huxerui::ViewHandle anchor);
 void ShowNewNodeDialog(huxerui::DialogHandle dialogs,
                        std::shared_ptr<class AgentAppState> host,

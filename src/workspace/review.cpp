@@ -251,4 +251,45 @@ kit::ChangeAdapters WorkspaceAccess::Changes() {
       .execute_revert = std::move(execute),
   };
 }
+
+huxerui::Task<std::pair<int, int>> WorkspaceAccess::RevertEdits(
+    SessionId session, Model model, std::vector<kit::ToolCallId> calls) {
+  int reverted = 0;
+  int failed = 0;
+  if (!backend_.snapshot || !backend_.replace || !journal_.find || !HasGrant(session)) {
+    co_return std::pair{0, static_cast<int>(calls.size())};
+  }
+  for (auto it = calls.rbegin(); it != calls.rend(); ++it) {
+    auto found = co_await journal_.find(it->value);
+    if (!found.Succeeded() || !found.Value()) {
+      ++failed;
+      continue;
+    }
+    const auto& original = *found.Value();
+    const WorkspaceId wid{original.workspace};
+    if (original.operation != "edit" || original.session != session.value ||
+        original.offset < 0 || !Granted(session, wid, model) || !directories_.contains(wid)) {
+      ++failed;
+      continue;
+    }
+    const auto directory = directories_.at(wid);
+    const auto token = grants_.at(session).revocation.get_token();
+    auto file = co_await huxerui::RunWorker(backend_.snapshot, directory, original.path, token);
+    const auto offset = static_cast<std::size_t>(original.offset);
+    if (!file || file->version != original.after ||
+        offset > file->text.size() ||
+        file->text.compare(offset, original.inserted.size(), original.inserted) != 0) {
+      ++failed;
+      continue;
+    }
+    std::string next = file->text;
+    next.replace(offset, original.inserted.size(), original.removed);
+    auto replaced = co_await huxerui::RunWorker(
+        backend_.replace, directory,
+        Replacement{original.path, original.after, std::move(next), token}, token);
+    if (replaced.Succeeded()) ++reverted;
+    else ++failed;
+  }
+  co_return std::pair{reverted, failed};
+}
 } // namespace ariamist

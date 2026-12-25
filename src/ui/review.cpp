@@ -193,7 +193,7 @@ View ReviewBackBar(ReviewRoute route) {
       CompactPillButton(app::strings::review_back, [route] { route.page = std::nullopt; },
                         app::images::ic_arrow_left, false, true, "review-back"),
       Spacer(),
-    }.With(Padding(EdgeInsets::Symmetric(10.0F, 6.0F)), Background(UseTheme().colors.surface_container_low)),
+    }.With(Padding(EdgeInsets::Symmetric(10.0F, 6.0F)), Background(UseTheme().colors.surface)),
     Divider(),
   }.With(CrossAlign(CrossAxisAlignment::Stretch));
 }

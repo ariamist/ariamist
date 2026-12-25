@@ -1,0 +1,68 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -321,6 +321,8 @@
+       State<AgentChatDraftSources>)> artifact;
+   /// Returns an inline preview for a validated artifact, or empty for the default behavior.
+   std::function<std::optional<View>(const ArtifactPreview&, std::shared_ptr<Conversation>)> artifact_summary;
++  /// Returns an optional hover action row rendered below a completed user or assistant message.
++  std::function<View(const Message&, std::shared_ptr<Conversation>)> message_actions;
+ };
+ 
+ /// @brief Optional host label resolvers for AgentChat() display text.
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -2300,6 +2300,22 @@
+     return false;
+   });
+   return view;
++}
++
++[[huxerui::composable]]
++View MessageHoverWrapper(View message_view, View actions, bool user) {
++  auto hovered = UseState(false);
++  return Column {
++    View(message_view),
++    Row { View(actions) }.With(
++        MainAlign(user ? MainAxisAlignment::End : MainAxisAlignment::Start),
++        Padding(EdgeInsets{.top = 2.0F}),
++        Opacity(hovered.Get() ? 1.0F : 0.0F)
++    ).Key(user ? "user-message-actions" : "assistant-message-actions"),
++  }.With(CrossAlign(CrossAxisAlignment::Stretch), Spacing(0.0F))
++      .On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
++        hovered = event.type != HoverEventType::Leave;
++      });
+ }
+ 
+ enum class ChatPart { Full, Messages, Composer };
+@@ -2839,7 +2855,7 @@
+        history_loading, history_window, loading = history_loading.Get(), theme, action_style, restore,
+        vacant, recovering, regenerate_source, sending, history_owner, reply_toolbar, side_service, dialogs,
+        agent_label = options.labels.agent, avatar_for, links, selected, draft_sources, selection_focus, focus_cited_draft,
+-       inline_summary = std::move(inline_summary), render_block = options.renderers.block,
++       inline_summary = std::move(inline_summary), render_block = options.renderers.block, render_message_actions = options.renderers.message_actions, content_width = layout_style.content_width, lane_gutter = gutter, chat_part = part,
+        activity, host_selection = options.selection.has_value(), tool_label = options.labels.tool, bubbles = layout_style.chat_bubbles, narrow = compact || side_chat](std::size_t index) -> View {
+     if (earlier && index == 0) {
+       return ProvideEnvironment(action_style, Button(loading ? huxerui_agentkit::strings::ui_loading_earlier_messages : huxerui_agentkit::strings::ui_load_earlier_messages)
+@@ -2885,13 +2901,21 @@
+           avatar_for && avatar_for->render ? avatar_for->render(run->model, theme.colors.on_surface) : std::nullopt);
+     };
+     const auto make_message = [&](const Message& displayed) {
+-      return MessageView(displayed, conversation, open_artifact, selection,
++      View view = MessageView(displayed, conversation, open_artifact, selection,
+         selection_enabled && (!side_chat || message.author == MessageAuthor::Agent), steer, std::move(recover),
+         std::move(selection_actions),
+         std::move(agent), theme, current->access_revision, links, inline_summary, render_block,
+         message.author == MessageAuthor::Agent ? assistant_avatar(message.ref.message, message.run) : std::nullopt,
+         bubbles, narrow, delegated)
+         .Key(message.ref.message.value);
++      if (render_message_actions && !side_chat && displayed.state == MessageState::Complete &&
++          (displayed.author == MessageAuthor::User || displayed.author == MessageAuthor::Agent)) {
++        if (auto acts = render_message_actions(displayed, conversation)) {
++          return MessageHoverWrapper(std::move(view), std::move(acts), displayed.author == MessageAuthor::User)
++              .Key("hover-" + message.ref.message.value);
++        }
++      }
++      return view;
+     };
+     const auto reading = detail::ChatReadingPosition{"message/" + message.ref.message.value};
+     if (!activity) return make_message(message).With(Padding(EdgeInsets{.top = 2.0F, .bottom = 18.0F}))

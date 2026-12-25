@@ -8,6 +8,8 @@
 
 namespace ariamist {
 
+enum class SessionApproval { Ask, AllowEdits, AllowAll };
+
 struct Directory {
   std::string path;
   std::string identity;
@@ -112,6 +114,8 @@ public:
   void Revoke(const SessionId& session);
   void Revoke(const SessionId& session, const WorkspaceId& id);
   bool HasGrant(const SessionId& session, const WorkspaceId& id) const;
+  SessionApproval Approval(const SessionId& session) const;
+  void SetApproval(const SessionId& session, SessionApproval mode);
   void Sync(const ProjectTree& projects);
   void ModelChanged(const SessionId& session, const Model& model);
   huxerui::agentkit::ModelRegistration WithRules(huxerui::agentkit::ModelRegistration model);
@@ -127,6 +131,8 @@ public:
   huxerui::agentkit::ChangeAdapters Changes();
   huxerui::agentkit::Async<void> PrepareReview(SessionId session, huxerui::agentkit::ArtifactRef ref,
                                               std::optional<std::string> replacement);
+  huxerui::Task<std::pair<int, int>> RevertEdits(SessionId session, Model model,
+                                                 std::vector<huxerui::agentkit::ToolCallId> calls);
   void SetProcessCapability(std::function<bool()> enabled) { process_ = std::move(enabled); }
   void SetJournal(FileJournal journal) { journal_ = std::move(journal); }
   huxerui::agentkit::AgentResult<void> Register(huxerui::agentkit::AgentRuntime& runtime,
@@ -205,6 +211,7 @@ private:
   std::map<WorkspaceId, Directory> directories_;
   std::set<Model> capable_;
   std::map<SessionId, Grant> grants_;
+  std::map<SessionId, SessionApproval> approvals_;
   std::map<huxerui::agentkit::RunId, std::string> reading_;
 };
 

@@ -27,7 +27,11 @@ const huxerui::Application application{
             .initial_size = {1080.0F, 760.0F},
 #if ARIAMIST_DESKTOP
             .minimum_size = huxerui::Size{480.0F, 360.0F},
+#if defined(__APPLE__)
             .chrome_mode = huxerui::WindowChromeMode::Custom,
+#else
+            .chrome_mode = huxerui::WindowChromeMode::None,
+#endif
             .title_bar_height = 48.0F,
 #endif
         },

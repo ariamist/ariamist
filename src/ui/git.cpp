@@ -122,7 +122,7 @@ View ChatContextBar() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto tasks = UseTaskScope();
-  auto menu = UseMenu();
+  auto popup = UsePopup();
   auto anchor = UseViewHandle();
   const auto& theme = UseTheme();
   auto folder = state->Folder();
@@ -182,17 +182,21 @@ View ChatContextBar() {
   if (info.repo && !path.empty()) {
     auto branches = info.branches;
     auto open_menu = [=, workspace = workspace, path = path] {
-      std::vector<MenuEntry> items;
-      items.emplace_back(MenuItem(app::strings::git_refresh, [workspace] { ++workspace->git_revision; }));
+      std::vector<CheckPopupEntry> items;
+      items.push_back({.label = app::strings::git_refresh, .on_click = [workspace] { ++workspace->git_revision; }});
       if (!branches.empty()) {
-        items.emplace_back(MenuSection{});
+        items.push_back({.kind = CheckPopupEntry::Kind::Section});
         for (const auto& branch : branches) {
-          items.emplace_back(MenuItem(StringVariant(branch), [workspace, path, branch, tasks] {
-            if (workspace->git) tasks.Launch(SwitchGitBranch(workspace, workspace->git, path, branch));
-          }).Checked(branch == info.branch && !info.detached));
+          items.push_back({
+              .label = StringVariant(branch),
+              .checked = branch == info.branch && !info.detached,
+              .on_click = [workspace, path, branch, tasks] {
+                if (workspace->git) tasks.Launch(SwitchGitBranch(workspace, workspace->git, path, branch));
+              },
+          });
         }
       }
-      menu.Show(anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
+      ShowCheckPopup(popup, anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
     };
     StringVariant label = info.detached ? StringVariant(app::strings::git_detached) : StringVariant(info.branch);
     View chip = Row {
@@ -226,7 +230,7 @@ View PermissionButton() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto dialogs = UseDialog();
-  auto menu = UseMenu();
+  auto popup = UsePopup();
   auto anchor = UseViewHandle();
   const auto& theme = UseTheme();
   auto folder = state->Folder();
@@ -234,61 +238,52 @@ View PermissionButton() {
   const auto session = state->active->value;
   auto& draft = workspace->drafts[session];
   const bool granted = folder && folder->granted;
-  const bool can_revoke = folder && (folder->granted || folder->other_grant);
-  const bool can_allow = folder && folder->supported;
-  auto label = folder ? state->Describe(folder->model) + " (" + folder->endpoint + ")" : std::string{};
-  auto affected = folder ? folder->path + "\n" + UseString(app::strings::project_affected) : std::string{};
-  if (folder) {
-    for (const auto& node : state->Projects().nodes)
-      for (const auto& root : node.roots)
-        if (root.folder == folder->id.value) affected += "\n" + state->Projects().Path(node.id);
-  }
+  const auto mode = state->ApprovalMode();
+  const auto icon = mode == SessionApproval::Ask ? app::images::ic_lock : app::images::ic_unlock;
+  const auto tint = mode == SessionApproval::AllowAll ? theme.colors.error
+                  : mode == SessionApproval::AllowEdits ? theme.colors.primary
+                  : theme.colors.on_surface_variant;
+  const auto tip = mode == SessionApproval::AllowAll ? app::strings::approval_all
+                 : mode == SessionApproval::AllowEdits ? app::strings::approval_edits
+                 : app::strings::approval_ask;
 
   return Row {
-    Icon(granted ? app::images::ic_unlock : app::images::ic_lock, 14.0F,
-         granted ? theme.colors.primary : theme.colors.on_surface_variant),
-    Icon(app::images::ic_chevron_down, 9.0F, theme.colors.on_surface_variant),
-  }.With(anchor, Spacing(1.0F), MainAlign(MainAxisAlignment::Center),
+    Icon(icon, 14.0F, tint),
+  }.With(anchor, MainAlign(MainAxisAlignment::Center),
          CrossAlign(CrossAxisAlignment::Center), Frame{.width = 30.0F, .height = 30.0F},
          CornerRadius(15.0F), CircleHover(theme), Enabled{!state->busy},
-         Tooltip(app::strings::permissions))
+         Tooltip(tip))
       .OnClick([=] {
-        std::vector<MenuEntry> items;
-        if (folder && !folder->path.empty() && state->CanOpenFolder()) {
-          items.emplace_back(MenuItem(
-              folder->other_grant ? app::strings::revoke_other_folder
-                                  : folder->granted ? app::strings::revoke_folder : app::strings::allow_folder,
-              [=] {
-                if (state->busy) return;
-                if (can_revoke) state->SetFolderRead(*folder, false);
-                else if (can_allow) {
-                  dialogs.Show(app::strings::allow_folder_title,
-                      StringVariant::Format(app::strings::allow_folder_message, label, folder->path),
-                      app::strings::allow_folder, app::strings::cancel,
-                      [state, folder] { state->SetFolderRead(*folder, true); });
-                }
-              }).Enabled(!state->busy && (can_revoke || can_allow)));
-          items.emplace_back(MenuItem(app::strings::permission_rules, [dialogs] {
-            dialogs.Show(RulePreviewDialog);
-          }));
-          if (granted && chat) {
-            items.emplace_back(MenuItem(app::strings::permission_history, [dialogs, chat, route = draft.review] {
-              dialogs.Show([=](DialogContext d) { return VersionListDialog(d, chat, route); });
-            }));
-          }
-          items.emplace_back(MenuSection{});
-          items.emplace_back(MenuItem(app::strings::permission_forget, [=] {
-            dialogs.Show(app::strings::forget_folder_title,
-                StringVariant::Format(app::strings::forget_folder_message, affected),
-                app::strings::forget_folder, app::strings::cancel,
-                [state, folder] { state->ForgetFolder(*folder); });
-          }).Enabled(!state->busy));
-        } else {
-          items.emplace_back(MenuItem(app::strings::permission_rules, [dialogs] {
-            dialogs.Show(RulePreviewDialog);
-          }));
+        std::vector<CheckPopupEntry> items;
+        items.push_back({
+            .label = app::strings::approval_ask,
+            .checked = mode == SessionApproval::Ask,
+            .on_click = [state] { state->SetApprovalMode(SessionApproval::Ask); },
+        });
+        items.push_back({
+            .label = app::strings::approval_edits,
+            .checked = mode == SessionApproval::AllowEdits,
+            .on_click = [state] { state->SetApprovalMode(SessionApproval::AllowEdits); },
+        });
+        items.push_back({
+            .label = app::strings::approval_all,
+            .checked = mode == SessionApproval::AllowAll,
+            .on_click = [state] { state->SetApprovalMode(SessionApproval::AllowAll); },
+        });
+        items.push_back({.kind = CheckPopupEntry::Kind::Section});
+        items.push_back({
+            .label = app::strings::permission_rules,
+            .on_click = [dialogs] { dialogs.Show(RulePreviewDialog); },
+        });
+        if (granted && chat) {
+          items.push_back({
+              .label = app::strings::permission_history,
+              .on_click = [dialogs, chat, route = draft.review] {
+                dialogs.Show([=](DialogContext d) { return VersionListDialog(d, chat, route); });
+              },
+          });
         }
-        menu.Show(anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::End}});
+        ShowCheckPopup(popup, anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::End}});
       }).Key("permissions-button");
 }
 

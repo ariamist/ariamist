@@ -119,6 +119,16 @@ huxerui::Task<bool> WorkspaceAccess::Allow(SessionId session, WorkspaceId id, Mo
 
 bool WorkspaceAccess::HasGrant(const SessionId& session) const { return grants_.contains(session); }
 
+SessionApproval WorkspaceAccess::Approval(const SessionId& session) const {
+  if (auto it = approvals_.find(session); it != approvals_.end()) return it->second;
+  return SessionApproval::Ask;
+}
+
+void WorkspaceAccess::SetApproval(const SessionId& session, SessionApproval mode) {
+  if (mode == SessionApproval::Ask) approvals_.erase(session);
+  else approvals_[session] = mode;
+}
+
 void WorkspaceAccess::Revoke(const SessionId& session) {
   previews_.erase(session);
   if (auto it = grants_.find(session); it != grants_.end()) {
@@ -261,7 +271,13 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
             const auto& nonce = self->grants_.at(*request.actor.session).nonce;
             if (action == PrepareTool) self->reading_.try_emplace(*request.actor.run, nonce);
             if (!self->Permitted(*request.actor.session, *request.actor.run, nonce)) decision = Deny;
-            else if ((command || writes) && action == ExecuteTool) decision = RequireConfirmation;
+            else if ((command || writes) && action == ExecuteTool) {
+              const auto mode = self->Approval(*request.actor.session);
+              decision = (mode == SessionApproval::AllowAll ||
+                          (mode == SessionApproval::AllowEdits && writes && !command))
+                             ? Allow
+                             : RequireConfirmation;
+            }
           }
         }
       }

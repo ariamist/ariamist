@@ -1,0 +1,64 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -806,9 +806,6 @@
+     progress.indeterminate_motion = ProgressCircleIndeterminateMotion::Sweep;
+     labels.push_back(ProvideEnvironment(progress, ProgressCircle().With(Semantics{.hidden = true})).Key("chat-run-progress"));
+   }
+-  if (!UseEnvironment<AgentChatLayoutStyle>().chat_bubbles)
+-    labels.push_back(Text(huxerui_agentkit::strings::ui_assistant, TextRole::Label)
+-        .Style({label.WithWeight(FontWeight::SemiBold), colors.on_surface}));
+   labels.push_back(Text(std::move(status), TextRole::Label)
+       .Style({label.WithWeight(busy || failed ? FontWeight::Medium : FontWeight::Regular),
+           failed ? colors.error : busy ? colors.on_surface : colors.on_surface_variant}).Key("chat-assistant-status"));
+@@ -1214,8 +1211,9 @@
+   const bool artifact_delivery = bubbles && message.author == MessageAuthor::Tool && !message.blocks.empty() &&
+       std::ranges::all_of(message.blocks, [](const ContentBlock& block) { return std::holds_alternative<ArtifactBlock>(block.body); });
+   std::vector<View> content;
+-  if ((!bubble && !artifact_delivery) || (delegated && agent_reply)) content.push_back(Text(AuthorLabel(message.author, agent))
+-      .Style({Font::System(12.0F).WithWeight(FontWeight::SemiBold), colors.on_surface_variant}));
++  if ((!bubble && !artifact_delivery && !user && !agent_reply) || (delegated && agent_reply))
++    content.push_back(Text(AuthorLabel(message.author, agent))
++        .Style({Font::System(12.0F).WithWeight(FontWeight::SemiBold), colors.on_surface_variant}));
+   if (steer) {
+     auto status = Text(*steer == SteerState::Pending ? huxerui_agentkit::strings::ui_waiting_to_apply :
+         *steer == SteerState::Applied ? huxerui_agentkit::strings::ui_applied_to_this_run : huxerui_agentkit::strings::ui_not_applied, TextRole::Label);
+@@ -1234,7 +1232,7 @@
+         content.push_back(MarkdownMessageBlock(message.ref, block.id, text->text, message.state == MessageState::Complete,
+             selectable, selection, links, !user).Key(block.id.value));
+       } else if (selectable && message.state == MessageState::Complete && !text->text.empty()) {
+-        content.push_back(SelectableText(message.ref, block.id, text->text, selection, block.id.value, {}, bubble && user));
++        content.push_back(SelectableText(message.ref, block.id, text->text, selection, block.id.value, {}, user));
+       } else {
+         content.push_back(Text(text->text).Style(ChatBodyStyle(theme, bubbles)).Key(block.id.value));
+       }
+@@ -1257,7 +1255,8 @@
+       content.push_back(Text(conclusion->text, TextRole::Label).Key(block.id.value));
+     }
+   }
+-  View body = Column(std::move(content)).With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
++  View body = Column(std::move(content)).With(Spacing(6.0F),
++      CrossAlign(!bubble && user ? CrossAxisAlignment::End : CrossAxisAlignment::Stretch));
+   if (bubbles) body = std::move(body).Key("message-body");
+   if (bubble) {
+     auto soft_outline = colors.on_surface;
+@@ -1273,11 +1272,15 @@
+   }
+   if (!user) return body;
+   return Row{
+-      Canvas([line = colors.outline](PaintContext& context, Size size) {
+-        context.DrawRect({0, 0, size.width, size.height}, line);
+-      }).With(Frame{.width = 2.0F}),
+-      std::move(body).With(Grow()),
+-  }.With(Spacing(11.0F), CrossAlign(CrossAxisAlignment::Stretch));
++      std::move(body).With(
++          Padding(EdgeInsets::Symmetric(12.0F, 8.0F)),
++          CornerRadius(10.0F),
++          Border{colors.outline, 1.0F}
++      ).Key("chat-user-bubble"),
++  }.With(
++      MainAlign(MainAxisAlignment::End),
++      Padding(EdgeInsets{.left = narrow ? 30.0F : 64.0F})
++  );
+ }
+ 
+ const ApprovalPreview* ApprovalDetails(const InteractionSnapshot& item) {

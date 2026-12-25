@@ -92,6 +92,77 @@ void AgentAppState::SaveProjects(ProjectTree tree) {
   });
 }
 
+void AgentAppState::CreateProject(std::string parent, std::string name, std::string folder_path, bool trust) {
+  if (busy || phase.Get() != Phase::Ready) return;
+  auto tree = projects_;
+  const auto project = tree.Add(std::move(parent), std::move(name), false);
+  if (project.empty()) {
+    error = invalid;
+    return;
+  }
+  if (folder_path.empty() || !CanOpenFolder()) {
+    SaveProjects(std::move(tree));
+    return;
+  }
+  busy = true;
+  error = std::nullopt;
+  folder_unavailable = false;
+  tasks_.Launch([self = shared_from_this(), tree = std::move(tree), project,
+                 folder_path = std::move(folder_path), trust]() mutable -> huxerui::Task<void> {
+    auto directory = co_await self->folders_->Inspect(folder_path);
+    if (!directory || !self->CanOpenFolder()) {
+      self->folder_unavailable = true;
+      self->FinishOperation();
+      co_return;
+    }
+    auto id = self->folders_->Identify(*directory);
+    if (!tree.Attach(project, id.value, "root1")) {
+      self->folder_unavailable = true;
+      self->FinishOperation();
+      co_return;
+    }
+    const auto key = "workspace/" + id.value;
+    const auto value = directory->identity + "\n" + directory->path;
+    auto saved = co_await self->profile_->set(key, value, false);
+    if (saved.Succeeded()) {
+      const auto trust_key = "folder_trust/" + id.value;
+      const std::string trust_value = trust ? "trusted" : "untrusted";
+      auto trust_saved = co_await self->profile_->set(trust_key, trust_value, false);
+      if (trust_saved.Succeeded()) self->profile_->settings[trust_key] = trust_value;
+      else saved = std::move(trust_saved);
+    }
+    if (!saved.Succeeded()) {
+      self->error = saved.Error();
+      self->FinishOperation();
+      co_return;
+    }
+    self->profile_->settings[key] = value;
+    self->folders_->Bind(id, *directory);
+    auto stored = co_await self->StoreProjects(std::move(tree));
+    if (!stored.Succeeded()) {
+      self->error = stored.Error();
+      self->FinishOperation();
+      co_return;
+    }
+    auto chat = co_await self->CreateConversationAsync(id, {}, project);
+    if (!chat.Succeeded()) self->error = chat.Error();
+    else if (self->phase.Get() == Phase::Ready && !self->pending_open_) {
+      self->conversation = chat.Value();
+      if (trust && !self->MissingSelection() && !self->MissingKey() &&
+          self->next->model && self->folders_->Supports(*self->next->model)) {
+        const auto session = self->active.Get();
+        self->manually_revoked_.erase({session, id});
+        if (co_await self->folders_->Allow(session, id, *self->next->model)) {
+          auto refreshed = co_await self->runtime_->RefreshAccessAsync();
+          if (!refreshed.Succeeded()) self->error = refreshed.Error();
+        }
+        ++self->settings_revision;
+      }
+    }
+    self->FinishOperation();
+  });
+}
+
 void AgentAppState::NewProjectChat(std::string project) {
   auto p = projects_.Find(project);
   if (busy || phase.Get() != Phase::Ready || !p || p->group) return;

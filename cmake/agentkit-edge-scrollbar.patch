@@ -1,0 +1,231 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -72,6 +72,106 @@
+   }
+ };
+ 
++struct ContentLaneSpec {
++  float max_width = 840.0F;
++  float gutter = 0.0F;
++  bool operator==(const ContentLaneSpec&) const = default;
++};
++
++struct ContentLaneSpecKey {
++  using Value = ContentLaneSpec;
++};
++
++class CenteredContentLane final : public Layout<CenteredContentLane> {
++public:
++  using Layout::Layout;
++
++  static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
++    auto& child = node.ChildAt(0);
++    const auto* spec_ptr = node.LayoutValue<ContentLaneSpecKey>();
++    const ContentLaneSpec spec = spec_ptr ? *spec_ptr : ContentLaneSpec{};
++    const float available = std::isfinite(constraints.max_width)
++        ? std::max(0.0F, constraints.max_width - spec.gutter * 2.0F)
++        : spec.max_width;
++    const float width = std::min(available, spec.max_width);
++    auto child_constraints = constraints;
++    child_constraints.min_width = width;
++    child_constraints.max_width = width;
++    const auto child_size = context.Measure(child, child_constraints);
++    const float total_width = std::isfinite(constraints.max_width)
++        ? constraints.max_width
++        : child_size.width + spec.gutter * 2.0F;
++    const auto size = constraints.Constrain({total_width, child_size.height});
++    const float x = std::max(spec.gutter, (size.width - child_size.width) * 0.5F);
++    return LayoutResult{}.SetSize(size).Place(child, {x, 0.0F});
++  }
++};
++
++struct ChatViewportInsetKey {
++  using Value = float;
++};
++
++struct ChatFooterInsetObserver {
++  class Extension;
++  State<float> inset;
++  TaskScope tasks;
++};
++
++class ChatFooterInsetObserver::Extension final : public NodeExtension {
++public:
++  Extension(ViewNode&, const ChatFooterInsetObserver& config) : config_(config) {}
++
++  void Update(ViewNode&, const ChatFooterInsetObserver& config) {
++    config_ = config;
++  }
++
++  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
++    const float height = node.PresentationBounds().height;
++    if (height > 0.0F && std::abs(height - config_.inset.Get()) > 1.0F && !*pending_) {
++      *pending_ = true;
++      config_.tasks.Post([inset = config_.inset, pending = pending_, height] {
++        *pending = false;
++        if (std::abs(height - inset.Get()) > 1.0F) inset = height;
++      });
++    }
++    return PaintInvalidation::None;
++  }
++
++private:
++  ChatFooterInsetObserver config_;
++  std::shared_ptr<bool> pending_ = std::make_shared<bool>(false);
++};
++
++class ChatOverlayLayout final : public Layout<ChatOverlayLayout> {
++public:
++  using Layout::Layout;
++
++  static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
++    const float width = constraints.HasBoundedWidth() ? constraints.max_width : 0.0F;
++    const float height = constraints.HasBoundedHeight() ? constraints.max_height : 0.0F;
++    auto& history = node.ChildAt(0);
++    auto& footer = node.ChildAt(1);
++    const auto footer_size = context.Measure(footer, Constraints{
++        .min_width = width,
++        .max_width = width,
++        .min_height = 0.0F,
++        .max_height = height,
++    });
++    const auto history_size = context.Measure(history, Constraints{
++        .min_width = width,
++        .max_width = width,
++        .min_height = height,
++        .max_height = height,
++    });
++    const auto size = constraints.Constrain({
++        constraints.HasBoundedWidth() ? width : std::max(history_size.width, footer_size.width),
++        constraints.HasBoundedHeight() ? height : std::max(history_size.height, footer_size.height),
++    });
++    const float footer_y = std::max(0.0F, size.height - footer_size.height);
++    return LayoutResult{}.SetSize(size).Place(history, {0.0F, 0.0F}).Place(footer, {0.0F, footer_y});
++  }
++};
++
+ struct SelectionToolbarAnchor {
+   ViewHandle view;
+   std::optional<Rect> caret;
+@@ -2269,8 +2369,10 @@
+     auto result = LayoutResult{}.SetSize(size).Place(history, {});
+     if (node.ChildCount() == 2) {
+       auto& jump = node.ChildAt(1);
++      const auto* inset_ptr = node.LayoutValue<ChatViewportInsetKey>();
++      const float bottom_inset = inset_ptr ? std::max(0.0F, *inset_ptr) : 0.0F;
+       const auto button = context.Measure(jump, Constraints{.max_width = size.width, .max_height = size.height});
+-      result.Place(jump, {(size.width - button.width) / 2.0F, size.height - button.height});
++      result.Place(jump, {(size.width - button.width) / 2.0F, std::max(0.0F, size.height - button.height - bottom_inset)});
+     }
+     return result;
+   }
+@@ -2383,6 +2485,7 @@
+   const auto viewport_class = UseViewportClass();
+   const bool compact = viewport_class == ViewportClass::Compact;
+   const float gutter = compact ? 14.0F : viewport_class == ViewportClass::Medium ? 21.0F : 36.0F;
++  const auto overlay_footer_height = UseState(124.0F);
+   const auto selection = UseState(std::optional<SelectedText>{});
+   const auto range_anchor = UseState(std::optional<SourceSlice>{});
+   const auto selection_focus = UseState(std::optional<SourceSlice>{});
+@@ -2614,6 +2717,7 @@
+   };
+   if (!current) return detached_status(error->empty() ? StringVariant{huxerui_agentkit::strings::ui_opening_conversation} : StringVariant{error.Get()});
+   const bool side_chat = current->origin && current->origin->kind == SessionOriginKind::SideChat;
++  const bool overlay_chat = layout_style.content_width > 0.0F && !side_chat && part == ChatPart::Full;
+   const auto active = current->summary.active_run;
+   const bool stopping = current->summary.run_state == RunState::Cancelling;
+   const bool send_as_new = draft_sources->send_as_new_task;
+@@ -2848,7 +2952,7 @@
+             call.state == ToolCallState::ResultUnknown);
+       })) regenerate_source = last_root->id;
+ 
+-  auto history = VirtualList(count,
++  auto history_row_builder =
+       [conversation, open_artifact, selection, selection_enabled, side_chat, current, snapshot, range_anchor, earlier,
+        opened_steps, opened_groups, disclosure, tasks, error, history_controller, keep_reading, focused_request = focused_interaction.Get(),
+        attachment_label = options.labels.review_attachment,
+@@ -3021,6 +3125,22 @@
+         .LayoutValue<HistoryRowIndexKey>(index)
+         .LayoutValue<detail::ChatReadingPositionKey>(reading)
+         .Key("chat-history-row/" + message.ref.message.value);
++  };
++  auto history = VirtualList(count,
++      [history_row_builder = std::move(history_row_builder), overlay_chat, overlay_count = count,
++       overlay_width = layout_style.content_width, overlay_gutter = gutter,
++       overlay_top = compact ? 8.0F : 12.0F, overlay_bottom = overlay_footer_height.Get()](std::size_t index) -> View {
++    View item = history_row_builder(index);
++    if (!overlay_chat) return item;
++    if (index == 0 || index + 1 == overlay_count) {
++      item = std::move(item).With(Padding(EdgeInsets{
++          .top = index == 0 ? overlay_top : 0.0F,
++          .bottom = index + 1 == overlay_count ? std::max(0.0F, overlay_bottom) : 0.0F,
++      }));
++    }
++    return CenteredContentLane{std::move(item)}
++        .LayoutValue<ContentLaneSpecKey>(ContentLaneSpec{overlay_width, overlay_gutter})
++        .LayoutValue<HistoryRowIndexKey>(index);
+   }).EstimatedItemExtent(76.0F).Controller(history_controller)
+       .With(Grow(), ScrollBar(), CrossAlign(CrossAxisAlignment::Stretch),
+           ChatHistoryScroll{follow_paused, history_controller, tasks, current->summary.id, disclosure})
+@@ -3514,17 +3634,50 @@
+     return composer_panel;
+   }
+   if (has_notices) composer_panel = std::move(composer_panel).With(LayoutPriority(3.0F));
+-  content.push_back(std::move(composer_panel));
+-  View lane = Column(std::move(content)).With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch));
+-  if (layout_style.content_width > 0.0F) {
+-    lane = Row{Spacer(), std::move(lane).With(Frame{.width = layout_style.content_width}), Spacer()}
+-        .With(CrossAlign(CrossAxisAlignment::Stretch));
+-  } else if (!side_chat && layout_style.chat_bubbles) {
+-    lane = CenteredEditorialLane{std::move(lane)};
+-  }
+-  View chat = attach_drop(std::move(lane).With(Grow(),
+-      Padding(side_chat ? EdgeInsets{} : EdgeInsets{.top = layout_style.chat_bubbles ? 10.0F : compact ? 20.0F : 28.0F, .right = gutter,
+-          .bottom = compact ? 14.0F : 20.0F, .left = gutter})));
++  View chat;
++  if (overlay_chat) {
++    std::vector<View> footer_items;
++    for (std::size_t i = 1; i < content.size(); ++i) footer_items.push_back(std::move(content[i]));
++    footer_items.push_back(std::move(composer_panel));
++    const Color surface = theme.colors.surface;
++    const Color clear{surface.red, surface.green, surface.blue, 0.0F};
++    const auto scrim = LinearGradient{
++        .start = {0.5F, 0.0F},
++        .end = {0.5F, 1.0F},
++        .stops = {
++            {0.0F, clear},
++            {0.08F, surface},
++            {1.0F, surface},
++        },
++    };
++    View footer = CenteredContentLane{
++        Column(std::move(footer_items)).With(
++            Spacing(6.0F),
++            CrossAlign(CrossAxisAlignment::Stretch),
++            Padding(EdgeInsets{.top = 12.0F, .bottom = compact ? 8.0F : 10.0F}),
++            Background(scrim)
++        )
++    }.LayoutValue<ContentLaneSpecKey>(ContentLaneSpec{layout_style.content_width, gutter})
++     .With(ChatFooterInsetObserver{overlay_footer_height, tasks});
++    View full_history = std::move(content.front())
++        .LayoutValue<ChatViewportInsetKey>(overlay_footer_height.Get());
++    chat = attach_drop(ChatOverlayLayout{
++        std::move(full_history),
++        std::move(footer),
++    }.With(Grow()));
++  } else {
++    content.push_back(std::move(composer_panel));
++    View lane = Column(std::move(content)).With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch));
++    if (layout_style.content_width > 0.0F) {
++      lane = Row{Spacer(), std::move(lane).With(Frame{.width = layout_style.content_width}), Spacer()}
++          .With(CrossAlign(CrossAxisAlignment::Stretch));
++    } else if (!side_chat && layout_style.chat_bubbles) {
++      lane = CenteredEditorialLane{std::move(lane)};
++    }
++    chat = attach_drop(std::move(lane).With(Grow(),
++        Padding(side_chat ? EdgeInsets{} : EdgeInsets{.top = layout_style.chat_bubbles ? 10.0F : compact ? 20.0F : 28.0F, .right = gutter,
++            .bottom = compact ? 14.0F : 20.0F, .left = gutter})));
++  }
+   if (layout_style.chat_bubbles && !side_chat) {
+     chat = std::move(chat).On<ViewEvents::PointerIntercept>([selection](const PointerEvent& event) {
+       if (event.type == PointerEventType::Down && !event.modifiers.shift && selection.Get()) selection = std::nullopt;

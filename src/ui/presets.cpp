@@ -31,7 +31,7 @@ View EditPreset(DialogContext dialog, Preset initial) {
   auto calls = UseState(static_cast<double>(initial.calls));
   auto submitted = UseState(false);
   auto anchor = UseViewHandle();
-  auto menu = UseMenu();
+  auto popup = UsePopup();
   const auto& theme = UseTheme();
   const auto echo = UseString(app::strings::local_echo);
   auto label = UseString(app::strings::choose_model);
@@ -57,17 +57,21 @@ View EditPreset(DialogContext dialog, Preset initial) {
                  Border{.color = theme.colors.outline, .width = 1.0F},
                  CornerRadius(theme.shapes.small))
               .OnClick([=] {
-                std::vector<MenuEntry> entries;
+                std::vector<CheckPopupEntry> entries;
                 for (auto& item : host->Models()) {
                   auto id = item.ref.id;
-                  entries.emplace_back(MenuItem(id.value == "ariamist.echo" ? echo : host->Describe(item.ref), [=] {
-                    if (model.Get() != id) {
-                      model = id;
-                      delegates = std::vector<kit::AgentId>{};
-                    }
-                  }).Checked(id == model.Get()));
+                  entries.push_back({
+                      .label = id.value == "ariamist.echo" ? StringVariant(echo) : StringVariant(host->Describe(item.ref)),
+                      .checked = id == model.Get(),
+                      .on_click = [=] {
+                        if (model.Get() != id) {
+                          model = id;
+                          delegates = std::vector<kit::AgentId>{};
+                        }
+                      },
+                  });
                 }
-                menu.Show(anchor, std::move(entries));
+                ShowCheckPopup(popup, anchor, std::move(entries));
               }).Key("preset-model")),
       Divider(),
       SettingRow(app::strings::exchange_enable, Switch(exchange.Get()).OnChanged([=](bool value) {

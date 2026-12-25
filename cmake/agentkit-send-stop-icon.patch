@@ -1,0 +1,107 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -934,8 +934,10 @@
+     footer.push_back(Row(std::move(details)).With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)));
+     content.push_back(Row(std::move(footer)).With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+     if (disclosure) content.push_back(std::move(*disclosure));
+-  } else {
++  } else if (!busy || waits_for_approval) {
+     content.push_back(ChatActivityHeader(status, std::move(time), busy, run.state == RunState::Failed, std::move(disclosure)));
++  } else if (disclosure) {
++    content.push_back(std::move(*disclosure));
+   }
+   if (!finished && !run.status_detail.empty()) {
+     content.push_back(Text(run.status_detail, TextRole::Label).Style(action).Key("chat-run-status-detail"));
+@@ -967,6 +969,7 @@
+         Column(std::move(entries)).With(Grow(), Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+     }.With(Spacing(11.0F), CrossAlign(CrossAxisAlignment::Stretch), Padding(EdgeInsets{.left = 3.0F})));
+   }
++  if (content.empty()) return View{};
+   return Column(std::move(content)).With(Spacing(5.0F), Padding(EdgeInsets{.top = 5.0F, .bottom = 8.0F}),
+       CrossAlign(CrossAxisAlignment::Stretch)).Key("chat-turn/" + run.id.value);
+ }
+@@ -1546,7 +1549,7 @@
+     return call.state == ToolCallState::Preparing || call.state == ToolCallState::Reviewing ||
+            call.state == ToolCallState::Ready || call.state == ToolCallState::Executing;
+   });
+-  const bool running = active != group.calls.rend();
++  (void)active;
+   const bool waiting = std::ranges::any_of(group.calls, [](const auto& call) { return call.state == ToolCallState::AwaitingApproval; });
+   const bool needs_check = std::ranges::any_of(group.calls, [](const auto& call) {
+     return call.state == ToolCallState::ResultUnknown || call.state == ToolCallState::PartiallyApplied;
+@@ -1568,7 +1571,6 @@
+   std::string status;
+   if (needs_check) status = UseString(ui_tool_result_unknown);
+   else if (waiting) status = UseString(ui_awaiting_approval);
+-  else if (running) status = UseString(StringVariant::Format(ui_running_tool, ActivityToolLabel(active->tool, tool_label)));
+   auto accessible_label = label;
+   if (!status.empty()) {
+     accessible_label += " · " + status;
+@@ -1581,13 +1583,6 @@
+     accessible_label += " · " + failed;
+     heading.push_back(Text("·").Style({font, colors.on_surface_variant}));
+     heading.push_back(Text(failed).Style({font, colors.error}));
+-  }
+-  if (running) {
+-    auto progress = UseEnvironment<ProgressCircleStyle>();
+-    progress.size = 12.0F;
+-    progress.stroke_width = 1.5F;
+-    progress.indicator_color = colors.primary;
+-    heading.push_back(ProvideEnvironment(progress, ProgressCircle().Key("chat-work-progress")));
+   }
+   auto header = Row(std::move(heading)).With(Spacing(7.0F), CrossAlign(CrossAxisAlignment::Center),
+       Frame{.min_height = 27.0F}, Padding(EdgeInsets::Symmetric(2.0F, 1.0F)));
+@@ -3315,7 +3310,7 @@
+   compact_action.minimum_interactive_size = 34.0F;
+   compact_action.state_layer_size = 32.0F;
+   const bool bubbles = layout_style.chat_bubbles;
+-  const bool stop_only = bubbles && active && (!has_input() || stopping);
++  const bool stop_only = active && (!bubbles || !has_input() || stopping);
+   if (active) {
+     const auto label = stopping ? huxerui_agentkit::strings::ui_stopping : huxerui_agentkit::strings::ui_stop_current_task;
+     auto stop = [tasks, conversation, active, error] {
+@@ -3325,8 +3320,18 @@
+       });
+     };
+     if (stop_only) {
+-      actions.push_back(detail::ChatSendAction(label, "agent-chat-stop", std::move(stop), !stopping,
+-          theme.colors, UseEnvironment<IconButtonStyle>(), huxerui_agentkit::images::stop));
++      auto stop_style = UseEnvironment<IconButtonStyle>();
++      stop_style.icon_size = 16.0F;
++      stop_style.minimum_interactive_size = 38.0F;
++      stop_style.state_layer_size = 38.0F;
++      stop_style.normal.corner_radii = CornerRadii{19.0F};
++      stop_style.normal.foreground = theme.colors.on_primary;
++      stop_style.disabled.foreground = theme.colors.on_surface_variant;
++      actions.push_back(ProvideEnvironment(stop_style, IconButton(huxerui_agentkit::images::stop, label)
++          .OnClick(std::move(stop))
++          .With(Enabled(!stopping),
++              Background(!stopping ? theme.colors.error : theme.colors.surface_container_high),
++              CornerRadius(19.0F), Tooltip(label)).Key("agent-chat-stop")));
+     } else {
+       actions.push_back(ProvideEnvironment(compact_action, IconButton(huxerui_agentkit::images::stop, label)
+           .OnClick(std::move(stop)).With(Enabled(!stopping), Tooltip(label)).Key("agent-chat-stop")));
+@@ -3378,6 +3383,14 @@
+   if (compact && run_controls && active && !stable_toolbar) {
+     composer.push_back(std::move(*run_controls));
+     run_controls.reset();
++  }
++  if (stop_only && !bubbles && actions.size() > 1) {
++    View stop_view = std::move(actions.front());
++    actions.erase(actions.begin());
++    actions.push_back(std::move(stop_view));
++  } else if (!stop_only && !bubbles && !actions.empty()) {
++    actions.back() = detail::ChatSendAction(send_label, send_key, send, send_available(),
++        theme.colors, UseEnvironment<IconButtonStyle>());
+   }
+   std::vector<View> settings;
+   if (run_controls) settings.push_back(std::move(*run_controls));
+@@ -3418,8 +3431,6 @@
+   const bool has_notices = !notices.empty();
+   std::vector<View> content;
+   content.push_back(std::move(history_view));
+-  if (activity_access && sending.Get() && !active)
+-    content.push_back(ChatActivityHeader(huxerui_agentkit::strings::ui_sending_message).Key("chat-sending-message"));
+   if (unanchored_summary) content.push_back(std::move(*unanchored_summary));
+   if (has_notices) content.push_back(Column(std::move(notices))
+       .With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch), LayoutPriority(2.0F)));
