@@ -8,6 +8,8 @@
 #include <sys/file.h>
 #include <sys/xattr.h>
 #include <fcntl.h>
+#include <fstream>
+#include <set>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -222,8 +224,15 @@ bool Absent(Directory directory, std::string name) {
 
 #if !ARIAMIST_LINUX_WORKSPACE
 kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& command,
-    std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout) {
+    std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout,
+    const std::string& shell = {}) {
   using Result = kit::AgentResult<CommandOutput>;
+  const char* interpreter = "/bin/sh";
+  if (!shell.empty()) {
+    if (shell.front() != '/' || access(shell.c_str(), X_OK) != 0)
+      return Result::Failure({kit::ErrorCode::Unsupported, "Selected terminal is unavailable. Update it in Settings."});
+    interpreter = shell.c_str();
+  }
   constexpr std::size_t limit = 128 * 1024;
   int pipe_fds[2];
   if (pipe(pipe_fds) != 0) return Result::Failure({kit::ErrorCode::Unsupported, "Command unavailable."});
@@ -241,7 +250,7 @@ kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& comma
     close(pipe_fds[1]);
     const auto cwd = "/dev/fd/" + std::to_string(root);
     if (chdir(cwd.c_str()) != 0) _exit(127);
-    execl("/bin/sh", "sh", "-c", command.c_str(), static_cast<char*>(nullptr));
+    execl(interpreter, interpreter, "-c", command.c_str(), static_cast<char*>(nullptr));
     _exit(127);
   }
   close(pipe_fds[1]);
@@ -298,6 +307,37 @@ kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& comma
 }
 #endif
 
+std::vector<ShellOption> ListShells() {
+  std::vector<ShellOption> result;
+  std::set<std::string> seen;
+  auto add = [&](std::string path) {
+    while (!path.empty() && (path.back() == '\r' || path.back() == '\n' || path.back() == ' ' || path.back() == '\t'))
+      path.pop_back();
+    std::size_t start = 0;
+    while (start < path.size() && (path[start] == ' ' || path[start] == '\t')) ++start;
+    if (start > 0) path.erase(0, start);
+    if (path.empty() || path.front() != '/' || path.front() == '#' || !seen.insert(path).second) return;
+    struct stat info{};
+    if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || access(path.c_str(), X_OK) != 0) return;
+    const auto slash = path.rfind('/');
+    const auto name = slash == std::string::npos ? path : path.substr(slash + 1);
+    result.push_back({path, name + " (" + path + ")"});
+  };
+  if (std::ifstream file("/etc/shells"); file.is_open()) {
+    std::string line;
+    while (std::getline(file, line)) {
+      if (!line.empty() && line.front() != '#') add(std::move(line));
+    }
+  }
+  for (const char* fallback : {"/bin/sh", "/bin/bash", "/usr/bin/bash", "/bin/zsh", "/usr/bin/zsh", "/usr/bin/fish"}) {
+    add(fallback);
+  }
+  std::ranges::sort(result, [](const ShellOption& a, const ShellOption& b) {
+    return a.label < b.label;
+  });
+  return result;
+}
+
 kit::AgentResult<CommandOutput> RunCommand(Directory directory, CommandPlan plan, std::stop_token stop) {
   using Result = kit::AgentResult<CommandOutput>;
   using namespace std::chrono_literals;
@@ -308,9 +348,10 @@ kit::AgentResult<CommandOutput> RunCommand(Directory directory, CommandPlan plan
     return Result::Failure(invalid);
   if (plan.shell) {
 #if ARIAMIST_LINUX_WORKSPACE
-    return linux_host::RunShell(root.value, plan.command.c_str(), stop, plan.revoked, plan.timeout, true);
+    return linux_host::RunShell(root.value, plan.command.c_str(), stop, plan.revoked, plan.timeout, true,
+                                plan.executable.empty() ? nullptr : plan.executable.c_str());
 #else
-    return RunShellPosix(root.value, plan.command, stop, plan.revoked, plan.timeout);
+    return RunShellPosix(root.value, plan.command, stop, plan.revoked, plan.timeout, plan.executable);
 #endif
   }
   if (plan.command == "wc_lines") {

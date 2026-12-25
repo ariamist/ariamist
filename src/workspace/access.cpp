@@ -73,6 +73,11 @@ huxerui::Task<std::optional<Directory>> WorkspaceAccess::Inspect(std::string pat
   co_return co_await huxerui::RunWorker(backend_.inspect, std::move(path));
 }
 
+huxerui::Task<std::vector<ShellOption>> WorkspaceAccess::AvailableShells() const {
+  if (!backend_.shells) co_return std::vector<ShellOption>{};
+  co_return co_await huxerui::RunWorker(backend_.shells);
+}
+
 huxerui::Task<std::optional<std::vector<DirectoryEntry>>> WorkspaceAccess::List(
     SessionId session, WorkspaceId id, Model model, std::string path) const {
   if (!backend_.list || !Granted(session, id, model) || (!path.empty() && !ValidPath(path))) co_return std::nullopt;

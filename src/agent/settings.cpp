@@ -105,6 +105,11 @@ std::string AgentAppState::Preference(const std::string& key) const {
   return it != settings.end() ? it->second : "";
 }
 
+huxerui::Task<std::vector<ShellOption>> AgentAppState::AvailableShells() const {
+  if (!folders_) co_return std::vector<ShellOption>{};
+  co_return co_await folders_->AvailableShells();
+}
+
 void AgentAppState::BindSideChat(const kit::ModelId& model) {
   if (!options_.bind_selection) return;
   side_chat_needs_restart = !side_chat_models_.contains(model) &&
@@ -139,7 +144,9 @@ void AgentAppState::SelectModel(kit::ModelId id, bool for_session) {
 void AgentAppState::SetPreference(std::string key, std::string value) {
   if (key != "theme" && key != "appearance" && key != "language" && key != "sidebar" &&
       key != "right_sidebar" && key != "tray_enabled" && key != "send_mode" &&
+      key != "default_shell" &&
       key != "minimize_to_tray" && key != "close_action" && key != "connections") return;
+  if (key == "default_shell" && folders_) folders_->SetShell(value);
   StoreSetting(std::move(key), std::move(value), false);
 }
 

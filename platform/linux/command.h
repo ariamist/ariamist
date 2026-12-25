@@ -76,7 +76,8 @@ inline huxerui::agentkit::AgentResult<std::string> Run(int root, const char* con
 inline void ChildProcessGroup(gpointer) { setpgid(0, 0); }
 
 inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root, const char* command,
-    std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout, bool changes) {
+    std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout, bool changes,
+    const char* shell = nullptr) {
   namespace kit = huxerui::agentkit;
   using Result = kit::AgentResult<ariamist::CommandOutput>;
   constexpr std::size_t limit = 128 * 1024;
@@ -94,7 +95,13 @@ inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root
   const auto cwd = "/proc/self/fd/" + std::to_string(root);
   g_subprocess_launcher_set_cwd(launcher, cwd.c_str());
   g_subprocess_launcher_set_child_setup(launcher, &ChildProcessGroup, nullptr, nullptr);
-  const char* argv[] = {"/bin/sh", "-c", command, nullptr};
+  const char* interpreter = "/bin/sh";
+  if (shell && *shell) {
+    if (shell[0] != '/' || access(shell, X_OK) != 0)
+      return Result::Failure({kit::ErrorCode::Unsupported, "Selected terminal is unavailable. Update it in Settings."});
+    interpreter = shell;
+  }
+  const char* argv[] = {interpreter, "-c", command, nullptr};
   g_autoptr(GSubprocess) child = g_subprocess_launcher_spawnv(launcher, argv, nullptr);
   if (!child) return Result::Failure({kit::ErrorCode::Unsupported, "Shell unavailable."});
 #if ARIAMIST_PROCESS_TESTS

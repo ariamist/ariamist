@@ -10,6 +10,7 @@ export namespace ariamist {
   using ariamist::DirectoryBackend;
   using ariamist::Directory;
   using ariamist::DirectoryEntry;
+  using ariamist::ShellOption;
 #if ARIAMIST_DESKTOP
   using ariamist::DesktopDirectories;
 #endif

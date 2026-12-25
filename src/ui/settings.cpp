@@ -433,7 +433,7 @@ View RunFeedback() {
 
 namespace {
 
-enum SettingsSection { kGeneral = 0, kModels = 1, kInstructions = 2, kMcp = 3, kAbout = 4, kPlugins = 5 };
+enum SettingsSection { kGeneral = 0, kModels = 1, kInstructions = 2, kMcp = 3, kAbout = 4, kPlugins = 5, kTerminal = 6 };
 
 struct ChoiceItem {
   std::string key;
@@ -694,11 +694,81 @@ StringResource SettingsSectionTitle(int section) {
     case kModels: return app::strings::settings_models;
     case kInstructions: return app::strings::settings_instructions;
     case kMcp: return app::strings::mcp_servers;
+    case kTerminal: return app::strings::settings_terminal;
     case kAbout: return app::strings::settings_about;
     case kPlugins: return app::strings::plugins;
     default: return app::strings::settings_general;
   }
 }
+
+#if ARIAMIST_DESKTOP
+[[huxerui::composable]]
+View TerminalSection(bool show_header = true) {
+  auto state = UseService<AgentAppState>();
+  auto tasks = UseTaskScope();
+  const auto& theme = UseTheme();
+  auto shells = UseState(std::vector<ShellOption>{});
+  auto loaded = UseState(false);
+  auto scan_rev = UseState(0);
+  Lifecycle([state, tasks, shells, loaded] {
+    auto worker = tasks.Launch([state, shells, loaded]() -> Task<void> {
+      auto found = co_await state->AvailableShells();
+      shells = std::move(found);
+      loaded = true;
+    });
+    return std::function<void()>{[worker] { worker.Cancel(); }};
+  }, scan_rev.Get());
+
+  const std::string saved = state->Preference("default_shell");
+  const auto list = shells.Get();
+  std::vector<ChoiceItem> items;
+  std::vector<std::string> ids;
+  items.push_back({"shell-system", app::strings::settings_shell_system, ""});
+  ids.push_back("");
+  std::size_t selected = 0;
+  bool saved_found = saved.empty();
+  for (std::size_t i = 0; i < list.size(); ++i) {
+    if (list[i].id == saved) {
+      selected = ids.size();
+      saved_found = true;
+    }
+    items.push_back({"shell-" + std::to_string(i), app::strings::settings_shell_system, list[i].label});
+    ids.push_back(list[i].id);
+  }
+  const bool missing = loaded.Get() && !saved_found;
+  if (missing) {
+    selected = ids.size();
+    items.push_back({"shell-missing", app::strings::settings_shell_system, saved});
+    ids.push_back(saved);
+  }
+
+  std::vector<View> rows;
+  if (show_header) rows.push_back(DialogHeader(app::strings::settings_terminal));
+  if (missing) {
+    rows.push_back(StatusBanner(BannerTone::Warning, app::strings::settings_shell_missing, "shell-missing-banner"));
+  }
+  rows.push_back(SectionCard({
+    SettingRow(
+        app::strings::settings_default_shell,
+        Row {
+          Select(items, selected, ChoiceText)
+              .OnChanged([state, ids](std::size_t idx) {
+                if (idx < ids.size()) state->SetPreference("default_shell", ids[idx]);
+              })
+              .With(Frame{.width = 240.0F})
+              .Key("setting-default-shell"),
+          ActionIcon(app::images::ic_refresh, app::strings::settings_shell_refresh,
+                     [scan_rev] { scan_rev = scan_rev.Get() + 1; }, false, true, "setting-shell-refresh", 26.0F),
+        }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+        app::strings::settings_default_shell_desc),
+    saved.empty() ? View{} : Text(saved, TextRole::Label)
+        .LineLimit(1)
+        .Overflow(TextOverflow::MiddleEllipsis)
+        .With(Foreground(theme.colors.on_surface_variant)),
+  }, 12.0F, 10.0F));
+  return Column(std::move(rows)).With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+#endif
 
 [[huxerui::composable]]
 View SettingsSectionBody(int section) {
@@ -706,6 +776,9 @@ View SettingsSectionBody(int section) {
     case kModels: return ModelsSection(false);
     case kInstructions: return InstructionsSection(false);
     case kMcp: return McpSection(false);
+#if ARIAMIST_DESKTOP
+    case kTerminal: return TerminalSection(false);
+#endif
     case kAbout: return AboutSection(false);
     case kPlugins: return PluginsSection();
     default: return GeneralSection(false);
@@ -730,6 +803,9 @@ View SettingsNav() {
       item(kModels, app::images::ic_agents, app::strings::settings_models, "settings-nav-models"),
       item(kInstructions, app::images::ic_file_text, app::strings::settings_instructions, "settings-nav-instructions"),
       item(kMcp, app::images::ic_plug, app::strings::mcp_servers, "settings-nav-mcp"),
+#if ARIAMIST_DESKTOP
+      item(kTerminal, app::images::ic_terminal, app::strings::settings_terminal, "settings-nav-terminal"),
+#endif
 #if ARIAMIST_HAS_PLUGINS
       item(kPlugins, app::images::ic_plugin, app::strings::plugins, "settings-nav-plugins"),
 #endif

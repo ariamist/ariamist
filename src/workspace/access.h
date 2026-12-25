@@ -47,6 +47,12 @@ struct CommandOutput {
   bool truncated = false;
 };
 
+struct ShellOption {
+  std::string id;
+  std::string label;
+  bool operator==(const ShellOption&) const = default;
+};
+
 struct CommandPlan {
   std::string command;
   std::string path;
@@ -54,6 +60,7 @@ struct CommandPlan {
   bool shell = false;
   std::chrono::milliseconds timeout{30000};
   std::stop_token revoked;
+  std::string executable;
 };
 
 /// Synchronous host operations. The registry invokes them on HuxerUI workers.
@@ -68,6 +75,7 @@ struct DirectoryBackend {
   std::function<huxerui::agentkit::AgentResult<CommandOutput>(Directory, CommandPlan, std::stop_token)> command;
   std::function<std::vector<SkillFiles>(Directory, std::string, std::stop_token, std::stop_token)> skills;
   std::function<std::optional<std::vector<DirectoryEntry>>(Directory, std::string, std::stop_token)> list;
+  std::function<std::vector<ShellOption>()> shells;
 };
 
 #if ARIAMIST_DESKTOP
@@ -134,6 +142,9 @@ public:
   huxerui::Task<std::pair<int, int>> RevertEdits(SessionId session, Model model,
                                                  std::vector<huxerui::agentkit::ToolCallId> calls);
   void SetProcessCapability(std::function<bool()> enabled) { process_ = std::move(enabled); }
+  void SetShell(std::string shell) { shell_ = std::move(shell); }
+  const std::string& ShellExecutable() const { return shell_; }
+  huxerui::Task<std::vector<ShellOption>> AvailableShells() const;
   void SetJournal(FileJournal journal) { journal_ = std::move(journal); }
   huxerui::agentkit::AgentResult<void> Register(huxerui::agentkit::AgentRuntime& runtime,
                                               const huxerui::agentkit::ModelId& fallback,
@@ -205,6 +216,7 @@ private:
   std::map<huxerui::agentkit::AgentId, huxerui::agentkit::AgentDefinition> presets_;
   huxerui::agentkit::ToolDefinition Command();
   std::function<bool()> process_;
+  std::string shell_;
   FileJournal journal_;
   DirectoryBackend backend_;
   std::function<bool()> available_;

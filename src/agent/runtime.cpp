@@ -94,6 +94,7 @@ kit::Async<void> AgentAppState::StartAsync() {
   folders_->SetProcessCapability([available = options_.available] { return available(HostCapability::Process); });
   if (profile_) {
     folders_->Restore(profile_->settings);
+    folders_->SetShell(Preference("default_shell"));
     folders_->SetJournal(profile_->files);
     images_ = std::make_shared<Attachments>(profile_->images);
   }

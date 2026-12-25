@@ -37,6 +37,36 @@ std::string Utf8(std::wstring_view text) {
                           value.data(), count, nullptr, nullptr) != count) return {};
   return value;
 }
+
+bool IsValidUtf8(std::string_view text) {
+  if (text.empty()) return true;
+  if (text.size() > INT_MAX) return false;
+  return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0) > 0;
+}
+
+std::string DecodeCodePage(std::string_view raw, UINT code_page, DWORD flags) {
+  if (raw.empty() || raw.size() > INT_MAX) return {};
+  const int size = static_cast<int>(raw.size());
+  const int wide_count = MultiByteToWideChar(code_page, flags, raw.data(), size, nullptr, 0);
+  if (!wide_count) return {};
+  std::wstring wide(wide_count, L'\0');
+  if (MultiByteToWideChar(code_page, flags, raw.data(), size, wide.data(), wide_count) != wide_count) return {};
+  const int utf8_count = WideCharToMultiByte(CP_UTF8, 0, wide.data(), wide_count, nullptr, 0, nullptr, nullptr);
+  if (!utf8_count) return {};
+  std::string out(utf8_count, '\0');
+  if (WideCharToMultiByte(CP_UTF8, 0, wide.data(), wide_count, out.data(), utf8_count, nullptr, nullptr) != utf8_count)
+    return {};
+  return out;
+}
+
+std::string DecodeShellOutput(std::string_view raw) {
+  if (raw.empty()) return {};
+  if (IsValidUtf8(raw)) return std::string(raw);
+  if (auto oem = DecodeCodePage(raw, GetOEMCP(), MB_ERR_INVALID_CHARS); !oem.empty()) return oem;
+  if (auto acp = DecodeCodePage(raw, GetACP(), MB_ERR_INVALID_CHARS); !acp.empty()) return acp;
+  if (auto lossy = DecodeCodePage(raw, GetOEMCP(), 0); !lossy.empty()) return lossy;
+  return DecodeCodePage(raw, CP_UTF8, 0);
+}
 } // namespace
 
 namespace workspace {
@@ -234,8 +264,59 @@ bool Missing(const Path& path) {
   return GetFileAttributesW(path.full.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
 }
 
+std::wstring LowerWide(std::wstring_view text) {
+  std::wstring out(text);
+  for (auto& ch : out) {
+    if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+  }
+  return out;
+}
+
+std::wstring ShellBasenameLower(std::wstring_view path) {
+  const auto pos = path.find_last_of(L"\\/");
+  return LowerWide(pos == std::wstring_view::npos ? path : path.substr(pos + 1));
+}
+
+bool FileExists(const std::wstring& path) {
+  if (path.empty()) return false;
+  const DWORD attrs = GetFileAttributesW(path.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::wstring EnvVar(const wchar_t* name) {
+  const DWORD needed = GetEnvironmentVariableW(name, nullptr, 0);
+  if (!needed) return {};
+  std::wstring value(needed, L'\0');
+  const DWORD written = GetEnvironmentVariableW(name, value.data(), needed);
+  if (!written || written >= needed) return {};
+  value.resize(written);
+  return value;
+}
+
+std::wstring FindOnPath(const wchar_t* exe) {
+  wchar_t buffer[MAX_PATH]{};
+  const DWORD length = SearchPathW(nullptr, exe, nullptr, MAX_PATH, buffer, nullptr);
+  if (!length || length >= MAX_PATH) return {};
+  return std::wstring(buffer, length);
+}
+
+std::wstring BuildShellCommandLine(const std::wstring& shell, const std::wstring& wide_command) {
+  const auto base = ShellBasenameLower(shell);
+  if (base == L"pwsh.exe" || base == L"powershell.exe") {
+    return L"\"" + shell + L"\" -NoLogo -NoProfile -NonInteractive -Command \"" + wide_command + L"\"";
+  }
+  if (base == L"bash.exe") {
+    return L"\"" + shell + L"\" -c \"" + wide_command + L"\"";
+  }
+  if (base == L"wsl.exe") {
+    return L"\"" + shell + L"\" -- sh -c \"" + wide_command + L"\"";
+  }
+  return L"\"" + shell + L"\" /d /s /c \"" + wide_command + L"\"";
+}
+
 kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const std::string& command,
-    std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout) {
+    std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout,
+    const std::string& shell_override) {
   using CommandResult = kit::AgentResult<CommandOutput>;
   constexpr std::size_t limit = 128 * 1024;
   if (stop.stop_requested() || revoked.stop_requested())
@@ -243,10 +324,17 @@ kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const s
   auto wide_command = Wide(command);
   if (wide_command.empty()) return CommandResult::Failure({kit::ErrorCode::InvalidArgument, "Command is empty."});
   std::wstring shell;
-  wchar_t comspec[MAX_PATH]{};
-  if (GetEnvironmentVariableW(L"ComSpec", comspec, MAX_PATH)) shell = comspec;
-  else shell = L"cmd.exe";
-  std::wstring line = L"\"" + shell + L"\" /d /s /c \"" + wide_command + L"\"";
+  if (!shell_override.empty()) {
+    shell = Wide(shell_override);
+    if (!FileExists(shell)) {
+      return CommandResult::Failure(
+          {kit::ErrorCode::Unsupported, "Selected terminal is unavailable. Update it in Settings."});
+    }
+  } else {
+    shell = EnvVar(L"ComSpec");
+    if (shell.empty()) shell = L"cmd.exe";
+  }
+  std::wstring line = BuildShellCommandLine(shell, wide_command);
   std::vector<wchar_t> mutable_line(line.begin(), line.end());
   mutable_line.push_back(L'\0');
   SECURITY_ATTRIBUTES pipe_access{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -263,8 +351,14 @@ kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const s
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+  std::wstring plain_cwd = cwd;
+  if (plain_cwd.size() >= 7 && plain_cwd.starts_with(L"\\\\?\\") &&
+      ((plain_cwd[4] >= L'A' && plain_cwd[4] <= L'Z') || (plain_cwd[4] >= L'a' && plain_cwd[4] <= L'z')) &&
+      plain_cwd[5] == L':' && plain_cwd[6] == L'\\' && plain_cwd.size() - 4 < MAX_PATH) {
+    plain_cwd.erase(0, 4);
+  }
   const BOOL created = CreateProcessW(nullptr, mutable_line.data(), nullptr, nullptr, TRUE,
-      CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, cwd.c_str(), &startup, &process);
+      CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, plain_cwd.c_str(), &startup, &process);
   CloseHandle(write_pipe);
   if (!created) {
     CloseHandle(read_pipe);
@@ -306,7 +400,7 @@ kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const s
   if (reader.joinable()) reader.join();
   if (expired) return CommandResult::Failure({kit::ErrorCode::DeadlineExceeded, "Command timed out."});
   if (cancelled) return CommandResult::Failure({kit::ErrorCode::AlreadyClosed, "Command cancelled."});
-  return CommandResult::Success(CommandOutput{static_cast<int>(exit_code), std::move(output), truncated.load()});
+  return CommandResult::Success(CommandOutput{static_cast<int>(exit_code), DecodeShellOutput(output), truncated.load()});
 }
 } // namespace
 
@@ -420,13 +514,46 @@ Result Replace(Directory directory, Replacement patch, std::stop_token stop) {
   return Result::Success(std::move(after->version));
 }
 
+std::vector<ShellOption> ListShells() {
+  std::vector<ShellOption> result;
+  std::vector<std::wstring> seen;
+  auto add = [&](std::wstring path, std::string display) {
+    if (!FileExists(path)) return;
+    const auto key = LowerWide(path);
+    if (std::ranges::find(seen, key) != seen.end()) return;
+    seen.push_back(key);
+    auto utf8_path = Utf8(path);
+    if (utf8_path.empty()) return;
+    result.push_back({utf8_path, std::move(display) + " (" + utf8_path + ")"});
+  };
+  wchar_t sysdir[MAX_PATH]{};
+  const std::wstring system_root = GetSystemDirectoryW(sysdir, MAX_PATH) ? std::wstring(sysdir) : std::wstring{};
+  const auto comspec = EnvVar(L"ComSpec");
+  if (!comspec.empty()) add(comspec, "Command Prompt");
+  if (!system_root.empty()) add(system_root + L"\\cmd.exe", "Command Prompt");
+  if (!system_root.empty()) add(system_root + L"\\WindowsPowerShell\\v1.0\\powershell.exe", "Windows PowerShell");
+  if (const auto pwsh = FindOnPath(L"pwsh.exe"); !pwsh.empty()) add(pwsh, "PowerShell");
+  if (const auto pf = EnvVar(L"ProgramFiles"); !pf.empty()) {
+    add(pf + L"\\PowerShell\\7\\pwsh.exe", "PowerShell 7");
+    add(pf + L"\\Git\\bin\\bash.exe", "Git Bash");
+  }
+  if (const auto pf86 = EnvVar(L"ProgramFiles(x86)"); !pf86.empty()) {
+    add(pf86 + L"\\Git\\bin\\bash.exe", "Git Bash");
+  }
+  if (const auto local = EnvVar(L"LOCALAPPDATA"); !local.empty()) {
+    add(local + L"\\Programs\\Git\\bin\\bash.exe", "Git Bash");
+  }
+  if (!system_root.empty()) add(system_root + L"\\wsl.exe", "WSL");
+  return result;
+}
+
 kit::AgentResult<CommandOutput> RunCommand(Directory directory, CommandPlan plan, std::stop_token stop) {
   using CommandResult = kit::AgentResult<CommandOutput>;
   const auto cancelled = [&] { return stop.stop_requested() || plan.revoked.stop_requested(); };
   Path root;
   if (cancelled() || !root.Root(directory.path) || root.id != directory.identity || (!plan.shell && !WorkspaceAccess::ValidPath(plan.path)))
     return CommandResult::Failure(denied);
-  if (plan.shell) return RunShellWindows(root.full, plan.command, stop, plan.revoked, plan.timeout);
+  if (plan.shell) return RunShellWindows(root.full, plan.command, stop, plan.revoked, plan.timeout, plan.executable);
   Path target;
   if (!target.Target(directory, plan.path)) return CommandResult::Failure(denied);
   if (plan.command == "wc_lines") {

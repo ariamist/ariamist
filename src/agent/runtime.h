@@ -153,6 +153,7 @@ public:
   void SelectModel(huxerui::agentkit::ModelId id, bool for_session);
   void SetPreference(std::string key, std::string value);
   std::string Preference(const std::string& key) const;
+  huxerui::Task<std::vector<ShellOption>> AvailableShells() const;
   std::vector<ModelVersion> Models(bool include_disabled = false) const;
   std::string Describe(const huxerui::agentkit::ModelProviderRef& ref) const;
   huxerui::State<huxerui::agentkit::UserRunOptions> next{huxerui::agentkit::UserRunOptions{}};

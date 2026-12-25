@@ -18,6 +18,50 @@ int IntField(const Json& json, std::string_view name, int fallback) {
   return fallback;
 }
 
+std::string SanitizeUtf8(std::string_view input) {
+  std::string out;
+  out.reserve(input.size());
+  const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(input[i]); };
+  const auto cont = [&](std::size_t i) { return i < input.size() && (byte(i) & 0xC0) == 0x80; };
+  std::size_t i = 0;
+  while (i < input.size()) {
+    const unsigned char c = byte(i);
+    if (c < 0x80) {
+      out.push_back(static_cast<char>(c));
+      ++i;
+    } else if ((c & 0xE0) == 0xC0 && cont(i + 1) && c >= 0xC2) {
+      out.append(input.data() + i, 2);
+      i += 2;
+    } else if ((c & 0xF0) == 0xE0 && cont(i + 1) && cont(i + 2)) {
+      const unsigned char c1 = byte(i + 1);
+      const bool overlong = (c == 0xE0 && c1 < 0xA0);
+      const bool surrogate = (c == 0xED && c1 >= 0xA0);
+      if (!overlong && !surrogate) {
+        out.append(input.data() + i, 3);
+        i += 3;
+      } else {
+        out.append("\xEF\xBF\xBD", 3);
+        ++i;
+      }
+    } else if ((c & 0xF8) == 0xF0 && cont(i + 1) && cont(i + 2) && cont(i + 3)) {
+      const unsigned char c1 = byte(i + 1);
+      const bool overlong = (c == 0xF0 && c1 < 0x90);
+      const bool too_high = (c == 0xF4 && c1 >= 0x90) || c > 0xF4;
+      if (!overlong && !too_high) {
+        out.append(input.data() + i, 4);
+        i += 4;
+      } else {
+        out.append("\xEF\xBF\xBD", 3);
+        ++i;
+      }
+    } else {
+      out.append("\xEF\xBF\xBD", 3);
+      ++i;
+    }
+  }
+  return out;
+}
+
 kit::ToolExecutionResult Completed(const FileReceipt& record, std::string alias = {}) {
   if (alias.empty()) alias = record.workspace;
   if (record.operation == "shell") {
@@ -26,7 +70,7 @@ kit::ToolExecutionResult Completed(const FileReceipt& record, std::string alias 
     std::from_chars(begin, begin + record.after.size(), exit_code);
     const bool truncated = record.before == "1";
     Json output{Json::Object{{"folder", Json{alias}}, {"command", Json{record.path}},
-        {"exit_code", Json{exit_code}}, {"output", Json{record.output}}, {"truncated", Json{truncated}}}};
+        {"exit_code", Json{exit_code}}, {"output", Json{SanitizeUtf8(record.output)}}, {"truncated", Json{truncated}}}};
     return {.outcome = kit::ToolOutcome::Succeeded, .model_value = std::move(output),
             .blocks = {{{}, kit::TextBlock{"Command exited with code " + std::to_string(exit_code), false}}}};
   }
@@ -178,7 +222,8 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
         if (command.empty() || command.size() > 4096 || !Previewable(command) || timeout < 1000 || timeout > 300000 ||
             !self->Permitted(*context.actor.session, *context.actor.run, grant.nonce))
           co_return Result::Failure(denied);
-        auto summary = grant.Alias() + " · " + self->directories_.at(grant.workspace).path + "\n$ " + command +
+        auto summary = grant.Alias() + " · " + self->directories_.at(grant.workspace).path +
+                       (self->shell_.empty() ? std::string{} : " · " + self->shell_) + "\n$ " + command +
                        "\nTimeout: " + std::to_string(timeout / 1000) + "s";
         Json plan{Json::Object{{"session", Json{context.actor.session->value}}, {"run", Json{context.actor.run->value}},
             {"grant", Json{grant.nonce}}, {"folder", Json{grant.Alias()}}, {"command", Json{command}},
@@ -206,7 +251,8 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
         if (!prior.Succeeded() || prior.Value() || !self->process_() || !self->Permitted(session, run, nonce))
           co_return Result::Failure(denied);
         auto directory = self->directories_.at(grant.workspace);
-        CommandPlan approved{command, "", "", true, std::chrono::milliseconds{timeout}, grant.revocation.get_token()};
+        CommandPlan approved{command, "", "", true, std::chrono::milliseconds{timeout}, grant.revocation.get_token(),
+                             self->shell_};
         auto result = co_await huxerui::RunWorker(self->backend_.command, directory, approved, context.StopToken());
         if (!result.Succeeded()) {
           if (result.Error().code == kit::ErrorCode::ResultUnknown)
@@ -218,7 +264,7 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
         const auto& output = result.Value();
         FileReceipt receipt{.call = call.call.value, .session = session.value, .workspace = grant.workspace.value,
             .path = command, .before = output.truncated ? "1" : "0", .after = std::to_string(output.exit_code),
-            .removed = "", .inserted = "", .offset = 0, .operation = "shell", .output = output.output};
+            .removed = "", .inserted = "", .offset = 0, .operation = "shell", .output = SanitizeUtf8(output.output)};
         auto saved = co_await self->journal_.save(receipt);
         auto observed = Completed(receipt, grant.Alias());
         if (!saved.Succeeded())
