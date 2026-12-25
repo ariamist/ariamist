@@ -222,7 +222,54 @@ jobs:
         if: matrix.target == 'android'
         run: |
           set -o pipefail
-          python3 .github/scripts/smoke-android.py platform/android/app/build/outputs/apk/release/app-release-unsigned.apk evidence | tee evidence/android.txt
+          python3 .github/scripts/smoke-android.py platform/android/app/build/outputs/apk/release/app-x86_64-release-unsigned.apk evidence | tee evidence/android.txt
+      - name: Sign split Android release APKs
+        if: matrix.target == 'android'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" || -z "${ANDROID_KEYSTORE_PASSWORD}" || -z "${ANDROID_KEY_ALIAS}" ]]; then
+            echo "Android signing secrets are not configured; publishing unsigned split APKs." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          keystore="$RUNNER_TEMP/ariamist-release-keystore"
+          trap 'rm -f "$keystore"' EXIT
+          python3 - "$keystore" <<'PY'
+          import base64, os, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          path.write_bytes(base64.b64decode(os.environ["ANDROID_KEYSTORE_BASE64"]))
+          path.chmod(0o600)
+          PY
+          export ANDROID_SIGNING_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk_dir="platform/android/app/build/outputs/apk/release"
+          out_dir="$apk_dir/signed"
+          mkdir -p "$out_dir"
+          for abi in arm64-v8a x86_64; do
+            src="$apk_dir/app-${abi}-release-unsigned.apk"
+            aligned="$RUNNER_TEMP/app-${abi}-aligned.apk"
+            dst="$out_dir/app-${abi}-release.apk"
+            "$build_tools/zipalign" -f -p 4 "$src" "$aligned"
+            "$build_tools/apksigner" sign \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --ks "$keystore" \
+              --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+              --key-pass "env:ANDROID_SIGNING_KEY_PASSWORD" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --out "$dst" \
+              "$aligned"
+            report="$("$build_tools/apksigner" verify --verbose --min-sdk-version 23 --print-certs "$dst")"
+            echo "$report"
+            grep -Fq "Verified using v1 scheme (JAR signing): true" <<<"$report"
+            grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" <<<"$report"
+            rm -f "$aligned"
+          done
+          echo "Signed split Android release APKs (arm64-v8a, x86_64)." >> "$GITHUB_STEP_SUMMARY"
       - name: Boot an isolated iPhone simulator and launch the packaged app
         if: matrix.target == 'ios'
         run: |
@@ -310,11 +357,18 @@ jobs:
           version = sys.argv[1]
           import os
           sha = os.environ["GITHUB_SHA"]
+          android_assets = sorted(p.name for p in Path("release-assets").glob(f"ariamist-{version}-android-*.apk"))
+          if android_assets:
+              signed = all("-unsigned.apk" not in name for name in android_assets)
+              status = "signed" if signed else "unsigned build outputs — sign externally before distribution or sideload"
+              android_line = "- Android: split release APKs (" + ", ".join(f"`{name}`" for name in android_assets) + f", {status})."
+          else:
+              android_line = "- Android: not attached in this build."
           notes = f"""Ariamist {version} cross-platform release built from commit {sha}.
 
           - Windows: x64 setup installer (`*-Setup-*.exe`).
           - Linux: RPM and DEB packages (`x86_64`).
-          - Android: release APK (`arm64-v8a` and `x86_64`, unsigned build output — sign externally before distribution or sideload).
+          {android_line}
           - Web bundle (`ariamist-{version}-web.tar.gz`), macOS DMG and other non-blocking outputs: attached only when the corresponding job produced them. macOS, iOS and Web build jobs are non-blocking; iOS simulator builds are not distributed as release packages.
 
           See the repository `docs/usage.md`, `docs/release-matrix.md` and `docs/updates.md` for platform boundaries, folder authorization and update notes.

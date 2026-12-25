@@ -48,12 +48,22 @@ if target in {"linux", "windows", "web"}:
         for file in files:
             package.add(file, arcname=file.name)
 elif target == "android":
-    apk = root / "platform/android/app/build/outputs/apk/release/app-release-unsigned.apk"
-    with zipfile.ZipFile(apk) as archive:
-        for abi in ("x86_64", "arm64-v8a"):
-            if f"lib/{abi}/libariamist.so" not in archive.namelist():
-                raise RuntimeError(f"Missing Android library for {abi}")
-    shutil.copy2(apk, evidence / "ariamist-release-unsigned.apk")
+    apk_dir = root / "platform/android/app/build/outputs/apk/release"
+    for abi in ("arm64-v8a", "x86_64"):
+        signed = apk_dir / f"signed/app-{abi}-release.apk"
+        unsigned = apk_dir / f"app-{abi}-release-unsigned.apk"
+        apk = signed if signed.is_file() else unsigned
+        if not apk.is_file():
+            raise RuntimeError(f"Missing split Android APK for {abi}: {unsigned}")
+        with zipfile.ZipFile(apk) as archive:
+            names = archive.namelist()
+            if f"lib/{abi}/libariamist.so" not in names:
+                raise RuntimeError(f"Missing Android library for {abi} in {apk.name}")
+            other = "x86_64" if abi == "arm64-v8a" else "arm64-v8a"
+            if any(name.startswith(f"lib/{other}/") for name in names):
+                raise RuntimeError(f"Unexpected {other} library in split APK {apk.name}")
+        suffix = "release.apk" if apk == signed else "release-unsigned.apk"
+        shutil.copy2(apk, evidence / f"ariamist-{abi}-{suffix}")
 else:
     applications = [app for tree in search for app in tree.rglob("ariamist.app")
                     if (app / ("Contents/MacOS/ariamist" if target == "macos" else "ariamist")).is_file()]
