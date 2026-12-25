@@ -267,7 +267,7 @@ bool Missing(const Path& path) {
 std::wstring LowerWide(std::wstring_view text) {
   std::wstring out(text);
   for (auto& ch : out) {
-    if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<wchar_t>(ch - 'A' + 'a');
   }
   return out;
 }
@@ -353,8 +353,8 @@ kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const s
   if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
   std::wstring plain_cwd = cwd;
   if (plain_cwd.size() >= 7 && plain_cwd.starts_with(L"\\\\?\\") &&
-      ((plain_cwd[4] >= L'A' && plain_cwd[4] <= L'Z') || (plain_cwd[4] >= L'a' && plain_cwd[4] <= L'z')) &&
-      plain_cwd[5] == L':' && plain_cwd[6] == L'\\' && plain_cwd.size() - 4 < MAX_PATH) {
+      ((plain_cwd[4] >= 'A' && plain_cwd[4] <= 'Z') || (plain_cwd[4] >= 'a' && plain_cwd[4] <= 'z')) &&
+      plain_cwd[5] == ':' && plain_cwd[6] == L'\\' && plain_cwd.size() - 4 < MAX_PATH) {
     plain_cwd.erase(0, 4);
   }
   const BOOL created = CreateProcessW(nullptr, mutable_line.data(), nullptr, nullptr, TRUE,
