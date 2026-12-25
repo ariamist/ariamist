@@ -249,10 +249,19 @@ def exercise():
         tap_point(point)
 
     def open_sidebar():
-        if text_point(nodes_now(), "Projects"):
-            return
-        tap_label("Sidebar", icon=True)
-        wait_for(lambda: text_point(nodes_now(), "Projects"), timeout=15)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            nodes = nodes_now()
+            if text_point(nodes, "Projects"):
+                return
+            if not text_point(nodes, "Initializing AgentRuntime..."):
+                point = text_point(nodes, "Sidebar", icon=True)
+                if point:
+                    tap_point(point)
+                    if text_point(nodes_now(), "Projects"):
+                        return
+            time.sleep(0.5)
+        raise TimeoutError("Emulator did not open sidebar")
 
     def name(value):
         edit = wait_for(lambda: next((n for n in nodes_now()
@@ -279,7 +288,7 @@ def exercise():
         return next((item for item in tree.get("nodes", []) if item["name"] == label), None)
 
     open_sidebar()
-    tap_row_action("Projects")
+    tap_label("New project or group", icon=True)
     tap_label("New group")
     name("mobile")
     wait_for(lambda: tree_named("mobile"), timeout=20)

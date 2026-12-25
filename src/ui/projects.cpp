@@ -285,7 +285,14 @@ View ProjectActions(std::string id) {
   }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
          Frame{.width = btn_size, .height = btn_size},
          CornerRadius(btn_size * 0.5F), CircleHover(theme),
-         Enabled{!host->busy}, Tooltip(app::strings::project_menu))
+         Enabled{!host->busy},
+         Semantics{
+             .role = SemanticRole::Button,
+             .label = app::strings::project_menu,
+             .identifier = "project-menu-" + id,
+             .descendants = SemanticDescendantPolicy::Exclude,
+         },
+         Tooltip(app::strings::project_menu))
       .OnClick([=] {
     const auto& tree = host->Projects();
     const auto p = tree.Find(id);

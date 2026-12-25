@@ -478,7 +478,14 @@ View BranchRow(Branch branch, State<Pages> pages) {
         Icon(app::images::ic_plus, 12.0F, theme.colors.on_surface_variant),
       }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
              Frame{.width = 22.0F, .height = 22.0F}, CornerRadius(11.0F), CircleHover(theme),
-             Enabled{!host->busy}, Tooltip(app::strings::sidebar_new_project_or_group))
+             Enabled{!host->busy},
+             Semantics{
+                 .role = SemanticRole::Button,
+                 .label = app::strings::sidebar_new_project_or_group,
+                 .identifier = "sidebar-new-project",
+                 .descendants = SemanticDescendantPolicy::Exclude,
+             },
+             Tooltip(app::strings::sidebar_new_project_or_group))
           .OnClick([=] {
             std::vector<MenuEntry> items;
             items.emplace_back(MenuItem(app::strings::new_project, [=] {

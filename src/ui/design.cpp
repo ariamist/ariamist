@@ -360,7 +360,13 @@ View ActionIcon(ImageResource resource, StringVariant tooltip, std::function<voi
       CornerRadius(size * 0.5F),
       CircleHover(theme),
       Enabled{enabled},
-      Tooltip(std::move(tooltip))
+      Semantics{
+          .role = SemanticRole::Button,
+          .label = tooltip,
+          .identifier = key.empty() ? std::nullopt : std::optional<std::string>{key},
+          .descendants = SemanticDescendantPolicy::Exclude,
+      },
+      Tooltip(tooltip)
   ).OnClick(std::move(on_click));
   if (!key.empty()) button = std::move(button).Key(std::move(key));
   return button;
