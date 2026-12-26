@@ -156,6 +156,7 @@ View AgentWorkspace() {
     if (state->Collaborative()) options.renderers.form = ariamist::ReviewReply;
     const auto analyst = UseString(app::strings::agent_analyst);
     const auto reviewer = UseString(app::strings::agent_reviewer);
+    options.labels.tool = ariamist::WorkspaceAccess::ToolName;
     options.labels.agent = [state, analyst, reviewer](const kit::AgentRef& ref) {
       if (ref.id.value == "ariamist.analyst") return analyst;
       if (ref.id.value == "ariamist.reviewer") return reviewer;

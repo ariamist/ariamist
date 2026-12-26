@@ -56,25 +56,25 @@ class Handler(BaseHTTPRequestHandler):
                     args = {"requests": [{"agent": targets[0], "text": "Analyze sample"},
                                          {"agent": targets[1], "text": "Review sample"}]}
             elif child:
-                assert set(functions) == {"read_file", "search_files"}
+                assert set(functions) == {"read", "search"}
                 assert "Read only." in str(messages) and "Revised instructions." not in str(messages)
                 assert "Delegate a review." not in str(messages)
                 if prompt == "child-cancel":
                     # Hold the response until cancellation propagates through the parent.
                     time.sleep(3)
                 elif not result:
-                    tool, args = "read_file", {"path": "note.txt"}
+                    tool, args = "read", {"path": "note.txt"}
                 else:
                     assert "color: green" in messages[-1]["content"]
             elif not result:
-                assert set(functions) == {"agentkit_delegate", "read_file", "search_files", "create_file", "edit_file", "revert_edit"}
+                assert set(functions) == {"agentkit_delegate", "read", "search", "create", "edit", "revert_edit"}
                 tool = "agentkit_delegate"
                 schema = functions[tool]["parameters"]["properties"]["requests"]["items"]
                 targets = schema["properties"]["agent"]["enum"]
                 assert len(targets) == 1 and targets[0].endswith("-v1")
                 args = {"requests": [{"agent": targets[0], "text": "child-" + prompt}]}
             elif prompt in ("pending", "published") and messages[-1]["tool_call_id"] == "call_agentkit_delegate":
-                tool, args = "edit_file", {"path": "note.txt", "old_text": "green", "new_text": "violet"}
+                tool, args = "edit", {"path": "note.txt", "old_text": "green", "new_text": "violet"}
             if tool:
                 call = {"index": 0, "id": "call_" + tool, "type": "function",
                         "function": {"name": tool, "arguments": json.dumps(args)}}

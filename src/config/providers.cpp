@@ -72,8 +72,10 @@ kit::AgentResult<kit::ModelRegistration> BuildProvider(const ModelVersion& model
   else if (endpoint.provider == "deepseek") dialect = Dialect::DeepSeek;
   else if (endpoint.provider == "google") dialect = Dialect::GeminiCompatible;
   else if (endpoint.provider == "zhipu") dialect = Dialect::GlmCompatible;
+  // Compatible endpoints may stream multiple indexed calls in one response.
+  // AgentKit still schedules them serially and authorizes each call separately.
   return kit::MakeChatCompletionsModel({.ref = model.ref, .model = endpoint.model, .base_url = url, .dialect = dialect,
-      .bearer_token = std::move(token), .tool_calls = true, .multi_tool_calls = false, .image_input = model.image_input,
+      .bearer_token = std::move(token), .tool_calls = true, .multi_tool_calls = true, .image_input = model.image_input,
       .reasoning_effort = model.reasoning_effort});
 }
 

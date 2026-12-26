@@ -3,6 +3,7 @@
 
 #include <huxerui/app.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <stdexcept>
@@ -170,8 +171,16 @@ Task<void> ReviewTool(Host host, std::string prompt, bool allow, kit::ToolCallSt
   Require(result.Succeeded(), "Cannot submit approval for " + prompt);
   co_await Until([chat] { return !chat->Snapshot()->summary.active_run; });
   auto snapshot = chat->Snapshot();
-  const auto& tool = snapshot->tools.back();
-  Require(tool.id == approval.call && tool.state == expected,
+  if (prompt == "shell") {
+    Require(!snapshot->runs.empty(), "Missing shell run");
+    const auto& run = snapshot->runs.back();
+    Require(run.state == kit::RunState::Succeeded,
+            run.failure ? run.failure->message : "Failed after approved shell command");
+  }
+  const auto it = std::ranges::find(snapshot->tools, approval.call, &kit::ToolCallSnapshot::id);
+  Require(it != snapshot->tools.end(), "Approved tool missing from run");
+  const auto& tool = *it;
+  Require(tool.state == expected,
           "Unexpected tool outcome for " + prompt + " state=" + std::to_string(static_cast<int>(tool.state)) +
           " id=" + tool.id.value + " approval=" + approval.call.value +
           (tool.reason ? " reason=" + tool.reason->message : ""));
@@ -396,7 +405,7 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     co_await TestPolicy(path);
     Require(co_await RunWorker(ariamist::TestCommandTermination, path), "Process timeout or cancellation failed");
     Require(co_await RunWorker(TestReadLimits, path), "File read limits failed");
-    ariamist::ModelVersion model{{}, {"openai", "workspace", "chat-completions", base}, ""};
+    ariamist::ModelVersion model{{}, {"compatible", "workspace", "chat-completions", base}, ""};
     host->SaveModel(model, token);
     co_await Ready(host);
     host->SelectModel(host->Models().back().ref.id, false);
@@ -450,7 +459,9 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     co_await ReviewCommand(host, "deny-command");
     co_await ReviewCommand(host, "make");
     co_await ReviewCommand(host, "count");
+    const auto before_shell = ariamist::CommandLaunches();
     co_await ReviewTool(host, "shell", true, kit::ToolCallState::Succeeded, "printf shell-ok");
+    Require(ariamist::CommandLaunches() == before_shell + 1, "Replayed command during batched follow-up");
     co_await ReviewTool(host, "shell-fail", true, kit::ToolCallState::Succeeded, "exit 7");
     co_await ReviewTool(host, "deny-shell", false, kit::ToolCallState::Denied, "printf denied");
     co_await ReviewTool(host, "create", true, kit::ToolCallState::Succeeded, "docs/created.txt");

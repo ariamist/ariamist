@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as directory:
         run("after-side-chat", db)
         assert all(b"temporary followup" not in path.read_bytes() for path in root.iterdir() if path.is_file())
     elif scenario == "recovery":
-        for mode in ("limited", "timeout", "partial"):
+        for mode in ("limited", "timeout", "partial", "malformed"):
             run(mode, root / (mode + ".sqlite3"))
     elif scenario == "retry-input":
         run("retry-input", db)

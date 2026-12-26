@@ -18,7 +18,7 @@ Ariamist 从可恢复的多会话工作台起步，逐步提供受审批的工�
 - [x] [ariamist.agent](../src/agent/runtime.cppm) 导出运行时接口。[运行时实现](../src/agent/runtime.cpp) 支持本地 Echo 和通过环境变量配置的 OpenAI 兼容 Chat Completions。[应用入口](../src/app.cpp) 挂载 `AgentChat` 并提供新建会话按钮。
 - [x] Linux Debug 已分别通过命名模块和头文件兼容构建，两种模式在 HuxerUI `a6a739e4` 上均通过 37 项本地离线测试。自动化见 [CTest 配置](../CMakeLists.txt) 与 [平台 CI](../.github/workflows/linux.yml)。Huxer Design 跟随系统明暗主题，Linux 实机已验证自定义标题栏、最小化到托盘、激活恢复及托盘退出。
 - **尚未验证**　Android 和 iOS 实机、生产签名升级，以及外部服务的多轮对话和工具调用。
-- **当前限制**　原生端使用 SQLite，Web 使用 IndexedDB，密钥仅在本次页面有效。桌面工作区会话可授权已保存的 Chat Completions 模型读取、搜索、创建和修改文件，以及在授权目录中运行 shell 命令。修改、回滚、创建文件、创建目录和 shell 命令均需要逐次审批；shell 输出上限 128 KiB，超时或取消时终止进程组。其他会话默认不开放工具。MCP 需另行按会话、模型版本和工具授权。新添加的模型在重启后启用旁聊。系统密钥库实测覆盖 Linux Secret Service 和 Android 模拟器。
+- **当前限制**　原生端使用 SQLite，Web 使用 IndexedDB，密钥仅在本次页面有效。桌面工作区会话可授权已保存的 Chat Completions 模型读取、搜索、创建和修改文件，以及在授权目录中运行 shell 命令。修改、回滚、创建文件、创建目录和 shell 命令默认需要逐次审批；shell 输出上限 128 KiB，超时或取消时终止进程组。普通聊天中支持工具调用的已保存 Chat Completions 模型可以委派分析与审阅，内置子任务没有工作区权限。MCP 需另行按会话、模型版本和工具授权。新添加的模型在重启后启用旁聊。系统密钥库实测覆盖 Linux Secret Service 和 Android 模拟器。
 
 后续按 [协作规范](../AGENTS.md) 和 [构建说明](build.md) 执行。业务优先使用命名模块，UI 受代码生成限制时保留普通 `.cpp`，仍可导入业务模块。当前业务模块包括 `ariamist.agent`、[`ariamist.projects`](../src/projects/tree.cppm)、`ariamist.config`、`ariamist.storage`、[`ariamist.workspace`](../src/workspace/access.cppm)、[`ariamist.mcp`](../src/mcp/connection.cppm) 和桌面端的 [`ariamist.updates`](../src/updates/updates.cppm)。
 
@@ -143,7 +143,7 @@ Linux 本地另以显式开启的 `live-probe` 完成一次外部 HTTPS Chat Com
 **Linux 验收记录**
 
 - `huxerui run linux` 在隔离的 X11 桌面和临时用户目录中运行。侧栏调用 HuxerUI 目录选择器，新建会话后默认没有授权。核对确认框的目录、模型版本与本地测试地址，先取消，再允许读取、撤权、忘记目录，界面显示已断开，历史保留。
-- [ariamist.workspace](../tests/workspace.py) 使用临时目录和本地模拟服务检查实际请求。授权前、撤权后和关闭桌面能力重启后均无工具定义或样例原文。授权期间由模型调用 `read_file`，合法样例可读，越界路径和符号链接均未返回目录外内容。
+- [ariamist.workspace](../tests/workspace.py) 使用临时目录和本地模拟服务检查实际请求。授权前、撤权后和关闭桌面能力重启后均无本地工作区工具定义或样例原文。授权期间由模型调用 `read`，合法样例可读，越界路径和符号链接均未返回目录外内容。
 - [策略与文件测试](../tests/workspace.cpp) 覆盖错误接收者、其他会话、过期模型版本、撤权再授权、切换 Echo、停用模型和替换目录。跨进程只恢复目录关联。重新选择同一文件系统内移动的目录可复用 ID，忘记后所有会话失去关联。
 - [Linux 适配层](../platform/linux/directory.h) 依赖 `openat2` 和 `statx` 创建时间。拒绝隐藏路径、硬链接、符号链接、跨挂载点访问、非普通文件、非 UTF-8 或超过 64 KiB 的文件。阶段 4.1 已接入 Windows 和 macOS，Web 和移动端继续关闭文件工具。文本连接测试不代表远程模型一定支持工具调用。
 

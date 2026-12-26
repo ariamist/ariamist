@@ -7,6 +7,7 @@ namespace kit = huxerui::agentkit;
 
 struct Script {
   bool fail = false;
+  bool malformed = false;
   int reject_first = 0;
   kit::ErrorCode rejection = kit::ErrorCode::PermissionDenied;
   int turns = 0;
@@ -30,6 +31,8 @@ public:
       co_await huxerui::Delay(std::chrono::seconds(2));
       if (step_ == 1) {
         ++step_;
+        if (script_->malformed) co_return Result::Failure({.code = kit::ErrorCode::ProtocolError,
+            .message = "Malformed Chat Completions event", .provider_code = "malformed_stream_event"});
         if (script_->fail) co_return Result::Failure({.code = kit::ErrorCode::ProviderFailure,
             .message = "Script interrupted", .provider_code = "stream_interrupted"});
         co_return Result::Success(kit::ModelTextDelta{.utf8 = " and last"});

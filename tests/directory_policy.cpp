@@ -23,6 +23,12 @@ Task<void> TestPolicy(std::string path) {
   const kit::RunId run{"first"};
   const kit::ModelProviderRef model{{"test"}, 1};
   const kit::ToolRef read{{"read_file"}, 1};
+  RequirePolicy(access->ToolName(read) == "read" &&
+                access->ToolName({{"search_files"}, 1}) == "search" &&
+                access->ToolName({{"create_file"}, 1}) == "create" &&
+                access->ToolName({{"edit_file"}, 1}) == "edit" &&
+                access->ToolName({{"read_file"}, 1, kit::ToolCatalogId{"external"}}) == "read_file",
+                "Unexpected activity label for local or catalog tool");
   access->Bind(id, *directory);
   access->SetModel(model, true);
   access->SetProcessCapability([] { return true; });

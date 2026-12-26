@@ -132,12 +132,14 @@ Only grant access to folders without secrets. During a grant the model can reque
 
 Linux has been tested end to end. Native Windows and macOS verification is pending. Web and mobile builds do not register these tools.
 
-The model can search for a case-sensitive literal of up to 256 bytes. Search returns the first matching line number per file and stops after 512 directory entries, two seconds of traversal or 8 KiB of matches.
+The model and the chat activity list use `read`, `search`, `create` and `edit`. Existing approval records and checkpoints keep their original internal IDs. Use `read` for a single file and `search` for a case-sensitive literal of up to 256 bytes. Search returns the first matching line number per file and stops after 512 directory entries, two seconds of traversal or 8 KiB of matches.
 
-The following operations require a separate approval each time. Review the target and proposed change or command. Use **Deny** to decline or the stop button to cancel a running turn.
+A Chat Completions response can request several tools. Ariamist matches streamed argument fragments by index, processes calls in order and returns a result for each call ID. Approving one command does not approve subsequent commands. If a stream fails after a command ran, inspect its output and the working tree before sending a follow-up. Automatic replay could repeat side effects.
 
-- Replace one or more unique text fragments in an existing user-owned writable file. Each side of each hunk is limited to 4 KiB and the resulting file to 64 KiB. **Draft rollback** inserts an editable request for the model. Send it and review the inverse change before approving. The original edit must belong to this conversation and the file must still match its recorded version.
-- Create a new UTF-8 file of at most 64 KiB with `create_file`. The parent directory must exist, hidden paths and links are rejected, and the path must not already exist.
+The following operations require separate approval by default. Review the target and proposed change or command. Use **Deny** to decline or the stop button to cancel a running turn.
+
+- Use `edit` to replace one or more unique text fragments in an existing user-owned writable file. Each side of each hunk is limited to 4 KiB and the resulting file to 64 KiB. **Draft rollback** inserts an editable request for the model. Send it and review the inverse change before approving. The original edit must belong to this conversation and the file must still match its recorded version.
+- Create a new UTF-8 file of at most 64 KiB with `create`. The parent directory must exist, hidden paths and links are rejected, and the path must not already exist.
 - Run a non-interactive shell command with `shell` in the selected authorized folder. Output and stderr are combined, truncated at 128 KiB, and the process group is killed on cancellation or after the approved timeout (default 30 seconds, maximum 300 seconds). The command runs under your account with your environment and is not sandboxed; review the exact command before approving.
 - Create one private directory directly under the root with `mkdir`, or count newlines in a validated file snapshot with `wc_lines`. Linux runs these fixed executables under `/usr/bin` without a shell, with a three-second timeout and at most 64 bytes of output. Windows and macOS create the directory and count newlines in process. The legacy `run_command` tool remains limited to these fixed operations.
 

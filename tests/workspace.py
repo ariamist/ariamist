@@ -18,12 +18,12 @@ isolate_display()
 
 token = secrets.token_hex(32)
 paths = {"valid": "docs/example.txt", "outside": "../outside.txt", "symlink": "escape.txt"}
-calls = {name: ("read_file", {"path": path}) for name, path in paths.items()}
-calls["search"] = ("search_files", {"query": "green"})
+calls = {name: ("read", {"path": path}) for name, path in paths.items()}
+calls["search"] = ("search", {"query": "green"})
 for action in ("deny", "cancel", "approve", "conflict", "crash"):
-    calls[action] = ("edit_file", {"path": "docs/edit.txt", "old_text": "green", "new_text": "violet"})
-calls["code"] = ("edit_file", {"path": "docs/source.cpp", "old_text": "red", "new_text": "blue"})
-calls["report"] = ("edit_file", {"path": "docs/report.csv", "old_text": "red", "new_text": "blue"})
+    calls[action] = ("edit", {"path": "docs/edit.txt", "old_text": "green", "new_text": "violet"})
+calls["code"] = ("edit", {"path": "docs/source.cpp", "old_text": "red", "new_text": "blue"})
+calls["report"] = ("edit", {"path": "docs/report.csv", "old_text": "red", "new_text": "blue"})
 calls["undo"] = ("revert_edit", {"path": "docs/edit.txt"})
 calls["unknown-command"] = ("run_command", {"command": "unknown", "path": "marker"})
 calls["outside-command"] = ("run_command", {"command": "mkdir", "path": "../marker"})
@@ -32,16 +32,16 @@ calls["count"] = ("run_command", {"command": "wc_lines", "path": "docs/lines.txt
 calls["shell"] = ("shell", {"command": "printf shell-ok"})
 calls["shell-fail"] = ("shell", {"command": "printf shell-fail; exit 7"})
 calls["deny-shell"] = ("shell", {"command": "printf denied"})
-calls["create"] = ("create_file", {"path": "docs/created.txt", "content": "created\n"})
-calls["multi-hunk"] = ("edit_file", {"path": "docs/multi.txt", "edits": [
+calls["create"] = ("create", {"path": "docs/created.txt", "content": "created\n"})
+calls["multi-hunk"] = ("edit", {"path": "docs/multi.txt", "edits": [
     {"old_text": "one", "new_text": "ONE"},
     {"old_text": "three", "new_text": "THREE"},
 ]})
-calls["before"] = calls["after"] = ("read_file", {"path": "docs/edit.txt"})
+calls["before"] = calls["after"] = ("read", {"path": "docs/edit.txt"})
 calls["external"] = ("", {"action": "reviewed"})
 calls["only-app @app/docs/edit.txt"] = calls["both @app/docs/edit.txt @kit/docs/edit.txt"] = calls["search"]
 calls["only-kit @kit/docs/edit.txt"] = calls["search"]
-calls["discover @app/docs/edit.txt"] = ("read_file", {"folder": "kit", "path": "docs/edit.txt"})
+calls["discover @app/docs/edit.txt"] = ("read", {"folder": "kit", "path": "docs/edit.txt"})
 calls["ambiguous"] = calls["approve"]
 for action, alias in [("approve", "app"), ("deny", "kit"), ("undo", "app")]:
     name, arguments = calls[action]
@@ -102,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
                             assert system.count(alias + "-" + level + "-guidance") == int(alias in roots)
                         if alias in roots:
                             assert system.index(alias + "-root-guidance") < system.index(alias + "-docs-guidance")
-                if result and calls[prompt][0] == "search_files":
+                if result and calls[prompt][0] == "search":
                     content = messages[-1]["content"]
                     if prompt.startswith("both"):
                         assert "[kit]" in content and "[app]" in content
@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
             if prompt not in calls:
                 assert b"workspace-alpha" not in data
             assert b"unselected-guidance" not in data
-            expected = ["read_file", "search_files", "shell", "edit_file", "revert_edit", "create_file", "run_command"] if prompt in calls else []
+            expected = ["read", "search", "shell", "edit", "revert_edit", "create", "run_command"] if prompt in calls else []
             if prompt == "use-skill":
                 expected.append("agentkit_read_skill")
                 line = next(line for m in messages if m["role"] == "system"
@@ -130,13 +130,32 @@ class Handler(BaseHTTPRequestHandler):
                 calls[prompt] = (alias, calls[prompt][1])
                 expected.append(alias)
             assert sorted(tools) == sorted(expected + ["agentkit_delegate"])
+            for message in messages:
+                for call in message.get("tool_calls", []):
+                    assert call["function"]["name"] not in {"read_file", "search_files", "edit_file", "create_file"}
             if prompt in calls and not result:
                 name, arguments = calls[prompt]
                 call = {"index": 0, "id": "call_" + prompt, "type": "function",
                         "function": {"name": name, "arguments": json.dumps(arguments)}}
                 response = event({"role": "assistant", "tool_calls": [call]}) + event({}, "tool_calls")
+            elif prompt == "shell" and messages[-1]["tool_call_id"] == "call_shell":
+                # A compatible endpoint can return several indexed calls after
+                # a command. Argument fragments need not arrive in index order.
+                shell = json.loads(messages[-1]["content"])
+                assert shell["exit_code"] == 0 and shell["output"] == "shell-ok" and not shell["truncated"]
+                response = event({"role": "assistant", "tool_calls": [
+                    {"index": 0, "id": "first", "type": "function", "function": {"name": "read", "arguments": '{"path":'}},
+                    {"index": 1, "id": "second", "type": "function", "function": {"name": "search", "arguments": '{"query":'}},
+                ]})
+                response += event({"tool_calls": [{"index": 1, "function": {"arguments": '"external"}'}}]})
+                response += event({"tool_calls": [{"index": 0, "function": {"arguments": '"docs/edit.txt"}'}}]})
+                response += event({}, "tool_calls")
             else:
-                if result:
+                if result and prompt == "shell":
+                    assert [m["tool_call_id"] for m in messages[-2:]] == ["first", "second"]
+                    assert json.loads(messages[-2]["content"])["text"] == "external"
+                    assert "docs/edit.txt:1" in json.loads(messages[-1]["content"])["matches"]
+                elif result:
                     assert messages[-1]["tool_call_id"] == "call_" + prompt
                     assert ("workspace-alpha" in messages[-1]["content"]) == (prompt == "valid")
                     if prompt in ("before", "after"):
@@ -146,9 +165,6 @@ class Handler(BaseHTTPRequestHandler):
                         assert "docs/edit.txt:1" in messages[-1]["content"] and "escape.txt" not in messages[-1]["content"]
                     if prompt == "count":
                         assert json.loads(messages[-1]["content"])["output"] == "2"
-                    if prompt == "shell":
-                        shell = json.loads(messages[-1]["content"])
-                        assert shell["exit_code"] == 0 and shell["output"] == "shell-ok" and not shell["truncated"]
                     if prompt == "shell-fail":
                         shell = json.loads(messages[-1]["content"])
                         assert shell["exit_code"] == 7 and "shell-fail" in shell["output"]
@@ -337,7 +353,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         ("conflict", False), ("conflict", True), ("unknown-command", False), ("unknown-command", True),
         ("outside-command", False), ("outside-command", True), ("deny-command", False), ("deny-command", True),
         ("make", False), ("make", True), ("count", False), ("count", True),
-        ("shell", False), ("shell", True), ("shell-fail", False), ("shell-fail", True),
+        ("shell", False), ("shell", True), ("shell", True), ("shell-fail", False), ("shell-fail", True),
         ("deny-shell", False), ("deny-shell", True), ("create", False), ("create", True),
         ("multi-hunk", False), ("multi-hunk", True), ("revoked", False), ("crash", False), ("unsupported", False)]
     server.shutdown()

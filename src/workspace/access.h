@@ -126,6 +126,7 @@ public:
   void SetApproval(const SessionId& session, SessionApproval mode);
   void Sync(const ProjectTree& projects);
   void ModelChanged(const SessionId& session, const Model& model);
+  static std::string ToolName(const huxerui::agentkit::ToolRef& tool);
   huxerui::agentkit::ModelRegistration WithRules(huxerui::agentkit::ModelRegistration model);
   huxerui::Task<void> Preview(SessionId session, Model model, std::string targets);
   std::string PreviewText(const SessionId& session, const Model& model) const;

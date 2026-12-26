@@ -174,7 +174,7 @@ kit::ToolResourceResolver WorkspaceAccess::Resources() {
 kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::string> replacement) {
   return {
       .id = {revert ? "revert_edit" : "edit_file"}, .version = 1,
-      .description = revert ? "Request approval to reverse a prior edit_file using its relative path and returned call_id."
+      .description = revert ? "Request approval to reverse a prior edit using its relative path and returned call_id."
           : "Request approval to replace one or more unique old_text fragments with new_text in an existing UTF-8 file. "
             "Supply path and either old_text/new_text or an edits array of {old_text,new_text}. Each side of each hunk is at most 4096 bytes. "
             "On conflict, reread before proposing again.",

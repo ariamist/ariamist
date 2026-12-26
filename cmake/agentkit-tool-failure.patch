@@ -1,0 +1,36 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -3316,4 +3316,5 @@
+     else if (failure.provider_code == "output_token_limit") message = ui_model_output_limit;
+     else if (failure.provider_code == "context_window_exceeded") message = ui_model_context_limit;
++    else if (failure.provider_code == detail::TransientMalformedEvent) message = ui_model_malformed_event;
+     else if (failure.provider_code == detail::InvalidJsonToolResponse) message = ui_model_invalid_json_tool_response;
+     else if (failure.provider_code == "stream_interrupted" ||
+@@ -3334,5 +3335,6 @@
+     if (last_root->state == RunState::Failed && retryable && current->summary.lifecycle == SessionLifecycle::Open) {
+       if (const auto blocked = detail::RestartToolError(current->tools, last_run_tree)) {
+-        alert_row.push_back(Text(blocked->message, TextRole::Label).Key("agent-chat-retry-blocked"));
++        const auto hint = blocked->code == ErrorCode::ResultUnknown ? ui_retry_check_result : ui_retry_check_effects;
++        alert_row.push_back(Text(hint, TextRole::Label).With(Grow()).Key("agent-chat-retry-blocked"));
+       } else {
+         auto retry_style = action_style;
+--- a/resources/strings/common.properties
++++ b/resources/strings/common.properties
+@@ -119,4 +119,7 @@
+ ui_model_context_limit=The model context window is full
+ ui_model_invalid_json_tool_response=The model returned an unreadable tool response
++ui_model_malformed_event=Could not parse the streamed model response.
++ui_retry_check_effects=A tool already ran. Check its result before sending a new request to avoid repeating the action.
++ui_retry_check_result=Tool outcome unknown. Verify the result before sending a new request.
+ ui_model_stream_interrupted=The model connection was interrupted
+ ui_composer_context = "Model context"
+--- a/resources/strings-zh/common.properties
++++ b/resources/strings-zh/common.properties
+@@ -119,4 +119,7 @@
+ ui_model_context_limit=模型上下文窗口已满
+ ui_model_invalid_json_tool_response=模型返回的工具响应无法解析
++ui_model_malformed_event=模型返回的流式响应无法解析。
++ui_retry_check_effects=工具已经执行。请先核对结果，再发送新请求，以免重复执行。
++ui_retry_check_result=工具执行结果未知。请先核对实际状态，再发送新请求。
+ ui_model_stream_interrupted=模型连接已中断
+ ui_composer_context = "模型上下文"

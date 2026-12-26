@@ -350,10 +350,12 @@ void RetryInputTest(const char* path, bool reopen) {
 
 void RecoveryTest(std::string_view mode, const char* path) {
   auto script = std::make_shared<test::Script>();
-  script->fail = mode == "partial";
+  script->malformed = mode == "malformed";
+  script->fail = mode == "partial" || script->malformed;
   script->rejection = mode == "limited" ? kit::ErrorCode::RateLimited : kit::ErrorCode::DeadlineExceeded;
   script->reject_first = script->fail ? 0 : mode == "limited" ? 3 : 1;
-  const char* advice = script->fail ? "回复已中断，请核对已收到的内容后再决定是否重试。"
+  const char* advice = script->malformed ? "模型返回的流式响应无法解析。"
+                       : script->fail ? "回复已中断，请核对已收到的内容后再决定是否重试。"
                        : mode == "limited" ? "已触发限流，请稍后再点击重试。"
                                            : "连接超时，请检查接口地址和网络。";
   Fixture f(false, script, path);
@@ -370,12 +372,13 @@ void RecoveryTest(std::string_view mode, const char* path) {
         "unexpected replay before manual retry");
   Check(f.ui.Find(UiSelector::Text("First chunk")).Exists() == script->fail, "partial response lost");
   script->fail = false;
+  script->malformed = false;
   retry.Tap();
   f.Wait([&] { return f.ui.Find(UiSelector::Text("First chunk and last")).Exists() && !retry.Exists(); });
   auto after = chat->Snapshot();
   Check(after->runs.size() == 2 && after->runs.back().retry_of == before->runs.front().id &&
         script->turns == attempts + 1 && !f.ui.Find(UiSelector::Text(advice)).Exists(), "incorrect retry");
-  if (mode != "partial") {
+  if (mode != "partial" && mode != "malformed") {
     auto prompt = f.ui.Find(UiSelector::Key(f.state->active->value)).Find(UiSelector::Text("recover"));
     Check(prompt.Count() == 1, "duplicated user message");
   }
@@ -1158,7 +1161,8 @@ int main(int argc, char** argv) {
     else if (name == "sidebar-swipe") SidebarSwipeTest();
     else if (argc == 3 && (name == "configure" || name == "configured")) ModelTest(name, argv[2]);
     else if (argc == 3 && (name == "side-chat" || name == "after-side-chat")) SideChatTest(name, argv[2]);
-    else if (argc == 3 && (name == "limited" || name == "timeout" || name == "partial")) RecoveryTest(name, argv[2]);
+    else if (argc == 3 && (name == "limited" || name == "timeout" || name == "partial" || name == "malformed"))
+      RecoveryTest(name, argv[2]);
     else if (argc == 3 && (name == "retry-input" || name == "retried")) RetryInputTest(argv[2], name == "retried");
     else if (argc == 3 && (name == "archive" || name == "unarchive" || name == "deleted")) MetadataTest(name, argv[2]);
     else if (argc == 3) PersistenceTest(name, argv[2]);

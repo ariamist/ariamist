@@ -36,8 +36,8 @@ const features = [
     Icon: ShieldCheck,
     title: zh ? '受审批的工作区工具' : 'Approval-gated workspace tools',
     text: zh
-      ? '按目录、会话和模型版本分别授权。模型可读取文本、搜索字面量，并请求多段替换、create_file、mkdir、wc_lines 或 shell 命令；修改与命令逐次预览批准，拒绝不产生副作用。命令输出限 128 KiB，超时或取消终止进程组，本地保存执行回执。'
-      : 'Grant folder access per chat and model revision. Agents read text and search literals, and request multi-hunk edits, create_file, mkdir, wc_lines or shell commands. Every change and command is previewed and approved individually; denials cause no side effects. Shell output is capped at 128 KiB, process groups are killed on timeout or cancel, and receipts stay local.',
+      ? '按目录、会话和模型版本分别授权。模型通过 read、search 查看代码，通过 create、edit 新建或编辑文件，通过 shell 运行命令。默认逐次预览并审批修改和命令，拒绝后不会执行。命令输出限 128 KiB，超时或取消终止进程组，本地保存执行回执。'
+      : 'Grant folder access per chat and model revision. Agents inspect code with read and search, change files with create and edit, and run commands with shell. By default, you review each change and command before it runs. Denied actions never run. Shell output is capped at 128 KiB, process groups are killed on timeout or cancel, and receipts stay local.',
   },
   {
     Icon: FileDiff,

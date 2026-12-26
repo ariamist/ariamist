@@ -5,6 +5,40 @@
 namespace ariamist {
 namespace kit = huxerui::agentkit;
 namespace {
+// AgentKit checkpoints and pending approvals bind the original IDs. Only the
+// provider-facing names and activity labels change, including replayed calls.
+constexpr std::pair<std::string_view, std::string_view> tool_names[] = {
+    {"read_file", "read"}, {"search_files", "search"}, {"create_file", "create"}, {"edit_file", "edit"},
+};
+
+std::string ShortName(const std::string& id) {
+  for (auto [stored, name] : tool_names) if (id == stored) return std::string(name);
+  return id;
+}
+
+class ToolNameStream final : public kit::ModelTurnStream {
+public:
+  explicit ToolNameStream(std::unique_ptr<kit::ModelTurnStream> stream) : stream_(std::move(stream)) {}
+
+  kit::Async<std::optional<kit::ModelEvent>> ReadAsync() override {
+    auto event = co_await stream_->ReadAsync();
+    if (!event.Succeeded() || !event.Value()) co_return event;
+    if (auto* call = std::get_if<kit::ModelToolStarted>(&*event.Value())) {
+      for (auto [stored, name] : tool_names) {
+        if (call->name != name) continue;
+        call->name = stored;
+        break;
+      }
+    }
+    co_return event;
+  }
+
+  kit::Async<kit::ModelStopOutcome> StopAsync() override { return stream_->StopAsync(); }
+
+private:
+  std::unique_ptr<kit::ModelTurnStream> stream_;
+};
+
 class ScopedProvider final : public kit::ModelProvider {
 public:
   std::shared_ptr<kit::ModelProvider> provider;
@@ -15,9 +49,27 @@ public:
     if (!(co_await inject(request)) || request.stop.stop_requested())
       co_return kit::AgentResult<std::unique_ptr<kit::ModelTurnStream>>::Failure(
           {kit::ErrorCode::Conflict, "Workspace rules unavailable. Check the rule preview."});
-    co_return co_await provider->StartTurnAsync(std::move(request));
+    bool renamed = false;
+    for (auto& spec : request.tools) {
+      if (spec.tool.catalog) continue;
+      auto name = ShortName(spec.name);
+      if (name == spec.name) continue;
+      spec.name = std::move(name);
+      renamed = true;
+    }
+    for (auto& item : request.items) {
+      if (auto* call = std::get_if<kit::ModelToolCall>(&item)) call->name = ShortName(call->name);
+    }
+    auto result = co_await provider->StartTurnAsync(std::move(request));
+    if (renamed && result.Succeeded() && result.Value())
+      result.Value() = std::make_unique<ToolNameStream>(std::move(result.Value()));
+    co_return result;
   }
 };
+}
+
+std::string WorkspaceAccess::ToolName(const kit::ToolRef& tool) {
+  return tool.catalog ? tool.id.value : ShortName(tool.id.value);
 }
 
 kit::ModelRegistration WorkspaceAccess::WithRules(kit::ModelRegistration model) {
