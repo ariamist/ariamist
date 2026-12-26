@@ -21,15 +21,23 @@
    /// Repeated calls and calls after service disconnection are harmless on the owning application thread.
 --- a/src/application/system_tray_internal.h
 +++ b/src/application/system_tray_internal.h
-@@ -10,6 +10,7 @@
+@@ -10,6 +10,15 @@
  
  #include <huxerui/app.h>
  #include <huxerui/state.h>
++#ifdef _WIN32
++// rpcndr.h defines small as char, which collides with ShapeScheme and SpacingScheme.
++#pragma push_macro("small")
++#undef small
++#endif
 +#include <huxerui/theme.h>
++#ifdef _WIN32
++#pragma pop_macro("small")
++#endif
  
  #include "resources/resource_internal.h"
  
-@@ -26,10 +27,16 @@
+@@ -26,10 +35,16 @@
    std::optional<Color> icon_tint;
  };
  
@@ -46,7 +54,7 @@
    std::uint64_t generation = 0;
  };
  
-@@ -68,7 +75,7 @@
+@@ -68,7 +83,7 @@
  
    bool IsAvailable();
  
@@ -55,7 +63,7 @@
  
    void Hide();
  
-@@ -84,6 +91,7 @@
+@@ -84,6 +99,7 @@
    struct DesiredPresentation {
      ImageVariant icon;
      SystemTrayOptions options;
