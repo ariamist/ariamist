@@ -47,7 +47,8 @@ struct Fixture {
   Application app;
   UiTest ui;
 
-  explicit Fixture(bool fail_once = false, std::shared_ptr<test::Script> script = {}, const char* database = nullptr)
+  explicit Fixture(bool fail_once = false, std::shared_ptr<test::Script> script = {}, const char* database = nullptr,
+                   Size viewport = {1080, 760})
       : app(App, {.application_hooks = {[this, fail_once, script, database](ApplicationContext& context) {
           tasks = UseApplicationTaskScope();
           ariamist::HostOptions host;
@@ -73,7 +74,7 @@ struct Fixture {
           state = std::make_shared<ariamist::AgentAppState>(UseApplicationTaskScope(), std::move(host));
           context.Provide(state);
         }, ariamist::InstallShell}}),
-        ui(app, {.viewport = {1080, 760}, .resource_provider = std::make_shared<TestResources>()}) {
+        ui(app, {.viewport = viewport, .resource_provider = std::make_shared<TestResources>()}) {
     ui.UpdateWindowLifecycleState(WindowLifecycleState::Active);
     ui.Pump();
   }
@@ -405,6 +406,41 @@ void SwitchTest() {
   editor.Tap();
   f.ui.PressKey(Key::Enter);
   f.Wait([&] { return f.ui.Find(UiSelector::Key(second.value)).Find(UiSelector::Text("private draft")).Exists(); });
+  f.Close();
+}
+
+void SidebarSwipeTest() {
+  Fixture f(false, {}, nullptr, {390, 844});
+  auto key = [&f](const std::string& id) { return f.ui.Find(UiSelector::Key(id)); };
+  auto chat = key("composer");
+  auto left = key("sidebar-settings");
+  auto right = key("right-header-divider");
+  auto wait_chat = [&] { f.Wait([&] { return chat.Exists() && !left.Exists() && !right.Exists(); }); };
+  wait_chat();
+  chat.Tap();
+  chat.ReplaceText("unsent draft");
+  f.ui.Drag({170, 320}, {310, 320});
+  f.ui.Drag({15, 320}, {20, 120});
+  f.ui.Drag({15, 320}, {44, 320});
+  f.ui.Pump();
+  Check(chat.Exists(), "non-edge, vertical or short swipe opened a pane");
+  f.ui.Drag({15, 320}, {180, 330});
+  f.Wait([&] { return left.Exists() && !right.Exists(); });
+  f.ui.Pump(std::chrono::milliseconds(300));
+  f.ui.Drag({380, 320}, {210, 320});
+  wait_chat();
+  f.ui.Drag({375, 320}, {180, 320});
+  f.Wait([&] { return right.Exists() && !left.Exists(); });
+  f.ui.Pump(std::chrono::milliseconds(300));
+  f.ui.Drag({15, 320}, {200, 320});
+  wait_chat();
+  Check(chat.One().value == "unsent draft", "sidebar switch discarded draft");
+  key("toggle-right-sidebar").Tap();
+  f.Wait([&] { return right.Exists(); });
+  key("toggle-sidebar").Tap();
+  f.Wait([&] { return left.Exists() && !right.Exists(); });
+  key("toggle-sidebar").Tap();
+  wait_chat();
   f.Close();
 }
 
@@ -1080,6 +1116,7 @@ int main(int argc, char** argv) {
     else if (argc == 3 && name == "subagent-history") SubagentHistoryTest(argv[2]);
     else if (argc == 3 && (name == "locale" || name == "localized")) LocaleTest(name, argv[2]);
     else if (name == "pagination") PaginationTest();
+    else if (name == "sidebar-swipe") SidebarSwipeTest();
     else if (argc == 3 && (name == "configure" || name == "configured")) ModelTest(name, argv[2]);
     else if (argc == 3 && (name == "side-chat" || name == "after-side-chat")) SideChatTest(name, argv[2]);
     else if (argc == 3 && (name == "limited" || name == "timeout" || name == "partial")) RecoveryTest(name, argv[2]);

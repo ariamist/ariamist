@@ -271,7 +271,8 @@ View TerminalPanel() {
 
   Lifecycle([tasks, holder, root, connection] {
     auto current = std::make_shared<TerminalState>();
-    holder = current;
+    // Publish the new pointer only when the session or its error is ready.
+    holder = nullptr;
     auto worker = tasks.Launch([current, holder, root, connection]() -> Task<void> {
 #if ARIAMIST_DESKTOP
       terminal::TerminalShellOptions shell;
@@ -302,6 +303,7 @@ View TerminalPanel() {
       if (opened.Succeeded()) current->session = std::move(opened).Value();
       else current->error = opened.Error().message;
       holder = current;
+      co_return;
     });
     return std::function<void()>{[tasks, worker, current] {
       worker.Cancel();
@@ -358,7 +360,7 @@ View TerminalPanel() {
 
   const auto current = holder.Get();
   View body;
-  if (!current) {
+  if (!current || (!current->session && current->error.empty())) {
     body = Column {
       Row {
         ProgressCircle().With(Frame{.width = 14.0F, .height = 14.0F}),
@@ -369,13 +371,6 @@ View TerminalPanel() {
     body = Column {
       StatusBanner(BannerTone::Error, StringVariant(current->error)),
     }.With(Padding(12.0F), CrossAlign(CrossAxisAlignment::Stretch), Grow());
-  } else if (!current->session) {
-    body = Column {
-      Row {
-        ProgressCircle().With(Frame{.width = 14.0F, .height = 14.0F}),
-        Text(app::strings::starting, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
-      }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
-    }.With(MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center), Padding(16.0F), Grow());
   } else {
     auto session = *current->session;
     body = Column {

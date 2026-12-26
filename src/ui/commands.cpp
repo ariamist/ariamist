@@ -89,7 +89,7 @@ void RunCommand(const std::shared_ptr<AgentAppState>& state, const std::shared_p
       break;
     case CommandAction::Settings:
       clear_draft();
-      workspace->compact_list = false;
+      workspace->compact_pane = CompactPane::Chat;
       workspace->show_settings = true;
       break;
     case CommandAction::Compact:

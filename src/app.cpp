@@ -1,5 +1,6 @@
 #include <app_resources.h>
 #include <algorithm>
+#include <cmath>
 #include "ui/design.h"
 #include "ui/shell.h"
 #include "ui/workspace.h"
@@ -21,6 +22,52 @@ using namespace huxerui;
 namespace kit = huxerui::agentkit;
 
 namespace {
+
+using ariamist::CompactPane;
+
+struct EdgeSwipe {
+  std::int64_t pointer;
+  Point origin;
+  float direction;
+  CompactPane target;
+};
+
+[[huxerui::composable]]
+View SwipeablePane(View content, State<CompactPane> pane) {
+  const auto window = UseWindow();
+  const auto swipe = UseState(std::optional<EdgeSwipe>{});
+  return View(content).On<ViewEvents::PointerIntercept>([window, swipe, pane](const PointerEvent& event) {
+    using enum PointerEventType;
+    if (event.type == Down) {
+      if (swipe.Get() || (event.device_kind == PointerDeviceKind::Mouse &&
+                          event.changed_button != PointerButton::Primary)) return false;
+      const auto width = window.ClientSize().width;
+      const bool left = event.position.x <= 36.0F;
+      const bool right = event.position.x >= width - 36.0F;
+      const auto current = pane.Get();
+      if (width <= 0 || (!left && !right) || (left && current == CompactPane::Sessions) ||
+          (right && current == CompactPane::Tools)) return false;
+      const auto target = current != CompactPane::Chat ? CompactPane::Chat :
+                          left ? CompactPane::Sessions : CompactPane::Tools;
+      swipe = EdgeSwipe{event.pointer_id, event.position, left ? 1.0F : -1.0F, target};
+      return false;
+    }
+    const auto pending = swipe.Get();
+    if (!pending || pending->pointer != event.pointer_id) return false;
+    const auto travel = pending->direction * (event.position.x - pending->origin.x);
+    const auto vertical = std::abs(event.position.y - pending->origin.y);
+    // Leave vertical scrolling and short taps to the control under the pointer.
+    if (event.type == Cancel || travel < -8.0F || (vertical > 10.0F && travel < 1.5F * vertical)) {
+      swipe = std::nullopt;
+      return false;
+    }
+    if (event.type == Up) {
+      swipe = std::nullopt;
+      if (travel >= 52.0F) pane = pending->target;
+    }
+    return travel >= 12.0F;
+  });
+}
 
 [[huxerui::composable]]
 View AnimatedPane(View child, float slide_from, bool fade) {
@@ -54,7 +101,7 @@ View AgentWorkspace() {
   Lifecycle([state] { state->AutoGrantFolder(); },
             state->phase.Get(), state->busy.Get(), state->active.Get(),
             folder_key, model_key, folder_granted, folder_supported);
-  const bool compact = UseViewportClass() == ViewportClass::Compact;
+  const bool compact = ariamist::UseCompactWorkspace();
   const Phase phase = state->phase;
   const auto& theme = UseTheme();
   View body = Column {
@@ -199,9 +246,11 @@ View AgentWorkspace() {
   }
 
   const bool show_settings = phase == Phase::Ready && workspace->show_settings.Get();
-  const bool show_right = phase == Phase::Ready && !show_settings && workspace->show_right_sidebar.Get();
+  const auto pane = workspace->compact_pane.Get();
+  const bool show_right = phase == Phase::Ready && !show_settings &&
+      (compact ? pane == CompactPane::Tools : workspace->show_right_sidebar.Get());
   const bool show_sidebar = phase == Phase::Ready &&
-      (compact ? workspace->compact_list.Get() : state->Preference("sidebar") != "hidden");
+      (compact ? pane == CompactPane::Sessions : state->Preference("sidebar") != "hidden");
   std::vector<View> banners;
   if (!show_settings && phase == Phase::Ready && state->error->has_value()) {
     banners.push_back(ariamist::StatusBanner(
@@ -266,10 +315,9 @@ View AgentWorkspace() {
   if (compact && show_settings) {
     content = std::move(main_pane);
   } else if (compact && show_sidebar) {
-    content = Column { ariamist::Sidebar().With(Grow(1.0F)) }
-        .With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface_container_low));
+    content = AnimatedPane(ariamist::Sidebar(), -32.0F, true).Key("compact-sessions");
   } else if (compact && show_right) {
-    content = ariamist::RightSidebar().With(ClipChildren(), Grow(1.0F));
+    content = AnimatedPane(ariamist::RightSidebar().With(ClipChildren()), 32.0F, true).Key("compact-tools");
   } else if (compact) {
     content = std::move(main_pane);
   } else {
@@ -346,6 +394,8 @@ View AgentWorkspace() {
       );
     }
   }
+  if (compact && !show_settings && phase == Phase::Ready)
+    content = SwipeablePane(std::move(content), workspace->compact_pane);
   return Column {
     ariamist::WorkspaceTitleBar(),
     std::move(content).With(Grow(1.0F)),

@@ -64,6 +64,17 @@ struct RightTab {
 };
 
 enum class SidebarSort { Tree, Recent, Title };
+enum class CompactPane { Chat, Sessions, Tools };
+
+inline bool UseCompactWorkspace() {
+  const auto size = huxerui::UseViewportClass();
+#if !ARIAMIST_DESKTOP && !defined(__EMSCRIPTEN__)
+  // A phone in landscape can be wider than the compact breakpoint.
+  return size != huxerui::ViewportClass::Expanded;
+#else
+  return size == huxerui::ViewportClass::Compact;
+#endif
+}
 
 struct NavEntry {
   bool settings = false;
@@ -73,7 +84,7 @@ struct NavEntry {
 };
 
 struct Workspace {
-  huxerui::State<bool> compact_list{false};
+  huxerui::State<CompactPane> compact_pane{CompactPane::Chat};
   huxerui::State<bool> show_settings{false};
   huxerui::State<bool> show_right_sidebar{false};
   huxerui::State<int> settings_section{0};

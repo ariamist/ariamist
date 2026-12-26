@@ -187,11 +187,13 @@ View WorkspaceTitleBar() {
     return state->RequestClose([window] { window.Close(); });
   });
 #endif
-  const bool compact = UseViewportClass() == ViewportClass::Compact;
-  const bool shown = compact ? workspace->compact_list.Get() : state->Preference("sidebar") != "hidden";
+  const bool compact = UseCompactWorkspace();
+  const bool shown = compact ? workspace->compact_pane.Get() == CompactPane::Sessions
+                             : state->Preference("sidebar") != "hidden";
   const bool ready_now = state->phase.Get() == Phase::Ready;
   const bool show_settings = ready_now && workspace->show_settings.Get();
-  const bool show_right = ready_now && !show_settings && workspace->show_right_sidebar.Get();
+  const bool show_right = ready_now && !show_settings &&
+      (compact ? workspace->compact_pane.Get() == CompactPane::Tools : workspace->show_right_sidebar.Get());
   const auto active_id = state->active.Get();
   const int active_section = workspace->settings_section.Get();
   auto dialogs = UseDialog();
@@ -228,7 +230,7 @@ View WorkspaceTitleBar() {
   const bool can_forward = ready_now && !nav_history.empty() && nav_index + 1 < nav_history.size();
   auto navigate = [state, workspace](const NavEntry& target) {
     workspace->nav_stepping = true;
-    workspace->compact_list = false;
+    workspace->compact_pane = CompactPane::Chat;
     if (target.settings) {
       workspace->show_right_sidebar = false;
       workspace->settings_section = target.settings_section;
@@ -245,9 +247,9 @@ View WorkspaceTitleBar() {
     BrandMark(),
     ActionIcon(app::images::ic_sidebar, app::strings::sidebar, [state, workspace, compact, shown] {
       const bool next = !shown;
-      if (compact) workspace->compact_list = next;
+      if (compact) workspace->compact_pane = next ? CompactPane::Sessions : CompactPane::Chat;
       else state->SetPreference("sidebar", next ? "visible" : "hidden");
-    }, shown, true, "toggle-sidebar", 28.0F),
+    }, shown, !compact || (ready_now && !show_settings), "toggle-sidebar", compact ? 36.0F : 28.0F),
     ActionIcon(app::images::ic_arrow_left, app::strings::nav_back, [workspace, nav_history, nav_index, navigate] {
       if (nav_index == 0 || nav_index >= nav_history.size()) return;
       const auto next = nav_index - 1;
@@ -270,11 +272,10 @@ View WorkspaceTitleBar() {
   );
   std::vector<View> trailing;
   if (ready_now && !show_settings) {
-    trailing.push_back(ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [workspace, compact] {
-      const bool next = !workspace->show_right_sidebar.Get();
-      workspace->show_right_sidebar = next;
-      if (compact && next) workspace->compact_list = false;
-    }, show_right, true, "toggle-right-sidebar", 28.0F));
+    trailing.push_back(ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [workspace, compact, show_right] {
+      if (compact) workspace->compact_pane = show_right ? CompactPane::Chat : CompactPane::Tools;
+      else workspace->show_right_sidebar = !show_right;
+    }, show_right, true, "toggle-right-sidebar", compact ? 36.0F : 28.0F));
   }
 #if ARIAMIST_DESKTOP && !defined(__APPLE__)
   const bool maximized = window.IsMaximized();
@@ -310,7 +311,7 @@ View WorkspaceTitleBar() {
 View MainTitleHeader() {
   const auto state = UseService<AgentAppState>();
   const auto& theme = UseTheme();
-  const bool compact = UseViewportClass() == ViewportClass::Compact;
+  const bool compact = UseCompactWorkspace();
   const auto placeholder = UseString(app::strings::new_conversation);
   std::string title = "Ariamist";
   std::string project_path;

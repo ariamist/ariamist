@@ -192,7 +192,7 @@ View PresetsDialog(DialogContext dialog) {
     auto id = p.Ref().id;
     auto start = [=](bool in_folder) {
       host->StartPreset(id, in_folder);
-      workspace->compact_list = false;
+      workspace->compact_pane = CompactPane::Chat;
       workspace->show_settings = false;
       dialog.Dismiss();
     };

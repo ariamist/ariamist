@@ -346,7 +346,7 @@ if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     add_dependencies(ariamist_tests ariamist_huxerui_resources)
     target_compile_definitions(ariamist_tests PRIVATE
             ARIAMIST_RESOURCES="$<TARGET_PROPERTY:ariamist,HUXERUI_RESOURCE_PACKAGE>")
-    foreach (scenario IN ITEMS echo retry stream cancel compact-stop commands failure shutdown capabilities switch pagination delete-dialog)
+    foreach (scenario IN ITEMS echo retry stream cancel compact-stop commands failure shutdown capabilities switch pagination delete-dialog sidebar-swipe)
         add_test(NAME ariamist.${scenario} COMMAND ariamist_tests ${scenario})
         set_tests_properties(ariamist.${scenario} PROPERTIES TIMEOUT 30
                 ENVIRONMENT "ARIAMIST_API_KEY=;ARIAMIST_MODEL=;ARIAMIST_BASE_URL=")

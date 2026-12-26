@@ -827,7 +827,7 @@ View SettingsPage() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto dialogs = UseDialog();
-  const bool compact = UseViewportClass() == ViewportClass::Compact;
+  const bool compact = UseCompactWorkspace();
   const auto& theme = UseTheme();
   const int section = workspace->settings_section.Get();
   auto edit = [dialogs, state](ModelVersion model) {

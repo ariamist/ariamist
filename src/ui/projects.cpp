@@ -279,7 +279,7 @@ View ProjectActions(std::string id) {
   auto tasks = UseTaskScope();
   auto picker = UseService<FilePicker>();
   const auto& theme = UseTheme();
-  const float btn_size = 22.0F;
+  const float btn_size = UseCompactWorkspace() ? 40.0F : 22.0F;
   return Row {
     Icon(app::images::ic_more, 14.0F, theme.colors.on_surface_variant),
   }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
@@ -307,7 +307,7 @@ View ProjectActions(std::string id) {
     } else {
       items.emplace_back(MenuItem(app::strings::new_chat, [=] {
         workspace->show_settings = false;
-        workspace->compact_list = false;
+        workspace->compact_pane = CompactPane::Chat;
         host->NewProjectChat(id);
       }));
       if (host->CanOpenFolder()) {

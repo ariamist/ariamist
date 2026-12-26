@@ -20,6 +20,8 @@ On Linux, `ariamist_tests live-probe` runs the same short Chat Completions conne
 
 ## Sessions and settings
 
+On narrow screens and phones, swipe inward from the left edge for conversations or the right edge for tools. Swipe inward from the opposite edge to return to the chat. The title-bar buttons also switch panels. Your draft stays in the chat. The settings page uses its own back button.
+
 Use **Sidebar** to show or hide the chat list. Select a chat to switch. The row menu provides rename, archive, unarchive and delete actions. Deletion requires confirmation. Drafts stay in memory while you switch between chats.
 
 In a native build, select text in a message and choose **Quote** or **Side chat**. Side chats use a separate assistant without tools and follow the session model. Their messages stay out of the sidebar and disappear on restart. AgentKit registers assistants at startup, so text selection actions for a newly added model require one restart. Normal chat works immediately. The **Details** panel on the right hosts **Side chat**, **Context**, **Terminal**, **Browser** and **Files** as tabs. Choose **New tab** to add any of these types; each tab keeps its own state while open, and **×** closes it. **Terminal** opens a local shell where desktop shells are available. **Browser** uses the platform web engine with back, forward, reload and an address field. **Files** browses the session's granted folder and previews UTF-8 text in a read-only code editor or renders Markdown; it needs read access to the folder.
