@@ -193,6 +193,7 @@ View PresetsDialog(DialogContext dialog) {
     auto start = [=](bool in_folder) {
       host->StartPreset(id, in_folder);
       workspace->compact_list = false;
+      workspace->show_settings = false;
       dialog.Dismiss();
     };
     const bool ready = host->CanStartPreset(p);

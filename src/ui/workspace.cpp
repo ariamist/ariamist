@@ -626,13 +626,51 @@ View BranchRow(Branch branch, State<Pages> pages) {
       if (!item.chat && dest && dest->group && tree.Move(item.id, id)) host->SaveProjects(std::move(tree));
     }).Key("branch-" + id);
 }
+
+// Paint on the list itself so the fade never intercepts a click or a scroll.
+struct SidebarFade {
+  class Extension;
+  ScrollController scroll;
+  Color surface;
+};
+
+class SidebarFade::Extension final : public NodeExtension {
+public:
+  Extension(ViewNode&, const SidebarFade& value) : value_(value) {}
+
+  void Update(ViewNode&, const SidebarFade& value) {
+    if (value_.surface != value.surface) InvalidatePaint();
+    value_ = value;
+  }
+
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+    const auto metrics = value_.scroll.Metrics();
+    const auto height = std::min({20.0F, node.Bounds().height, metrics.maximum_offset - metrics.offset});
+    if (height == height_) return PaintInvalidation::None;
+    height_ = height;
+    return PaintInvalidation::Foreground;
+  }
+
+  void PaintAboveContent(const ViewNode& node, PaintContext& paint) const override {
+    if (height_ <= 0.0F) return;
+    const auto bounds = node.Bounds();
+    const auto color = value_.surface;
+    paint.DrawRect({0.0F, bounds.height - height_, bounds.width, height_}, LinearGradient{
+        .start = {0.0F, 0.0F}, .end = {0.0F, 1.0F},
+        .stops = {{0.0F, WithAlpha(color, 0.0F)}, {0.5F, WithAlpha(color, 0.32F)}, {1.0F, color}}});
+  }
+
+private:
+  SidebarFade value_;
+  float height_ = 0.0F;
+};
 } // namespace
 
 [[huxerui::composable]]
 View Sidebar() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
-  auto dialog = UseDialog();
+  auto scroll = UseScrollController();
   auto pages = UseState(Pages{});
   const auto& theme = UseTheme();
   const auto& tree = state->Projects();
@@ -648,7 +686,6 @@ View Sidebar() {
   };
   auto visible = Branches(tree, state->sessions.Get(), archive, pages.Get(), {},
                           sort, workspace->projects_section_collapsed.Get(), labels);
-  const bool show_settings = workspace->show_settings.Get();
   View filter_header;
   if (sort != SidebarSort::Tree) {
     const auto mode_label = sort == SidebarSort::Recent ? app::strings::sidebar_sort_recent : app::strings::sidebar_sort_title;
@@ -666,7 +703,8 @@ View Sidebar() {
   return Column {
     std::move(filter_header),
     VirtualList(visible, [pages](const Branch& branch) { return BranchRow(branch, pages); })
-        .With(Grow(), ScrollBar(), Spacing(2.0F)),
+        .Controller(scroll)
+        .With(Grow(), SidebarFade{scroll, theme.colors.surface_container_low}, ScrollBar(), Spacing(2.0F)),
     state->has_more ? SecondaryButton(app::strings::load_more, [state, projects, pages] {
       if (projects) state->LoadDirectory();
       else {
@@ -676,16 +714,11 @@ View Sidebar() {
         state->LoadMore();
       }
     }) : View{},
-    Divider(),
-    Column {
-      !state->Models().empty() ? NavRow(app::images::ic_agents, app::strings::presets,
-          [dialog] { dialog.Show(PresetsDialog); }, true, "agents") : View{},
-      NavRow(app::images::ic_settings, app::strings::settings, [workspace] {
-        workspace->compact_list = false;
-        workspace->show_right_sidebar = false;
-        workspace->show_settings = !workspace->show_settings.Get();
-      }, true, {}, show_settings),
-    }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    NavRow(app::images::ic_settings, app::strings::settings, [workspace] {
+      workspace->compact_list = false;
+      workspace->show_right_sidebar = false;
+      workspace->show_settings = true;
+    }, true, "sidebar-settings"),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Spacing(8.0F),
          Padding(EdgeInsets::Symmetric(8.0F, 8.0F)));
 }

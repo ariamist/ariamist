@@ -38,6 +38,7 @@
 - `main` 顶部标题栏（聊天页 `MainTitleHeader()`）与右侧栏顶部标签栏（`RightSidebarHeader()`）必须共用常量 `ariamist::kHeaderHeight`（`44.0F`，定义于 [design.h](../src/ui/design.h)），并使用固定 `Frame{.height = kHeaderHeight}` 而非 `min_height`，避免不同字体行高（尤其 CJK）或标签高度导致横线错位。
 - 设置页（`SettingsPage()`）顶部标题栏同样沿用 `kHeaderHeight`，但不显示标题下方横线；左侧 `SettingsNav()` 的“返回对话”下方也不加横线。
 - `main` 与右侧栏顶部栏均从大卡片内 `y = 0` 处开始，垂直内边距为 `0.0F`，子元素通过 `CrossAlign(CrossAxisAlignment::Center)` 垂直居中，使 `main-header-divider` 与 `right-header-divider` 严格对齐在同一水平线上。
+- 聊天页左侧栏底部只保留「设置」，上方不加分隔线。列表下方还有内容时，底部最多 20px 渐隐至侧栏背景，滚动到底时完整显示末行。角色管理入口位于「设置 → 模型 → 角色预设」。
 - 左侧栏位于大卡片外部，是独立的多行导航区（筛选切换 + 搜索 + 列表 + 底部入口），不要求与 `main` 顶部横线对齐。
 
 ## 裁剪与原生视图边界

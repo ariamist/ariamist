@@ -584,6 +584,7 @@ void SubagentHistoryTest(const char* path) {
   auto add = f.ui.Find(UiSelector::Key("composer-add"));
   auto activity = f.ui.Find(UiSelector::Text("Agent activity"));
   f.Wait([&] { return add.Exists() && !f.state->busy; });
+  Check(!f.ui.Find(UiSelector::Key("agents")).Exists(), "Unexpected sidebar preset button");
   add.Tap();
   f.Wait([&] { return activity.Exists(); });
   f.ui.Pump(std::chrono::milliseconds(400));
@@ -592,6 +593,19 @@ void SubagentHistoryTest(const char* path) {
     return f.ui.Find(UiSelector::Text("Review sample")).Exists() &&
            f.ui.Find(UiSelector::Text("Review sample complete")).Exists();
   });
+  f.ui.Pump(std::chrono::milliseconds(400));
+  f.ui.Find(UiSelector::Text("Done")).Tap();
+  auto settings = f.ui.Find(UiSelector::Key("sidebar-settings"));
+  f.Wait([&] { return settings.Exists() && !activity.Exists(); });
+  f.ui.Pump(std::chrono::milliseconds(400));
+  settings.Tap();
+  auto models = f.ui.Find(UiSelector::Key("settings-nav-models"));
+  f.Wait([&] { return models.Exists(); });
+  models.Tap();
+  auto presets = f.ui.Find(UiSelector::Key("settings-presets"));
+  f.Wait([&] { return presets.Exists() && presets.One().in_viewport; });
+  presets.Tap();
+  f.Wait([&] { return f.ui.Find(UiSelector::Key("preset-add")).Exists(); });
   f.Close();
 }
 

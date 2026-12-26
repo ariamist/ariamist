@@ -570,6 +570,7 @@ View GeneralSection(bool show_header = true) {
 [[huxerui::composable]]
 View ModelsSection(bool show_header = true) {
   auto state = UseService<AgentAppState>();
+  auto dialogs = UseDialog();
   auto echo = UseString(app::strings::local_echo);
   std::vector<View> rows;
   for (const auto& model : state->Models(true)) rows.push_back(ModelRow(model).Key(model.ref.id.value));
@@ -580,6 +581,8 @@ View ModelsSection(bool show_header = true) {
       Text(state->next->model && state->next->model->id.value == "ariamist.echo" ?
            echo : state->model_label.Get(), TextRole::Label),
     }) : SectionCard(std::move(rows), 10.0F, 6.0F),
+    !state->Models().empty() ? NavRow(app::images::ic_agents, app::strings::presets,
+        [dialogs] { dialogs.Show(PresetsDialog); }, true, "settings-presets") : View{},
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
