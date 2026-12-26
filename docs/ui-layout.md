@@ -59,7 +59,8 @@ Ink 和 Modern 通过 [AriamistTheme](../src/ui/design.cpp) 使用相同的工�
 ## 裁剪与原生视图边界
 
 - 主大卡片外层**不加**圆角 `ClipChildren()`，避免右侧栏内的 `WebView`、`Terminal` 等 `PlatformView` 在圆角路径裁剪下抛异常。
-- 桌面端右侧栏将 `RightSidebarHeader()` 放在顶部 `y = 0` 处（不含 `PlatformView`），仅对下方 `RightSidebarBody()` 施加右侧与底部 `right_inset`（`radius * 0.3`）并做矩形 `ClipChildren()`，既保证顶部横线精确对齐，也避免原生视图越出右下圆角。
+- 右侧标签页只有上方两个圆角，选中和悬浮使用相同轮廓。平直的下沿贴齐标题栏底部分隔线。单栏下使用 `kCompactHeaderHeight`，两侧按钮保持居中。
+- 桌面端右侧栏将 `RightSidebarHeader()` 放在顶部 `y = 0` 处。下方 `RightSidebarBody()` 做矩形 `ClipChildren()`，右侧与底部留出 `right_inset`（`radius * 0.3`）保护原生视图。旁聊和主聊共用 `kChatContentWidth` 和输入框底部留白，旁聊不额外叠加右栏底部内边距。
 
 ## 窄屏与手机
 

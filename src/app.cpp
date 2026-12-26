@@ -314,7 +314,7 @@ View AgentWorkspace() {
           }.With(CrossAlign(CrossAxisAlignment::Stretch)),
           ProvideEnvironment(
               kit::AgentChatLayoutStyle{
-                  .content_width = 840.0F,
+                  .content_width = ariamist::kChatContentWidth,
                   .chat_bubbles = false,
                   .show_run_activity = true,
                   .default_queue = state->Preference("send_mode") == "queue",
@@ -351,15 +351,18 @@ View AgentWorkspace() {
     const float right_width = std::clamp(workspace->right_sidebar_width.Get(), 220.0F, 580.0F);
     View right_pane;
     if (right_shown) {
-      // Keep the header flush at y=0 so its divider aligns with main's header divider;
-      // only inset and rectangularly clip the body containing PlatformViews.
+      // Chat already insets its composer. Other tabs need the bottom inset for native views.
+      const auto active = workspace->active_right_tab.Get();
+      const bool side_chat = std::ranges::any_of(workspace->right_tabs.Get(), [active](const auto& tab) {
+        return tab.id == active && tab.kind == ariamist::RightTabKind::SideChat;
+      });
       right_pane = Column {
         AnimatedPane(ariamist::RightSidebarHeader(), 18.0F, true),
         Divider().Key("right-header-divider"),
         AnimatedPane(
             Column { ariamist::RightSidebarBody().With(ClipChildren(), Grow(1.0F)) }.With(
                 Grow(1.0F),
-                Padding(EdgeInsets{.right = right_inset, .bottom = right_inset}),
+                Padding(EdgeInsets{.right = right_inset, .bottom = side_chat ? 0.0F : right_inset}),
                 CrossAlign(CrossAxisAlignment::Stretch)
             ),
             18.0F,

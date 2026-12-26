@@ -14,6 +14,8 @@ enum class BannerTone { Info, Warning, Error, Success };
 enum class BadgeTone { Neutral, Accent, Success, Warning, Danger };
 
 inline constexpr float kHeaderHeight = 44.0F;
+inline constexpr float kCompactHeaderHeight = kHeaderHeight + 8.0F;
+inline constexpr float kChatContentWidth = 840.0F;
 
 struct SegmentOption {
   huxerui::StringVariant label;

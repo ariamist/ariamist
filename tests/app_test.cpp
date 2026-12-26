@@ -498,6 +498,9 @@ void SidebarSwipeTest() {
   f.Wait([&] { return right.Exists() && !left.Exists(); });
   check_header();
   Check(!search.Exists() && key("right-tab-add").One().in_viewport, "compact tools header clipped");
+  const auto compact_tab = key("right-tab-1").One().bounds;
+  Check(std::abs(compact_tab.y + compact_tab.height - right.One().bounds.y) <= 0.5F,
+        "compact tab does not meet the header divider");
   f.ui.Drag({15, 320}, {200, 320});
   wait_chat();
   Check(chat.One().value == "unsent draft", "sidebar switch discarded draft");
@@ -1035,6 +1038,21 @@ void SideChatTest(std::string_view mode, const char* path) {
     std::cout << extra.value << '\n';
   } else {
     Check(!text("Echo: temporary followup").Exists() && state->sessions->size() == 2, "restored temporary history");
+    key("toggle-right-sidebar").Tap();
+    auto panels = key("agent-chat-composer");
+    f.Wait([&] { return panels.Count() == 2; });
+    ui.Pump(std::chrono::milliseconds(350));
+    const auto tab = key("right-tab-1").One().bounds;
+    Check(std::abs(tab.y + tab.height - key("right-header-divider").One().bounds.y) <= 0.5F,
+          "desktop tab does not meet the header divider");
+    const auto boxes = panels.All();
+    const auto main = boxes.front().bounds;
+    const auto side = boxes.back().bounds;
+    Check(std::abs(main.y - side.y) <= 0.5F &&
+          std::abs((main.y + main.height) - (side.y + side.height)) <= 0.5F,
+          "main and side chat composers are misaligned");
+    key("right-tab-close-1").Tap();
+    f.Wait([&] { return !key("right-tab-1").Exists() && panels.Count() == 1; });
   }
   f.Close();
 }

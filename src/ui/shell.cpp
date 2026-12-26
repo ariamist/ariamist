@@ -320,7 +320,8 @@ View CompactHeader(View center) {
     View(center).With(Grow()),
     ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [toggle] { toggle(CompactPane::Tools); },
                pane == CompactPane::Tools, ready, "toggle-right-sidebar", 44.0F),
-  }.With(Spacing(4.0F), Padding(EdgeInsets::Symmetric(6.0F, 4.0F)), CrossAlign(CrossAxisAlignment::Center));
+  }.With(Frame{.height = kCompactHeaderHeight}, Spacing(4.0F), Padding(EdgeInsets::Symmetric(6.0F, 0.0F)),
+         CrossAlign(CrossAxisAlignment::Center));
 }
 
 [[huxerui::composable]]

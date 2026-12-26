@@ -1032,7 +1032,7 @@ View SideChatPanel() {
     body = Column {
       ProvideEnvironment(
           kit::AgentChatLayoutStyle{
-              .content_width = 0.0F,
+              .content_width = kChatContentWidth,
               .chat_bubbles = false,
               .show_run_activity = false,
               .default_queue = state->Preference("send_mode") == "queue",
@@ -1189,11 +1189,16 @@ View RightSidebarHeader() {
   auto workspace = UseService<Workspace>();
   const bool compact = UseCompactWorkspace();
   const float close_size = compact ? 34.0F : 18.0F;
+  const float height = compact ? kCompactHeaderHeight : kHeaderHeight;
+  constexpr float top_inset = 8.0F;
   auto menu = UseMenu();
   auto anchor = UseViewHandle();
   const auto& theme = UseTheme();
   const auto tabs = workspace->right_tabs.Get();
   const auto active_id = workspace->active_right_tab.Get();
+  const auto corners = CornerRadii::Top(9.0F);
+  auto tab_hover = SurfaceHover(theme, corners.top_left);
+  tab_hover.geometry.clip_corner_radii = corners;
 
   std::vector<View> tab_items;
   tab_items.reserve(tabs.size());
@@ -1206,7 +1211,7 @@ View RightSidebarHeader() {
                : app::strings::files_tab;
     tab_items.push_back(Row {
       Text(label, TextRole::Label).LineLimit(1)
-          .With(Grow(), Padding(EdgeInsets::Symmetric(6.0F, compact ? 9.0F : 3.0F)),
+          .With(Grow(), Padding(EdgeInsets::Symmetric(9.0F, compact ? 11.0F : 8.0F)),
                 Foreground(active ? theme.colors.on_surface : theme.colors.on_surface_variant), Indication{})
           .OnClick([workspace, id = tab.id] { workspace->active_right_tab = id; }),
       Row {
@@ -1216,17 +1221,17 @@ View RightSidebarHeader() {
              Tooltip(app::strings::close))
           .OnClick([workspace, id = tab.id] { CloseRightTab(workspace, id); })
           .Key("right-tab-close-" + std::to_string(tab.id)),
-    }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center),
+    }.With(Frame{.height = height - top_inset}, Padding(EdgeInsets{.right = 4.0F}),
+           CrossAlign(CrossAxisAlignment::Center),
            Background(active ? theme.colors.surface_container_high : Color::Transparent()),
-           CornerRadius(theme.shapes.extra_small),
-           SurfaceHover(theme, theme.shapes.extra_small))
+           CornerRadius(corners), tab_hover)
         .Key("right-tab-" + std::to_string(tab.id)));
   }
 
   return Row {
     ScrollView {
       Row(std::move(tab_items)).With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center)),
-    }.ScrollAxis(Axis::Horizontal).With(Grow()),
+    }.ScrollAxis(Axis::Horizontal).With(Grow(), Padding(EdgeInsets{.top = top_inset})),
     ActionIcon(app::images::ic_plus, app::strings::right_tab_add, [workspace, menu, anchor] {
       menu.Show(anchor, {
           MenuItem(app::strings::side_chat_tab, [workspace] { AddRightTab(workspace, RightTabKind::SideChat); }),
@@ -1236,7 +1241,7 @@ View RightSidebarHeader() {
           MenuItem(app::strings::files_tab, [workspace] { AddRightTab(workspace, RightTabKind::Files); }),
       });
     }, false, true, "right-tab-add", compact ? 40.0F : 24.0F).With(anchor),
-  }.With(Frame{.height = kHeaderHeight},
+  }.With(Frame{.height = height},
          Padding(compact ? EdgeInsets{} : EdgeInsets{.right = 12.0F, .left = 10.0F}),
          Spacing(6.0F),
          CrossAlign(CrossAxisAlignment::Center));
