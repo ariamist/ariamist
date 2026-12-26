@@ -49,7 +49,7 @@ To exercise automatic restart, append `--relaunch` only for a trusted local Aria
 
 To exercise a deployed Web archive, install Playwright and its Chromium browser in a separate tools directory, set `NODE_PATH` to that directory’s `node_modules` and run `node tests/browser.cjs path/to/extracted-bundle`. To exercise an upgrade, pass two extracted bundles with distinct Wasm binaries in order, as in `node tests/browser.cjs previous/ candidate/`. The test keeps the same origin, switches to the candidate, rolls back, then redeploys the candidate and checks the saved Echo replies after each switch.
 
-For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the API 35 default x86_64 AOSP image. Set `ANDROID_HOME`, then run `python3 .github/scripts/smoke-android.py path/to/app-release-unsigned.apk path/to/evidence`. The test signs a temporary copy and creates a disposable Pixel 5 on port 5584. It checks the emulator identity before using the AOSP image's privileged ADB mode to inspect only the synthetic Echo database. The app stays non-debuggable. The keystore, signed copy and database are temporary.
+For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the API 35 default x86_64 AOSP image. Set `ANDROID_HOME`, then run `python3 .github/scripts/smoke-android.py path/to/app-release-unsigned.apk path/to/evidence`. The test signs a temporary copy and creates a disposable Pixel 5 on port 5584. It checks the emulator identity before using the AOSP image's privileged ADB mode to inspect only the synthetic Echo database. The test waits for the app window and message editor before opening the keyboard. It saves the disposable emulator screenshot and UI tree on failure. The app stays non-debuggable. The keystore, signed copy and database are temporary.
 
 ## Continuous integration
 
@@ -59,10 +59,10 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 | --- | --- |
 | Ubuntu 24.04 · Linux | Build once with Clang 20, libc++, clang-scan-deps and Ninja. Run CTest, create deb and RPM from the same installation tree, inspect both and run each extracted app twice on Ubuntu. |
 | Windows 2022 | Build MSVC modules, run shared tests and check WiX installation, repair and restart. |
-| macOS 15 | Build the app and DMG, run shared tests and check startup from a copied app bundle. |
+| macOS 26 | Build the app and DMG, run shared tests and check startup from a copied app bundle. |
 | Ubuntu 24.04 · Web | Build Wasm, extract the deployment archive and exercise Chromium storage, Echo and MCP. |
 | Ubuntu 24.04 · Android | Try Google’s Maven Central mirror before Central on GitHub-hosted runners to reduce rate limiting. Build an unsigned APK for arm64-v8a and x86_64, then check Echo and process recovery on the emulator. |
-| macOS 15 · iOS | Package the arm64 simulator app, install it and compare the stored session before and after relaunch. |
+| macOS 26 · iOS | Package the arm64 simulator app, install it and compare the stored session before and after relaunch. |
 
 ## Project site
 

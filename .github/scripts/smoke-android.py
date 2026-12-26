@@ -122,6 +122,7 @@ def center_of(bounds):
 
 
 def nodes_now():
+    shell("rm", "-f", "/data/local/tmp/ariamist-ui.xml")
     shell("uiautomator", "dump", "/data/local/tmp/ariamist-ui.xml", check=False)
     data = adb("exec-out", "cat", "/data/local/tmp/ariamist-ui.xml", check=False)
     try:
@@ -211,17 +212,20 @@ def exercise():
     if "DEBUGGABLE" in shell("dumpsys", "package", package):
         raise RuntimeError("Expected a non-debuggable Release package")
     first = start()
-    # The send button moves when the IME appears. A cold AVD can take several
-    # seconds to focus the editor and finish laying out the keyboard.
+    # The store opens before the first interactive frame. Wait for the actual
+    # composer and its window, then locate Send again after the IME resizes it.
+    def composer():
+        if not any("mCurrentFocus" in line and package in line
+                   for line in shell("dumpsys", "window").splitlines()):
+            return None
+        return next((center_of(n["bounds"]) for n in nodes_now()
+                     if n["enabled"] and n["class"] == "android.widget.EditText" and n["desc"] == "Message"), None)
+
     for _ in range(3):
-        editors = [n["bounds"] for n in nodes_now()
-                   if n["enabled"] and n["class"] == "android.widget.EditText"]
-        # The composer is below the project search field. Keep a fallback for
-        # the first frame, before the accessibility tree has been published.
-        x, y = center_of(max(editors, key=lambda b: b[3])) if editors else (310, 1930)
+        x, y = wait_for(composer, timeout=45)
         shell("input", "tap", str(x), str(y))
         try:
-            wait_for(lambda: "mInputShown=true" in shell("dumpsys", "input_method"), timeout=5)
+            wait_for(lambda: "mInputShown=true" in shell("dumpsys", "input_method"), timeout=12)
             break
         except TimeoutError:
             continue
@@ -229,8 +233,7 @@ def exercise():
         raise RuntimeError("Android composer did not open the keyboard")
     time.sleep(0.5)
     shell("input", "text", "resumecheck")
-    time.sleep(1)
-    x, y = text_point(nodes_now(), "Send", icon=True) or (959, 1306)
+    x, y = wait_for(lambda: text_point(nodes_now(), "Send", icon=True), timeout=20)
     shell("input", "tap", str(x), str(y))
     original = wait_for(committed)
     time.sleep(1)
@@ -344,6 +347,12 @@ with TemporaryDirectory() as tmp:
                            "-cores", "2"], env=env) as emulator:
         try:
             exercise()
+        except Exception:
+            # Save diagnostics only for the disposable AVD created by this test.
+            if adb("emu", "avd", "name", check=False).decode().splitlines()[:1] == [avd]:
+                (evidence / "failure.png").write_bytes(adb("exec-out", "screencap", "-p", check=False))
+                (evidence / "failure-ui.json").write_text(json.dumps(nodes_now(), indent=2))
+            raise
         finally:
             emulator.terminate()
             try:

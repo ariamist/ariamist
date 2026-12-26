@@ -32,8 +32,8 @@ jobs:
       matrix:
         include:
           - {target: windows, runner: windows-2022}
-          - {target: macos, runner: macos-15, nonblocking: true}
-          - {target: ios, runner: macos-15, nonblocking: true}
+          - {target: macos, runner: macos-26, nonblocking: true}
+          - {target: ios, runner: macos-26, nonblocking: true}
           - {target: linux, runner: ubuntu-24.04}
           - {target: android, runner: ubuntu-24.04}
           - {target: web, runner: ubuntu-24.04, nonblocking: true}
