@@ -4,6 +4,9 @@
 #include "agent/runtime.h"
 #include "scripted_model.h"
 #include "storage/profile.h"
+#if ARIAMIST_DESKTOP
+#include "workspace/desktop.h"
+#endif
 
 #include <algorithm>
 #include <thread>
@@ -619,10 +622,12 @@ void LocaleTest(std::string_view mode, const char* path) {
     f.Wait([&] { return key("shell-0").Exists(); });
     const auto shell = key("shell-0").One().text.value_or("");
     Check(!shell.empty() && shell.find_first_of("/\\(") == std::string::npos, "shell menu exposed a path");
+    const auto shells = ariamist::desktop::ListShells();
+    Check(!shells.empty() && shell == shells.front().label, "wrong shell label");
     key("shell-0").Tap();
     f.Wait([&] { return !state->busy && !state->Preference("default_shell").empty() &&
                         !key("shell-system").Exists(); });
-    Check(state->Preference("default_shell").ends_with("/" + shell), "shell executable path lost");
+    Check(state->Preference("default_shell") == shells.front().id, "shell executable path lost");
     key("settings-nav-about").Tap();
     f.Wait([&] { return key("update-action").Exists(); });
     Check(key("update-action").One().enabled && text("Check for updates").Exists(), "missing desktop updater");

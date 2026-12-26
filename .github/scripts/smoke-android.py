@@ -135,7 +135,7 @@ def quickstep_wait_point(nodes):
                  and n["text"] == "Wait"), None)
 
 
-def nodes_now():
+def read_nodes():
     shell("rm", "-f", "/data/local/tmp/ariamist-ui.xml")
     shell("uiautomator", "dump", "/data/local/tmp/ariamist-ui.xml", check=False)
     data = adb("exec-out", "cat", "/data/local/tmp/ariamist-ui.xml", check=False)
@@ -143,6 +143,16 @@ def nodes_now():
         return parse_ui_xml(data)
     except ET.ParseError:
         return []
+
+
+def nodes_now():
+    # Quickstep may stall after the keyboard opens, not just at first launch.
+    nodes = read_nodes()
+    point = quickstep_wait_point(nodes)
+    if point:
+        shell("input", "tap", str(point[0]), str(point[1]))
+        return []
+    return nodes
 
 
 def text_point(nodes, label, icon=False):
@@ -229,13 +239,11 @@ def exercise():
     # The store opens before the first interactive frame. Wait for the actual
     # composer and its window, then locate Send again after the IME resizes it.
     def composer():
+        nodes = nodes_now()
         if not any("mCurrentFocus" in line and package in line
                    for line in shell("dumpsys", "window").splitlines()):
-            point = quickstep_wait_point(nodes_now())
-            if point:
-                shell("input", "tap", str(point[0]), str(point[1]))
             return None
-        return next((center_of(n["bounds"]) for n in nodes_now()
+        return next((center_of(n["bounds"]) for n in nodes
                      if n["enabled"] and n["class"] == "android.widget.EditText" and n["desc"] == "Message"), None)
 
     for _ in range(3):
@@ -248,7 +256,7 @@ def exercise():
             continue
     else:
         raise RuntimeError("Android composer did not open the keyboard")
-    time.sleep(0.5)
+    wait_for(composer)
     shell("input", "text", "resumecheck")
     x, y = wait_for(lambda: text_point(nodes_now(), "Send", icon=True), timeout=20)
     shell("input", "tap", str(x), str(y))
@@ -369,7 +377,7 @@ with TemporaryDirectory() as tmp:
             # Save diagnostics only for the disposable AVD created by this test.
             if adb("emu", "avd", "name", check=False).decode().splitlines()[:1] == [avd]:
                 (evidence / "failure.png").write_bytes(adb("exec-out", "screencap", "-p", check=False))
-                (evidence / "failure-ui.json").write_text(json.dumps(nodes_now(), indent=2))
+                (evidence / "failure-ui.json").write_text(json.dumps(read_nodes(), indent=2))
             raise
         finally:
             emulator.terminate()
