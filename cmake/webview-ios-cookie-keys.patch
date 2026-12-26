@@ -1,0 +1,29 @@
+--- a/platform/ios/src/webview_ios.mm
++++ b/platform/ios/src/webview_ios.mm
+@@ -304,7 +304,7 @@
+     result.same_site = WebViewCookieSameSite::Lax;
+   } else if ([cookie.sameSitePolicy isEqualToString:NSHTTPCookieSameSiteStrict]) {
+     result.same_site = WebViewCookieSameSite::Strict;
+-  } else if ([cookie.sameSitePolicy isEqualToString:NSHTTPCookieSameSiteNone]) {
++  } else if (cookie.sameSitePolicy != nil && [cookie.sameSitePolicy caseInsensitiveCompare:@"none"] == NSOrderedSame) {
+     result.same_site = WebViewCookieSameSite::None;
+   }
+   return result;
+@@ -322,7 +322,7 @@
+         std::chrono::duration<double>(cookie.expires->time_since_epoch()).count()];
+   }
+   if (cookie.secure) properties[NSHTTPCookieSecure] = @"TRUE";
+-  if (cookie.http_only) properties[NSHTTPCookieHttpOnly] = @"TRUE";
++  if (cookie.http_only) properties[@"HttpOnly"] = @"TRUE";
+   NSString* same_site = nil;
+   switch (cookie.same_site) {
+     case WebViewCookieSameSite::Unspecified:
+@@ -334,7 +334,7 @@
+       same_site = NSHTTPCookieSameSiteStrict;
+       break;
+     case WebViewCookieSameSite::None:
+-      same_site = NSHTTPCookieSameSiteNone;
++      same_site = @"None";
+       break;
+   }
+   if (same_site != nil) properties[NSHTTPCookieSameSitePolicy] = same_site;

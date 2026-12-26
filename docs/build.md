@@ -97,6 +97,10 @@ When RichEditor builds SweetLine on Apple platforms, CMake includes `<locale>` f
 
 For Apple targets, SecureStorage needs `__STDC_WANT_LIB_EXT1__` before the first system header for `memset_s`. CMake applies this definition only to that library.
 
+The [macOS](../cmake/webview-macos-cookie-keys.patch) and [iOS](../cmake/webview-ios-cookie-keys.patch) WebView patches use string values for `HttpOnly` and `SameSite=None` where Foundation lacks the corresponding constants.
+
+When upstream Clang 23 or newer compiles Objective-C++ for Apple platforms, [HuxerUIProject.cmake](../HuxerUIProject.cmake) disables class-selector stubs. This keeps the `.mm` bindings compatible with Xcode linkers that cannot resolve `objc_msgSendClass$` symbols. AppleClang and the C++ module scanner are unchanged.
+
 For Web, the static core and importing app use the same Emscripten PIC default. Enabling PIC only on the core changes Wasm target features such as `mutable-globals` and makes its compiled modules incompatible with the app.
 
 With HuxerUI 0.9.5 and a Lib-Markdown that supplies inline code backgrounds, the [span compatibility patch](../cmake/agentkit-span-background.patch) leaves rendering to the text spans.

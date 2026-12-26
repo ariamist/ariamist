@@ -107,6 +107,7 @@ function(ariamist_adapt_webview)
     endif ()
     get_target_property(root HuxerUI::WebView SOURCE_DIR)
     ariamist_patch(WebView "${root}" webview-macos-cookie-keys.patch)
+    ariamist_patch(WebView "${root}" webview-ios-cookie-keys.patch)
 endfunction()
 
 function(ariamist_patch library root name)

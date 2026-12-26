@@ -25,6 +25,13 @@ if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     enable_language(CXX)
     if (WIN32)
         enable_language(RC)
+    elseif (APPLE)
+        enable_language(OBJCXX)
+        # Upstream Clang 23 can emit objc_msgSendClass$ stubs that the Xcode
+        # linker cannot resolve. All Apple bindings need the older dispatch ABI.
+        if (CMAKE_OBJCXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_OBJCXX_COMPILER_VERSION VERSION_GREATER_EQUAL 23)
+            add_compile_options("$<$<COMPILE_LANGUAGE:OBJCXX>:-fno-objc-msgsend-class-selector-stubs>")
+        endif ()
     endif ()
 endif ()
 
