@@ -188,12 +188,10 @@ View WorkspaceTitleBar() {
   });
 #endif
   const bool compact = UseCompactWorkspace();
-  const bool shown = compact ? workspace->compact_pane.Get() == CompactPane::Sessions
-                             : state->Preference("sidebar") != "hidden";
+  const bool shown = state->Preference("sidebar") != "hidden";
   const bool ready_now = state->phase.Get() == Phase::Ready;
   const bool show_settings = ready_now && workspace->show_settings.Get();
-  const bool show_right = ready_now && !show_settings &&
-      (compact ? workspace->compact_pane.Get() == CompactPane::Tools : workspace->show_right_sidebar.Get());
+  const bool show_right = workspace->show_right_sidebar.Get();
   const auto active_id = state->active.Get();
   const int active_section = workspace->settings_section.Get();
   auto dialogs = UseDialog();
@@ -224,6 +222,10 @@ View WorkspaceTitleBar() {
     workspace->nav_history = std::move(history);
   }, ready_now, show_settings, active_id, active_section);
 
+  // Keep the window and navigation lifecycles above active across width changes.
+#if !ARIAMIST_DESKTOP
+  if (compact) return {};
+#endif
   const auto nav_history = workspace->nav_history.Get();
   const auto nav_index = workspace->nav_index.Get();
   const bool can_back = ready_now && nav_index > 0 && nav_index < nav_history.size();
@@ -243,13 +245,11 @@ View WorkspaceTitleBar() {
     }
   };
 
-  View left_controls = Row {
+  View left_controls = compact ? View{} : Row {
     BrandMark(),
-    ActionIcon(app::images::ic_sidebar, app::strings::sidebar, [state, workspace, compact, shown] {
-      const bool next = !shown;
-      if (compact) workspace->compact_pane = next ? CompactPane::Sessions : CompactPane::Chat;
-      else state->SetPreference("sidebar", next ? "visible" : "hidden");
-    }, shown, !compact || (ready_now && !show_settings), "toggle-sidebar", compact ? 36.0F : 28.0F),
+    ActionIcon(app::images::ic_sidebar, app::strings::sidebar, [state, shown] {
+      state->SetPreference("sidebar", shown ? "hidden" : "visible");
+    }, shown, true, "toggle-sidebar", 28.0F),
     ActionIcon(app::images::ic_arrow_left, app::strings::nav_back, [workspace, nav_history, nav_index, navigate] {
       if (nav_index == 0 || nav_index >= nav_history.size()) return;
       const auto next = nav_index - 1;
@@ -271,11 +271,10 @@ View WorkspaceTitleBar() {
       Padding(EdgeInsets{.right = 6.0F, .left = 10.0F})
   );
   std::vector<View> trailing;
-  if (ready_now && !show_settings) {
-    trailing.push_back(ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [workspace, compact, show_right] {
-      if (compact) workspace->compact_pane = show_right ? CompactPane::Chat : CompactPane::Tools;
-      else workspace->show_right_sidebar = !show_right;
-    }, show_right, true, "toggle-right-sidebar", compact ? 36.0F : 28.0F));
+  if (!compact && ready_now && !show_settings) {
+    trailing.push_back(ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [workspace, show_right] {
+      workspace->show_right_sidebar = !show_right;
+    }, show_right, true, "toggle-right-sidebar", 28.0F));
   }
 #if ARIAMIST_DESKTOP && !defined(__APPLE__)
   const bool maximized = window.IsMaximized();
@@ -308,6 +307,23 @@ View WorkspaceTitleBar() {
 }
 
 [[huxerui::composable]]
+View CompactHeader(View center) {
+  const auto workspace = UseService<Workspace>();
+  const bool ready = UseService<AgentAppState>()->phase.Get() == Phase::Ready;
+  const auto pane = workspace->compact_pane.Get();
+  auto toggle = [workspace, pane](CompactPane target) {
+    workspace->compact_pane = pane == target ? CompactPane::Chat : target;
+  };
+  return Row {
+    ActionIcon(app::images::ic_sidebar, app::strings::sidebar, [toggle] { toggle(CompactPane::Sessions); },
+               pane == CompactPane::Sessions, ready, "toggle-sidebar", 44.0F),
+    View(center).With(Grow()),
+    ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [toggle] { toggle(CompactPane::Tools); },
+               pane == CompactPane::Tools, ready, "toggle-right-sidebar", 44.0F),
+  }.With(Spacing(4.0F), Padding(EdgeInsets::Symmetric(6.0F, 4.0F)), CrossAlign(CrossAxisAlignment::Center));
+}
+
+[[huxerui::composable]]
 View MainTitleHeader() {
   const auto state = UseService<AgentAppState>();
   const auto& theme = UseTheme();
@@ -327,27 +343,29 @@ View MainTitleHeader() {
     const auto project_id = tree.Of(active.value).project;
     if (!project_id.empty()) project_path = tree.Path(project_id);
   }
-  return Column {
-    Row {
-      project_path.empty() ? View{} : Row {
-        Text(project_path, TextRole::Label)
-            .LineLimit(1)
-            .Overflow(TextOverflow::StartEllipsis)
-            .With(Foreground(theme.colors.on_surface_variant), Tooltip(project_path)),
-        Text("/", TextRole::Label)
-            .With(Foreground(WithAlpha(theme.colors.on_surface_variant, 0.55F))),
-      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center), Frame{.max_width = compact ? 120.0F : 220.0F}),
-      Text(title, TextRole::Title)
+  View heading = Row {
+    project_path.empty() ? View{} : Row {
+      Text(project_path, TextRole::Label)
           .LineLimit(1)
-          .Overflow(TextOverflow::Ellipsis)
-          .With(Grow(), Foreground(theme.colors.on_surface)),
-    }.With(
-        Frame{.height = kHeaderHeight},
-        Spacing(6.0F),
-        Padding(EdgeInsets::Symmetric(compact ? 12.0F : 18.0F, 0.0F)),
-        CrossAlign(CrossAxisAlignment::Center),
-        Background(theme.colors.surface)
-    ),
+          .Overflow(TextOverflow::StartEllipsis)
+          .With(Foreground(theme.colors.on_surface_variant), Tooltip(project_path)),
+      Text("/", TextRole::Label)
+          .With(Foreground(WithAlpha(theme.colors.on_surface_variant, 0.55F))),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center), Frame{.max_width = compact ? 120.0F : 220.0F}),
+    Text(title, TextRole::Title)
+        .LineLimit(1)
+        .Overflow(TextOverflow::Ellipsis)
+        .With(Grow(), Foreground(theme.colors.on_surface)),
+  }.With(
+      Frame{.height = kHeaderHeight},
+      Spacing(6.0F),
+      Padding(EdgeInsets::Symmetric(compact ? 0.0F : 18.0F, 0.0F)),
+      CrossAlign(CrossAxisAlignment::Center),
+      Background(theme.colors.surface)
+  );
+  if (compact) return CompactHeader(std::move(heading));
+  return Column {
+    std::move(heading),
     Divider().Key("main-header-divider"),
   }.With(CrossAlign(CrossAxisAlignment::Stretch));
 }

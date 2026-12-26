@@ -3,6 +3,7 @@
 #include <cctype>
 #include <set>
 #include "ui/design.h"
+#include "ui/shell.h"
 #include "ui/workspace.h"
 
 #if ARIAMIST_USE_MODULES
@@ -670,10 +671,9 @@ private:
   SidebarFade value_;
   float height_ = 0.0F;
 };
-} // namespace
 
 [[huxerui::composable]]
-View Sidebar() {
+View SidebarList() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto scroll = UseScrollController();
@@ -720,28 +720,53 @@ View Sidebar() {
         state->LoadMore();
       }
     }) : View{},
-    NavRow(app::images::ic_settings, app::strings::settings, [workspace] {
-      workspace->compact_pane = CompactPane::Chat;
-      workspace->show_right_sidebar = false;
-      workspace->show_settings = true;
-    }, true, "sidebar-settings"),
-  }.With(CrossAlign(CrossAxisAlignment::Stretch), Spacing(8.0F),
-         Padding(EdgeInsets::Symmetric(8.0F, 8.0F)));
+  }.With(CrossAlign(CrossAxisAlignment::Stretch), Spacing(8.0F));
 }
 
 [[huxerui::composable]]
-View SearchDialog(DialogContext dialog) {
+View SearchField(State<TextEditingValue> query, std::function<void()> first_action, bool compact) {
+  auto state = UseService<AgentAppState>();
+  auto tasks = UseTaskScope();
+  auto field = TextField(query).Variant(TextFieldVariant::Outlined)
+      .Placeholder(compact ? app::strings::search_dialog_title : app::strings::project_search)
+      .LeadingIcon(app::images::ic_search)
+      .OnChanged([query, state](const TextEditingValue& value) {
+        query = value;
+        if (!value.text.empty() && state->has_more) state->LoadDirectory();
+      })
+      .OnSubmitted([tasks, first_action] {
+        if (first_action) tasks.Post(first_action);
+      });
+  if (!compact) return std::move(field).Key("project-search");
+  field = std::move(field).Label(app::strings::search_dialog_title);
+  if (!query->text.empty()) {
+    field = std::move(field).TrailingIcon(app::images::ic_window_close, app::strings::clear_search)
+        .OnTrailingIconClick([query] { query = TextEditingValue{}; });
+  }
+  auto style = UseEnvironment<TextFieldStyle>();
+  style.label_placement = TextFieldLabelPlacement::Hidden;
+  style.outlined.minimum_height = 40.0F;
+  style.outlined.corner_radii = CornerRadii(20.0F);
+  style.outlined.background = UseTheme().colors.surface;
+  style.outlined.border = UseTheme().colors.outline;
+  return Row {
+    ProvideEnvironment(std::move(style), std::move(field).With(Grow()).Key("project-search")),
+  }.With(CrossAlign(CrossAxisAlignment::Center));
+}
+
+[[huxerui::composable]]
+View SessionSearch(std::optional<DialogContext> dialog) {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
-  auto query = UseState(TextEditingValue{});
-  auto input_focus = UseViewHandle();
   const auto& theme = UseTheme();
   const auto placeholder = UseString(app::strings::new_conversation);
-  Lifecycle([input_focus] { input_focus.RequestFocus(true); });
-
+  auto query = UseState(TextEditingValue{});
+  auto input_focus = UseViewHandle();
+  if (dialog) Lifecycle([input_focus] { input_focus.RequestFocus(true); });
   const auto needle = Lower(query->text);
   const auto& tree = state->Projects();
-  const auto rows = state->sessions.Get();
+  const bool show_results = dialog || !needle.empty();
+  const float result_padding = dialog ? 7.0F : 14.0F;
   std::vector<View> results;
   std::function<void()> first_action;
 
@@ -757,14 +782,14 @@ View SearchDialog(DialogContext dialog) {
             auto open_current = [dialog, workspace] {
               workspace->show_settings = false;
               workspace->compact_pane = CompactPane::Chat;
-              dialog.Dismiss();
+              if (dialog) dialog->Dismiss();
             };
             if (!first_action) first_action = open_current;
             results.push_back(Row {
               Icon(app::images::ic_file_text, 13.0F, theme.colors.on_surface_variant),
               Text(snippet, TextRole::Label).LineLimit(2).Overflow(TextOverflow::Ellipsis)
                   .With(Grow(), Foreground(theme.colors.on_surface)),
-            }.With(Spacing(8.0F), Padding(EdgeInsets::Symmetric(10.0F, 7.0F)),
+            }.With(Spacing(8.0F), Padding(EdgeInsets::Symmetric(10.0F, result_padding)),
                    CrossAlign(CrossAxisAlignment::Center),
                    CornerRadius(theme.shapes.small),
                    SurfaceHover(theme, theme.shapes.small))
@@ -778,61 +803,85 @@ View SearchDialog(DialogContext dialog) {
   }
 
   std::size_t shown = 0;
-  for (const auto& row : rows) {
-    const auto title = row.title_source == kit::SessionTitleSource::Placeholder ? placeholder : row.title;
-    const auto project_id = tree.Of(row.id.value).project;
-    const auto path = project_id.empty() ? std::string{} : tree.Path(project_id);
-    if (!needle.empty() && !Lower(title + " " + path).contains(needle)) continue;
-    const bool archived = row.lifecycle == kit::SessionLifecycle::Archived;
-    auto open = [dialog, state, workspace, row, archived] {
-      workspace->show_settings = false;
-      workspace->compact_pane = CompactPane::Chat;
-      if (archived) state->Update(row, kit::UnarchiveSession{});
-      else state->Open(row.id);
-      dialog.Dismiss();
-    };
-    if (!first_action) first_action = open;
-    results.push_back(Row {
-      Column {
-        Text(title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-            .With(Foreground(theme.colors.on_surface)),
-        !path.empty() ? Text(path, TextRole::Label).LineLimit(1).Overflow(TextOverflow::StartEllipsis)
-            .With(Foreground(theme.colors.on_surface_variant)) : View{},
-      }.With(Grow(), Spacing(2.0F), CrossAlign(CrossAxisAlignment::Start)),
-      archived ? Badge(app::strings::archived, BadgeTone::Neutral) : View{},
-    }.With(Spacing(8.0F), Padding(EdgeInsets::Symmetric(10.0F, 7.0F)),
-           CrossAlign(CrossAxisAlignment::Center),
-           CornerRadius(theme.shapes.small),
-           SurfaceHover(theme, theme.shapes.small))
-        .OnClick(open).Key("open-" + row.id.value));
-    if (++shown >= 30) break;
+  if (show_results) {
+    for (const auto& row : state->sessions.Get()) {
+      const auto title = row.title_source == kit::SessionTitleSource::Placeholder ? placeholder : row.title;
+      const auto project_id = tree.Of(row.id.value).project;
+      const auto path = project_id.empty() ? std::string{} : tree.Path(project_id);
+      if (!needle.empty() && !Lower(title + " " + path).contains(needle)) continue;
+      const bool archived = row.lifecycle == kit::SessionLifecycle::Archived;
+      auto open = [dialog, state, workspace, row, archived] {
+        workspace->show_settings = false;
+        workspace->compact_pane = CompactPane::Chat;
+        if (archived) state->Update(row, kit::UnarchiveSession{});
+        else state->Open(row.id);
+        if (dialog) dialog->Dismiss();
+      };
+      if (!first_action) first_action = open;
+      results.push_back(Row {
+        Column {
+          Text(title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+              .With(Foreground(theme.colors.on_surface)),
+          !path.empty() ? Text(path, TextRole::Label).LineLimit(1).Overflow(TextOverflow::StartEllipsis)
+              .With(Foreground(theme.colors.on_surface_variant)) : View{},
+        }.With(Grow(), Spacing(2.0F), CrossAlign(CrossAxisAlignment::Start)),
+        archived ? Badge(app::strings::archived, BadgeTone::Neutral) : View{},
+      }.With(Spacing(8.0F), Padding(EdgeInsets::Symmetric(10.0F, result_padding)),
+             CrossAlign(CrossAxisAlignment::Center),
+             CornerRadius(theme.shapes.small),
+             SurfaceHover(theme, theme.shapes.small))
+          .OnClick(open).Key("open-" + row.id.value));
+      if (++shown >= 30) break;
+    }
   }
 
-  if (results.empty()) {
+  if (show_results && results.empty()) {
     results.push_back(Text(app::strings::search_empty, TextRole::Label)
         .With(Padding(EdgeInsets::Symmetric(8.0F, 12.0F)), Foreground(theme.colors.on_surface_variant)));
   }
 
-  auto tasks = UseTaskScope();
+  if (!dialog) {
+    View list = needle.empty() ? SidebarList() : ScrollView {
+      Column(std::move(results)).With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    }.With(ScrollBar());
+    return Column {
+      CompactHeader(SearchField(query, first_action, true)),
+      std::move(list).With(Grow(), Padding(EdgeInsets::Symmetric(8.0F, 0.0F))),
+    }.With(CrossAlign(CrossAxisAlignment::Stretch));
+  }
   return DialogFrame(DialogSize::Wide, {
     DialogHeader(app::strings::search_dialog_title),
-    TextField(query).Variant(TextFieldVariant::Outlined).Placeholder(app::strings::project_search)
-        .LeadingIcon(app::images::ic_search)
-        .OnChanged([query, state](const TextEditingValue& value) {
-          query = value;
-          if (!value.text.empty() && state->has_more) state->LoadDirectory();
-        })
-        .OnSubmitted([tasks, first_action] {
-          if (first_action) tasks.Post(first_action);
-        })
-        .With(input_focus).Key("project-search"),
+    SearchField(query, first_action, false).With(input_focus),
     ScrollView {
       Column(std::move(results)).With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
     }.With(Frame{.max_height = 320.0F}, ScrollBar()),
   }, Row {
     Spacer(),
-    SecondaryButton(app::strings::close, [dialog] { dialog.Dismiss(); }),
+    SecondaryButton(app::strings::close, [dialog] { dialog->Dismiss(); }),
   });
+}
+
+} // namespace
+
+[[huxerui::composable]]
+View Sidebar() {
+  auto workspace = UseService<Workspace>();
+  const bool compact = UseCompactWorkspace();
+  return Column {
+    compact ? SessionSearch(std::nullopt).With(Grow()) : SidebarList().With(Grow(), Padding(8.0F)),
+    Row {
+      NavRow(app::images::ic_settings, app::strings::settings, [workspace] {
+        workspace->compact_pane = CompactPane::Chat;
+        workspace->show_right_sidebar = false;
+        workspace->show_settings = true;
+      }, true, "sidebar-settings").With(Grow()),
+    }.With(Padding(EdgeInsets{.top = compact ? 8.0F : 0.0F, .right = 8.0F, .bottom = 8.0F, .left = 8.0F})),
+  }.With(CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
+View SearchDialog(DialogContext dialog) {
+  return SessionSearch(dialog);
 }
 
 [[huxerui::composable]]
@@ -1189,7 +1238,7 @@ View RightSidebarHeader() {
       });
     }, false, true, "right-tab-add", compact ? 40.0F : 24.0F).With(anchor),
   }.With(Frame{.height = kHeaderHeight},
-         Padding(EdgeInsets{.right = 12.0F, .left = 10.0F}),
+         Padding(compact ? EdgeInsets{} : EdgeInsets{.right = 12.0F, .left = 10.0F}),
          Spacing(6.0F),
          CrossAlign(CrossAxisAlignment::Center));
 }
@@ -1226,7 +1275,7 @@ View RightSidebarBody() {
 View RightSidebar() {
   const auto& theme = UseTheme();
   return Column {
-    RightSidebarHeader(),
+    CompactHeader(RightSidebarHeader()),
     Divider().Key("right-header-divider"),
     RightSidebarBody().With(Grow(1.0F)),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface));

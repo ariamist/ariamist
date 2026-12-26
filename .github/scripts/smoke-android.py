@@ -275,16 +275,18 @@ def exercise():
         raise TimeoutError("Emulator did not open sidebar")
 
     def name(value):
-        edit = wait_for(lambda: next((n for n in nodes_now()
-                                     if "android.widget.EditText" in n["class"] and n["enabled"]), None), timeout=15)
+        def name_field():
+            return next((n for n in nodes_now() if n["enabled"] and n["class"] == "android.widget.EditText"
+                         and n["desc"] != "Search"), None)
+
+        edit = wait_for(name_field, timeout=15)
         tap_point(center_of(edit["bounds"]))
         for _ in range(3):
             try:
                 wait_for(lambda: "mInputShown=true" in shell("dumpsys", "input_method"), timeout=8)
                 break
             except TimeoutError:
-                edit = next((n for n in nodes_now()
-                             if "android.widget.EditText" in n["class"] and n["enabled"]), None)
+                edit = name_field()
                 if edit:
                     tap_point(center_of(edit["bounds"]))
         shell("input", "text", value)

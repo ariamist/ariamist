@@ -32,20 +32,43 @@ struct EdgeSwipe {
   CompactPane target;
 };
 
+// PointerIntercept reports window coordinates. Use the actual content edges after
+// SafeAreaPadding, including a landscape cutout or a side navigation bar.
+struct SwipeRegion {
+  class Extension;
+  std::shared_ptr<Rect> bounds;
+};
+
+class SwipeRegion::Extension final : public NodeExtension {
+public:
+  Extension(ViewNode&, const SwipeRegion& value) : region_(value) {}
+  void Update(ViewNode&, const SwipeRegion& value) { region_ = value; }
+
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+    *region_.bounds = node.LocalToWindowBounds(node.ContentBounds());
+    return PaintInvalidation::None;
+  }
+
+private:
+  SwipeRegion region_;
+};
+
 [[huxerui::composable]]
-View SwipeablePane(View content, State<CompactPane> pane) {
-  const auto window = UseWindow();
+View SwipeablePane(View content, State<CompactPane> pane, bool enabled) {
+  if (!enabled) return content;
+  const auto bounds = UseState(std::make_shared<Rect>()).Get();
   const auto swipe = UseState(std::optional<EdgeSwipe>{});
-  return View(content).On<ViewEvents::PointerIntercept>([window, swipe, pane](const PointerEvent& event) {
+  return View(content).With(SwipeRegion{bounds}).On<ViewEvents::PointerIntercept>([bounds, swipe, pane](const PointerEvent& event) {
     using enum PointerEventType;
     if (event.type == Down) {
       if (swipe.Get() || (event.device_kind == PointerDeviceKind::Mouse &&
                           event.changed_button != PointerButton::Primary)) return false;
-      const auto width = window.ClientSize().width;
-      const bool left = event.position.x <= 36.0F;
-      const bool right = event.position.x >= width - 36.0F;
+      if (bounds->width <= 0 || event.position.y < bounds->y ||
+          event.position.y >= bounds->y + bounds->height) return false;
+      const bool left = event.position.x <= bounds->x + 36.0F;
+      const bool right = event.position.x >= bounds->x + bounds->width - 36.0F;
       const auto current = pane.Get();
-      if (width <= 0 || (!left && !right) || (left && current == CompactPane::Sessions) ||
+      if ((!left && !right) || (left && current == CompactPane::Sessions) ||
           (right && current == CompactPane::Tools)) return false;
       const auto target = current != CompactPane::Chat ? CompactPane::Chat :
                           left ? CompactPane::Sessions : CompactPane::Tools;
@@ -394,12 +417,13 @@ View AgentWorkspace() {
       );
     }
   }
-  if (compact && !show_settings && phase == Phase::Ready)
-    content = SwipeablePane(std::move(content), workspace->compact_pane);
-  return Column {
+  const auto background = compact && !show_sidebar ? theme.colors.surface : theme.colors.surface_container_low;
+  View root = Column {
     ariamist::WorkspaceTitleBar(),
     std::move(content).With(Grow(1.0F)),
-  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background{theme.colors.surface_container_low});
+  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background{background}, SafeAreaPadding{},
+         SystemBarsAppearance{.status_bar_background = background, .navigation_bar_background = background});
+  return SwipeablePane(std::move(root), workspace->compact_pane, compact && !show_settings && phase == Phase::Ready);
 }
 
 [[huxerui::composable]]

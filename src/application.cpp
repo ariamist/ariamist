@@ -33,8 +33,14 @@ const huxerui::Application application{
             .chrome_mode = huxerui::WindowChromeMode::None,
 #endif
             .title_bar_height = 48.0F,
+#elif !defined(__EMSCRIPTEN__)
+            .content_mode = huxerui::WindowContentMode::EdgeToEdge,
 #endif
         },
+#if !ARIAMIST_DESKTOP && !defined(__EMSCRIPTEN__)
+        // Wider phones can exceed the default 840 DIP breakpoint in landscape.
+        .viewport_breakpoints = {.expanded_width = 1024.0F},
+#endif
         .show_debug_overlay = false,
         .single_instance = true,
         .application_hooks = {

@@ -351,7 +351,7 @@ View ActionIcon(ImageResource resource, StringVariant tooltip, std::function<voi
   const auto& theme = UseTheme();
   const Color tint = active ? theme.colors.on_primary_container : theme.colors.on_surface_variant;
   View button = Row {
-    Icon(resource, 14.0F, tint),
+    Icon(resource, size >= 40.0F ? 19.0F : 14.0F, tint),
   }.With(
       MainAlign(MainAxisAlignment::Center),
       CrossAlign(CrossAxisAlignment::Center),

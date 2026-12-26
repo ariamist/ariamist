@@ -49,7 +49,8 @@ struct Fixture {
 
   explicit Fixture(bool fail_once = false, std::shared_ptr<test::Script> script = {}, const char* database = nullptr,
                    Size viewport = {1080, 760})
-      : app(App, {.application_hooks = {[this, fail_once, script, database](ApplicationContext& context) {
+      : app(App, {.window = {.content_mode = WindowContentMode::EdgeToEdge},
+                  .application_hooks = {[this, fail_once, script, database](ApplicationContext& context) {
           tasks = UseApplicationTaskScope();
           ariamist::HostOptions host;
           if (database) {
@@ -417,6 +418,21 @@ void SidebarSwipeTest() {
   auto right = key("right-header-divider");
   auto wait_chat = [&] { f.Wait([&] { return chat.Exists() && !left.Exists() && !right.Exists(); }); };
   wait_chat();
+  f.ui.SetWindowMetrics({.viewport = {390, 844}, .safe_area = {.top = 48, .bottom = 34}});
+  f.ui.Pump();
+  auto check_header = [&] {
+    f.ui.Pump();
+    f.ui.Pump(std::chrono::milliseconds(300));
+    const auto start = key("toggle-sidebar").One().bounds;
+    const auto end = key("toggle-right-sidebar").One().bounds;
+    Check(start.x <= 12 && start.y >= 48 && end.y == start.y && end.x + end.width >= 378,
+          "compact corner buttons missed the safe area");
+    Check(!key("nav-back").Exists() && !key("nav-forward").Exists() && !key("global-search").Exists(),
+          "desktop controls leaked into compact navigation");
+  };
+  check_header();
+  Check(!key("main-header-divider").Exists() && !key("project-search").Exists() &&
+        chat.One().bounds.y + chat.One().bounds.height <= 810, "compact chat overlaps system bars");
   chat.Tap();
   chat.ReplaceText("unsent draft");
   f.ui.Drag({170, 320}, {310, 320});
@@ -426,12 +442,19 @@ void SidebarSwipeTest() {
   Check(chat.Exists(), "non-edge, vertical or short swipe opened a pane");
   f.ui.Drag({15, 320}, {180, 330});
   f.Wait([&] { return left.Exists() && !right.Exists(); });
-  f.ui.Pump(std::chrono::milliseconds(300));
+  check_header();
+  auto search = key("project-search");
+  search.Tap();
+  search.ReplaceText("unmatched-query");
+  f.Wait([&] { return f.ui.Find(UiSelector::Text("No matching conversations or projects.")).Exists(); });
+  search.ReplaceText("");
+  f.Wait([&] { return key("sidebar-new-standalone-chat").Exists(); });
   f.ui.Drag({380, 320}, {210, 320});
   wait_chat();
   f.ui.Drag({375, 320}, {180, 320});
   f.Wait([&] { return right.Exists() && !left.Exists(); });
-  f.ui.Pump(std::chrono::milliseconds(300));
+  check_header();
+  Check(!search.Exists() && key("right-tab-add").One().in_viewport, "compact tools header clipped");
   f.ui.Drag({15, 320}, {200, 320});
   wait_chat();
   Check(chat.One().value == "unsent draft", "sidebar switch discarded draft");
@@ -439,7 +462,23 @@ void SidebarSwipeTest() {
   f.Wait([&] { return right.Exists(); });
   key("toggle-sidebar").Tap();
   f.Wait([&] { return left.Exists() && !right.Exists(); });
-  key("toggle-sidebar").Tap();
+  f.ui.Pump(std::chrono::milliseconds(300));
+  search.Tap();
+  search.ReplaceText("conversation");
+  auto result = key("open-" + f.state->active.Get().value);
+  f.Wait([&] { return result.Exists(); });
+  result.Tap();
+  wait_chat();
+  Check(chat.One().value == "unsent draft", "search navigation discarded draft");
+  f.ui.SetWindowMetrics({.viewport = {568, 340}, .safe_area = {.right = 48, .left = 52}});
+  f.ui.Pump();
+  f.ui.Drag({72, 180}, {221, 185});
+  f.Wait([&] { return search.Exists(); });
+  f.ui.Drag({500, 180}, {340, 183});
+  wait_chat();
+  f.ui.Drag({500, 180}, {345, 182});
+  f.Wait([&] { return right.Exists(); });
+  f.ui.Drag({72, 180}, {220, 184});
   wait_chat();
   f.Close();
 }
