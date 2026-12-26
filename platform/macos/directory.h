@@ -1,6 +1,10 @@
 #pragma once
 
+// Accept the SDK's CF_ENUM typedef extension only while reading its headers.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Welaborated-enum-base"
 #include <CoreFoundation/CoreFoundation.h>
+#pragma clang diagnostic pop
 #include <sys/acl.h>
 
 namespace ariamist::workspace {

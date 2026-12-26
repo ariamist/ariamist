@@ -196,6 +196,11 @@ if (NOT EMSCRIPTEN)
     unset(HAVE_STRUCT_STAT_ST_MTIMESPEC CACHE)
     unset(HAVE_STRUCT_STAT_ST_MTIME_NSEC CACHE)
     ariamist_use_library(Git)
+    if (IOS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+        # libgit2 uses the SDK's zlib. Keep it explicit so HuxerUI writes -lz
+        # to the Xcode shell's link.rsp when merging the static archives.
+        target_link_libraries(ariamist PRIVATE z)
+    endif ()
     # libgit2 sets these as global cache entries during its configure. Keep later
     # third-party C libraries on the compiler default instead of strict C90.
     unset(CMAKE_C_STANDARD CACHE)
@@ -235,6 +240,11 @@ if (ARIAMIST_DESKTOP)
     ariamist_use_library(Archive)
     ariamist_use_library(DesktopUpdater)
     if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+        if (APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            # The macOS SDK's CF_ENUM expansion uses an extended enum typedef in C++.
+            get_target_property(updater_target HuxerUI::DesktopUpdater ALIASED_TARGET)
+            target_compile_options(${updater_target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wno-error=elaborated-enum-base>")
+        endif ()
         target_link_libraries(ariamist_core PUBLIC HuxerUI::DesktopUpdater)
     endif ()
     add_executable(ariamist_release EXCLUDE_FROM_ALL tools/release/main.cpp tools/release/manifest.cpp)

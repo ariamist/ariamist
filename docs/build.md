@@ -99,6 +99,10 @@ For Apple targets, SecureStorage needs `__STDC_WANT_LIB_EXT1__` before the first
 
 The [macOS](../cmake/webview-macos-cookie-keys.patch) and [iOS](../cmake/webview-ios-cookie-keys.patch) WebView patches use string values for `HttpOnly` and `SameSite=None` where Foundation lacks the corresponding constants.
 
+On macOS, upstream Clang diagnoses CoreFoundation's `CF_ENUM` typedefs as invalid C++. The directory adapter scopes an exception to the SDK include. DesktopUpdater treats the same diagnostic as a warning in its private C++ build.
+
+On iOS the app links the SDK's zlib explicitly. This places `-lz` in HuxerUI's generated `link.rsp` so Xcode can resolve the libgit2 compression functions in the combined archive.
+
 When upstream Clang 23 or newer compiles Objective-C++ for Apple platforms, [HuxerUIProject.cmake](../HuxerUIProject.cmake) disables class-selector stubs. This keeps the `.mm` bindings compatible with Xcode linkers that cannot resolve `objc_msgSendClass$` symbols. AppleClang and the C++ module scanner are unchanged.
 
 For Web, the static core and importing app use the same Emscripten PIC default. Enabling PIC only on the core changes Wasm target features such as `mutable-globals` and makes its compiled modules incompatible with the app.
