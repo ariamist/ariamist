@@ -169,7 +169,27 @@ Task<void> TestPresets(std::string base, std::string token) {
   }
   co_await Ready(host);
   if (mode.starts_with("exchange-")) co_await TestExchange(host, mode, base, token);
-  else if (mode == "save") co_await Save(host, base, token);
+  else if (mode == "ordinary") {
+    host->NewChat();
+    co_await Ready(host);
+    host->SelectModel(Find(host, "Review").model, true);
+    co_await Ready(host);
+    auto chat = host->conversation.Get();
+    auto sub = co_await chat->ObserveAsync([](auto) {});
+    Require(sub.Succeeded() && !host->UsingPreset() && !host->Folder(), "Expected ordinary chat");
+    co_await Send(host, "independent tasks", true);
+    auto view = chat->Snapshot();
+    Require(view->runs.size() == 3 && view->tools.empty(), "Expected two tool-free children");
+    for (int i = 1; i <= 2; ++i) {
+      const auto& child = view->runs[i];
+      const std::string task = i == 1 ? "Analyze sample" : "Review sample";
+      Require(child.parent == view->runs.front().id && child.model == host->next->model &&
+              child.delegated_task == task && child.state == kit::RunState::Succeeded &&
+              child.result && child.result->summary == task + " complete", "Incorrect subagent task or result");
+    }
+    host->SelectModel({"ariamist.echo"}, true);
+    co_await Ready(host);
+  } else if (mode == "save") co_await Save(host, base, token);
   else co_await Run(host, mode);
   bool closed = false;
   host->RequestClose([&] { closed = true; });

@@ -579,6 +579,22 @@ void LocaleTest(std::string_view mode, const char* path) {
   f.Close();
 }
 
+void SubagentHistoryTest(const char* path) {
+  Fixture f(false, {}, path);
+  auto add = f.ui.Find(UiSelector::Key("composer-add"));
+  auto activity = f.ui.Find(UiSelector::Text("Agent activity"));
+  f.Wait([&] { return add.Exists() && !f.state->busy; });
+  add.Tap();
+  f.Wait([&] { return activity.Exists(); });
+  f.ui.Pump(std::chrono::milliseconds(400));
+  activity.Tap();
+  f.Wait([&] {
+    return f.ui.Find(UiSelector::Text("Review sample")).Exists() &&
+           f.ui.Find(UiSelector::Text("Review sample complete")).Exists();
+  });
+  f.Close();
+}
+
 void DeleteDialogTest() {
   Fixture f;
   auto state = f.state;
@@ -1047,6 +1063,7 @@ int main(int argc, char** argv) {
     else if (name == "compact-stop") CompactStopTest();
     else if (name == "commands") CommandsTest();
     else if (name == "delete-dialog") DeleteDialogTest();
+    else if (argc == 3 && name == "subagent-history") SubagentHistoryTest(argv[2]);
     else if (argc == 3 && (name == "locale" || name == "localized")) LocaleTest(name, argv[2]);
     else if (name == "pagination") PaginationTest();
     else if (argc == 3 && (name == "configure" || name == "configured")) ModelTest(name, argv[2]);

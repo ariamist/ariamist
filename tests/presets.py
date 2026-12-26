@@ -40,7 +40,22 @@ class Handler(BaseHTTPRequestHandler):
             turns.append((prompt, result, sorted(functions)))
             child = prompt.startswith("child-")
             tool = None
-            if child:
+            reply = "reviewed" if child else "OK"
+            if prompt in ("Analyze sample", "Review sample"):
+                assert not functions and "independent tasks" not in str(messages)
+                reply = prompt + " complete"
+            elif prompt == "independent tasks":
+                assert set(functions) == {"agentkit_delegate"}
+                if result:
+                    children = json.loads(messages[-1]["content"])
+                    assert [c["summary"] for c in children] == ["Analyze sample complete", "Review sample complete"]
+                else:
+                    tool = "agentkit_delegate"
+                    targets = functions[tool]["parameters"]["properties"]["requests"]["items"]["properties"]["agent"]["enum"]
+                    assert targets == ["ariamist.analyst", "ariamist.reviewer"]
+                    args = {"requests": [{"agent": targets[0], "text": "Analyze sample"},
+                                         {"agent": targets[1], "text": "Review sample"}]}
+            elif child:
                 assert set(functions) == {"read_file", "search_files"}
                 assert "Read only." in str(messages) and "Revised instructions." not in str(messages)
                 assert "Delegate a review." not in str(messages)
@@ -65,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
                         "function": {"name": tool, "arguments": json.dumps(args)}}
                 response = event({"role": "assistant", "tool_calls": [call]}) + event({}, "tool_calls")
             else:
-                response = event({"content": "reviewed" if child else "OK"}) + event({}, "stop")
+                response = event({"content": reply}) + event({}, "stop")
             response += b"data: [DONE]\n\n"
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -118,6 +133,9 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     run("published")
     assert sum(prompt == "child-published" and not result for prompt, result, _ in turns) == 1
     note.write_text("color: green")
+    run("ordinary")
+    subprocess.run([sys.argv[1], "subagent-history", str(database)], check=True, timeout=20,
+                   env=dict(os.environ, XDG_DATA_HOME=temp, ARIAMIST_API_KEY="", ARIAMIST_MODEL="", ARIAMIST_BASE_URL=""))
     with sqlite3.connect(database) as db:
         stored = db.execute("SELECT key,value FROM ariamist_settings WHERE key LIKE 'preset/%'").fetchall()
         assert len(stored) == 4

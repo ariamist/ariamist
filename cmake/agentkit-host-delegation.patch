@@ -1,0 +1,44 @@
+--- a/src/run.cpp
++++ b/src/run.cpp
+@@ -992,4 +992,7 @@
+       request.tools = co_await DiscoverModelTools(*this, session, run, &input);
+       if (run.stop.stop_requested()) co_return Fail<ModelReply>(ErrorCode::AlreadyClosed, "Run closed");
++      if (std::ranges::find(input.allowed_tools, DelegationToolId) != input.allowed_tools.end()) {
++        if (auto delegation = DelegationTool(run)) request.tools.push_back(std::move(*delegation));
++      }
+       for (auto& tool : SkillTools(request)) {
+         if (std::ranges::find(input.allowed_tools, tool.tool.id) != input.allowed_tools.end())
+--- a/src/delegation.cpp
++++ b/src/delegation.cpp
+@@ -417,5 +417,8 @@
+       }
+     }
+-    requests.push_back({AgentId{item.at("agent").get<std::string>()}, std::move(input)});
++    DelegateRequest child{AgentId{item.at("agent").get<std::string>()}, std::move(input)};
++    // Hosted completions opt in explicitly and stay on the exact model selected for this turn.
++    if (run.host_model_step) child.model = run.view.model;
++    requests.push_back(std::move(child));
+   }
+   auto result = co_await Delegate(id, std::move(command), std::move(requests));
+--- a/include/huxerui/agentkit/session.h
++++ b/include/huxerui/agentkit/session.h
+@@ -953,4 +953,6 @@
+   /// Live transient runtime status note (e.g. context compaction or retry backoff), cleared on completion.
+   std::string status_detail;
++  /// Task text for the current principal's delegated Runs, projected from the committed input.
++  std::string delegated_task;
+ };
+ 
+--- a/src/session_queries.cpp
++++ b/src/session_queries.cpp
+@@ -239,5 +239,9 @@
+   const auto& committed = session.retention == SessionRetention::Stored
+       ? saved_sessions.at(session.summary.id).image : ephemeral_sessions.at(session.summary.id);
+-  for (const auto& run : committed.runs) FilterRunArtifacts(result.runs.emplace_back(run.view), permitted);
++  for (const auto& run : committed.runs) {
++    auto& view = result.runs.emplace_back(run.view);
++    FilterRunArtifacts(view, permitted);
++    if (view.parent && run.principal == user) view.delegated_task = run.input.text;
++  }
+   std::map<MessageId, RunSteerSnapshot*> unapplied;
+   for (auto& run : result.runs) {

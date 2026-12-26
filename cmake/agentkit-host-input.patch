@@ -1,0 +1,20 @@
+--- a/src/run.cpp
++++ b/src/run.cpp
+@@ -983,5 +983,5 @@
+     if (!goal_context.Succeeded()) co_return Result::Failure(goal_context.Error());
+     if (goal_context.Value()) request.items.push_back(std::move(*goal_context.Value()));
+-    if (!allow_tools) request.items.push_back(ModelContent{ModelContent::Role::User, input.instruction});
++    if (!allow_tools && !input.instruction.empty()) request.items.push_back(ModelContent{ModelContent::Role::User, input.instruction});
+     std::size_t inherited_items = 0;
+     auto prepared = co_await PrepareModelRequest(*this, session, run, request, inherited_items);
+@@ -1006,4 +1006,10 @@
+     if (run.stop.stop_requested()) co_return Fail<ModelReply>(ErrorCode::AlreadyClosed, "Run closed");
+     if (!compacted.Succeeded()) co_return Result::Failure(compacted.Error());
++    // Keep the persisted step marker aligned with run.items through compaction.
++    // An empty instruction adds no extra user message to the provider request.
++    if (allow_tools && input.instruction.empty()) {
++      const auto index = inherited_items + *run.host_model_step->input_index;
++      request.items.erase(request.items.begin() + index);
++    }
+     auto media = co_await PrepareModelMedia(*this, session, run, request);
+     if (!media.Succeeded()) co_return Result::Failure(media.Error());

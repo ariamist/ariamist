@@ -70,6 +70,14 @@ The OS vault stores API keys on supported systems. If saving fails, the app warn
 
 Ariamist shows recovery guidance in English or Chinese. A rate-limited model request may make two more attempts within the same run before publishing output. After an interrupted stream, check the partial answer before retrying. If a tool outcome is unknown, verify the original operation first.
 
+## Subagents in ordinary chats
+
+Select a saved Chat Completions model that supports tool calls. Ask it to analyze independent parts of a problem or review a draft. The model decides when to delegate. No preset, folder grant or restart is needed. Echo and text-only models cannot delegate.
+
+The Analyst and Reviewer use the same model revision as the parent. Each receives its assigned text and any explicitly selected sources. They cannot call tools, read folders, contact MCP servers or delegate again. The result returns to the parent for synthesis. Each child has one model turn, a 32,768-token budget and a two-minute deadline, subject to the remaining parent budget. Up to two children run concurrently. Cancelling the parent stops its children. Delegation can incur additional model usage.
+
+Open **+ → Agent activity** or use the entry in the context panel to see task text, status, usage and results. The activity stays with that conversation after restart.
+
 ## Agent presets
 
 Open **Agents** in the sidebar on a native build. Set the name, instructions, default model, folder permissions, permitted delegates and per-task model and tool limits. Use a saved model with tool support for folder access or delegation. Restart to register new versions. Choose **Start chat**, or open a folder chat first and choose **Start in current folder** to create an independent conversation. Grant folder access separately in each chat. Select the agent name by the composer to inspect parent and child runs, approvals, usage and completion status.

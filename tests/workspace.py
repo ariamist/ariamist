@@ -129,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
                              if item["function"]["description"] == "external operation")
                 calls[prompt] = (alias, calls[prompt][1])
                 expected.append(alias)
-            assert sorted(tools) == sorted(expected)
+            assert sorted(tools) == sorted(expected + ["agentkit_delegate"])
             if prompt in calls and not result:
                 name, arguments = calls[prompt]
                 call = {"index": 0, "id": "call_" + prompt, "type": "function",

@@ -156,7 +156,7 @@ kit::Async<void> AgentAppState::StartAsync() {
     if (!registered.Succeeded()) co_return registered;
     catalogs = mcp_->Ids();
   }
-  if (!profile_ || !folders_->Available()) {
+  if (!profile_) {
     auto agent = runtime_->RegisterAgent({
         .definition = {
             .ref = {.id = kDefaultAgent, .version = 1},

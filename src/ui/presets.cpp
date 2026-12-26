@@ -285,8 +285,17 @@ View ActivityDialog(DialogContext dialog, std::shared_ptr<kit::Conversation> cha
   std::vector<View> rows{DialogHeader(app::strings::agent_activity)};
   auto current = snapshot.Get();
   const auto& theme = UseTheme();
+  const auto analyst = UseString(app::strings::agent_analyst);
+  const auto reviewer = UseString(app::strings::agent_reviewer);
   if (current) {
+    const bool ordinary = host->AgentLabel(current->summary.agent).empty();
+    if (ordinary && std::ranges::none_of(current->runs, [](const auto& run) { return run.parent.has_value(); }))
+      rows.push_back(Text(app::strings::agent_empty, TextRole::Body).With(Foreground(theme.colors.on_surface_variant)));
     for (const auto& run : std::views::reverse(current->runs)) {
+      if (ordinary && !run.parent) continue;
+      auto label = host->AgentLabel(run.agent);
+      if (run.agent.id.value == "ariamist.analyst") label = analyst;
+      if (run.agent.id.value == "ariamist.reviewer") label = reviewer;
       const auto tone = run.state == kit::RunState::Succeeded ? BadgeTone::Success
                       : run.state == kit::RunState::Failed ? BadgeTone::Danger
                       : run.state == kit::RunState::WaitingForInput || run.state == kit::RunState::WaitingForReply
@@ -295,12 +304,18 @@ View ActivityDialog(DialogContext dialog, std::shared_ptr<kit::Conversation> cha
                       : BadgeTone::Accent;
       std::vector<View> card{
         Row {
-          Text(host->AgentLabel(run.agent), TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+          Text(label.empty() ? run.agent.id.value : label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
               .With(Grow()).Key("agent-run-" + run.id.value),
           Badge(Status(run), tone),
         }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
         Text(run.id.value, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
       };
+      if (!run.delegated_task.empty())
+        card.push_back(Text(run.delegated_task, TextRole::Body).Key("agent-task-" + run.id.value));
+      if (run.parent && run.result && !run.result->summary.empty()) {
+        card.push_back(SectionTitle(app::strings::agent_result));
+        card.push_back(Text(run.result->summary, TextRole::Body).Key("agent-result-" + run.id.value));
+      }
       if (run.parent)
         card.push_back(Text(StringVariant::Format(app::strings::agent_parent, run.parent->value), TextRole::Label)
                            .With(Foreground(theme.colors.on_surface_variant)));

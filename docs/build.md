@@ -100,3 +100,5 @@ For Apple targets, SecureStorage needs `__STDC_WANT_LIB_EXT1__` before the first
 For Web, the static core and importing app use the same Emscripten PIC default. Enabling PIC only on the core changes Wasm target features such as `mutable-globals` and makes its compiled modules incompatible with the app.
 
 With HuxerUI 0.9.5 and a Lib-Markdown that supplies inline code backgrounds, the [span compatibility patch](../cmake/agentkit-span-background.patch) leaves rendering to the text spans.
+
+The [host delegation patch](../cmake/agentkit-host-delegation.patch) exposes AgentKit's built-in delegation tool to explicitly opted-in hosted completions, pins the child to the parent model revision and projects task text into the owning user's snapshot. The [host input patch](../cmake/agentkit-host-input.patch) keeps empty host instructions out of model requests. A local AgentKit override must provide these interfaces and behaviors too. The offline `ariamist.presets` test exercises ordinary delegation and reopens the task history through the UI.

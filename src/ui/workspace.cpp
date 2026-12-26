@@ -821,7 +821,6 @@ View ComposerAddMenu() {
   const bool can_history = folder && folder->granted && chat;
   const bool can_rules = folder || has_roots;
   const bool can_collab = state->Collaborative();
-  const bool can_activity = state->UsingPreset() && chat;
   const auto skill_label = draft.skills->empty()
       ? UseString(app::strings::skill_choose)
       : "skills/" + draft.skills->front().id.value + " · v" + std::to_string(draft.skills->front().version);
@@ -883,7 +882,7 @@ View ComposerAddMenu() {
           dialogs.Show(CollaborationDialog);
         }));
       }
-      if (can_activity) {
+      if (chat) {
         items.emplace_back(MenuItem(app::strings::agent_activity, [=] {
           dialogs.Show([=](DialogContext d) { return AgentActivityDialog(d, chat); });
         }));
@@ -1059,7 +1058,7 @@ View ContextPanel() {
   }
   tools_card.push_back(NavRow(app::images::ic_plug, app::strings::mcp_servers,
       [dialogs] { dialogs.Show(McpDialog); }));
-  if (state->UsingPreset() && chat) {
+  if (chat) {
     tools_card.push_back(NavRow(app::images::ic_agents, app::strings::agent_activity,
         [dialogs, chat] { dialogs.Show([chat](DialogContext d) { return AgentActivityDialog(d, chat); }); }));
   }

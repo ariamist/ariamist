@@ -84,7 +84,13 @@ View AgentWorkspace() {
     kit::AgentChatOptions options{.composer = {.draft = draft.text, .sources = draft.sources, .skills = draft.skills}};
     options.composer.focus = composer_focus;
     if (state->Collaborative()) options.renderers.form = ariamist::ReviewReply;
-    options.labels.agent = [state](const kit::AgentRef& ref) { return state->AgentLabel(ref); };
+    const auto analyst = UseString(app::strings::agent_analyst);
+    const auto reviewer = UseString(app::strings::agent_reviewer);
+    options.labels.agent = [state, analyst, reviewer](const kit::AgentRef& ref) {
+      if (ref.id.value == "ariamist.analyst") return analyst;
+      if (ref.id.value == "ariamist.reviewer") return reviewer;
+      return state->AgentLabel(ref);
+    };
     if (auto images = state->Images()) {
       options.renderers.artifact_summary = [images, session = state->active.Get()](
           const kit::ArtifactPreview& preview, std::shared_ptr<kit::Conversation>) -> std::optional<View> {
