@@ -73,6 +73,15 @@ Task<void> TestImages(std::string base, std::string token) {
     preview.actor.session = another;
     auto shown = co_await callbacks.preview(preview);
     Require(shown.Succeeded() && host->Images()->Preview(another, preview.artifact), "Missing image preview");
+    auto second = host->Images()->Stage(another, "other.png", image, true);
+    Require(second.Succeeded(), "Cannot stage second preview");
+    auto saved = co_await callbacks.resolve_staged_attachment(user, another, second.Value()->id);
+    Require(saved.Succeeded(), "Cannot save second preview");
+    kit::ArtifactResolveRequest next{preview.actor, {second.Value()->id, 1}, saved.Value().storage_handle};
+    auto other = co_await callbacks.preview(next);
+    Require(other.Succeeded() && host->Images()->Preview(another, next.artifact) &&
+            host->Images()->Preview(another, preview.artifact) &&
+            !host->Images()->Preview(host->active.Get(), next.artifact), "Preview collision or cross-chat preview");
     preview.actor.session = host->active.Get();
     auto leaked = co_await callbacks.open(preview);
     Require(!leaked.Succeeded(), "Side chat image opened in parent chat");
@@ -106,6 +115,9 @@ Task<void> TestImages(std::string base, std::string token) {
       for (const auto& block : message.blocks)
         if (auto* image = std::get_if<kit::ArtifactBlock>(&block.body)) prior = image->artifact;
     Require(prior && !prior->id.value.empty() && prior->version == 1, "Attachment missing from restored history");
+    auto authorized = co_await chat->PreviewArtifactAsync(*prior);
+    Require(authorized.Succeeded() && host->Images()->Preview(host->active.Get(), *prior),
+            "Cannot render image after reopening chat");
     co_await Send(host, "follow-up", true);
     // Historical images are sent again only with an explicit attachment reference.
     kit::SendInput request{.text = "reattach", .attachments = {*prior}};

@@ -1,4 +1,5 @@
 #include "workspace/desktop.h"
+#include "workspace/preview.h"
 
 #include <algorithm>
 #include <array>
@@ -126,14 +127,15 @@ std::string Version(const Info& info) {
          std::to_string(info.ftLastWriteTime.dwLowDateTime) + ":" + std::to_string(info.nFileSizeLow);
 }
 
-bool Inspect(HANDLE handle, const std::wstring& path, Info& info, bool folder, bool selected = false) {
+bool Inspect(HANDLE handle, const std::wstring& path, Info& info, bool folder, bool selected = false,
+             std::size_t maximum = limit) {
   if (handle == INVALID_HANDLE_VALUE || GetFileType(handle) != FILE_TYPE_DISK ||
       !GetFileInformationByHandle(handle, &info)) return false;
   auto flags = info.dwFileAttributes;
   if (flags & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_OFFLINE) ||
       (!selected && (flags & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) ||
       bool(flags & FILE_ATTRIBUTE_DIRECTORY) != folder ||
-      (!folder && (info.nNumberOfLinks != 1 || info.nFileSizeHigh || info.nFileSizeLow > limit))) return false;
+      (!folder && (info.nNumberOfLinks != 1 || info.nFileSizeHigh || info.nFileSizeLow > maximum))) return false;
   // Compare the resolved spelling too, so short aliases cannot name a hidden entry.
   std::wstring actual(path.size() + 1, L'\0');
   auto length = GetFinalPathNameByHandleW(handle, actual.data(), static_cast<DWORD>(actual.size()), FILE_NAME_NORMALIZED);
@@ -227,19 +229,23 @@ bool Owned(HANDLE handle) {
   return matches;
 }
 
-std::optional<FileSnapshot> Snapshot(const std::wstring& path, std::stop_token stop, bool editable = false) {
+std::optional<FileSnapshot> Snapshot(const std::wstring& path, std::stop_token stop, bool editable = false,
+                                     const PreviewFormat* preview = nullptr) {
+  const auto maximum = preview ? preview->bytes : limit;
   if (stop.stop_requested()) return {};
   Handle file(CreateFileW(path.c_str(), GENERIC_READ | (editable ? GENERIC_WRITE | DELETE : 0),
                           FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   Info info{}, end{};
-  if (!Inspect(file.get(), path, info, false) || (editable &&
+  if (!Inspect(file.get(), path, info, false, false, maximum) || (editable &&
       ((info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) || !Owned(file.get()))))
     return {};
   std::string text(info.nFileSizeLow, '\0');
   DWORD read = 0;
   if (!ReadFile(file.get(), text.data(), info.nFileSizeLow, &read, nullptr) || read != info.nFileSizeLow ||
-      stop.stop_requested() || !workspace::ValidText(text) || !Inspect(file.get(), path, end, false) ||
+      stop.stop_requested() || ((!preview || preview->IsText()) && !workspace::ValidText(text)) ||
+      !Inspect(file.get(), path, end, false, false, maximum) ||
       Version(info) != Version(end)) return {};
+  if (preview) return FileSnapshot{std::move(text), {}};
   auto version = Version(info) + ":" + Digest(text);
   return FileSnapshot{std::move(text), std::move(version)};
 }
@@ -414,6 +420,15 @@ std::optional<FileSnapshot> InspectFile(Directory directory, std::string path, s
   Path file;
   if (!file.Target(directory, path)) return {};
   return Snapshot(file.full, stop);
+}
+
+std::optional<std::string> Preview(Directory directory, std::string path, std::stop_token stop) {
+  Path file;
+  if (!file.Target(directory, path)) return {};
+  const auto format = FileFormat(path);
+  auto data = Snapshot(file.full, stop, false, &format);
+  if (!data) return {};
+  return std::move(data->text);
 }
 
 bool Visit(const Directory& directory, const std::string& path, const Visitor& visitor) {

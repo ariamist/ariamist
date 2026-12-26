@@ -77,6 +77,9 @@ enum class RightTabKind { SideChat, Context, Terminal, Browser, Files, Changes }
 struct RightTab {
   std::uint64_t id = 0;
   RightTabKind kind = RightTabKind::SideChat;
+  std::string target;
+  std::string session;
+  std::string root;
   bool operator==(const RightTab&) const = default;
 };
 
@@ -147,8 +150,11 @@ huxerui::View RightSidebar();
 huxerui::View RightSidebarHeader();
 huxerui::View RightSidebarBody();
 huxerui::View TerminalPanel();
-huxerui::View BrowserPanel();
-huxerui::View FilesPanel();
+huxerui::View BrowserPanel(std::string initial = "about:blank");
+huxerui::View FilesPanel(std::string initial = {});
+huxerui::View ChatMedia(huxerui::View body);
+std::optional<huxerui::View> ChatImageBlock(const huxerui::agentkit::Message& message,
+    const huxerui::agentkit::ContentBlock& block, std::shared_ptr<huxerui::agentkit::Conversation> chat);
 #if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
 huxerui::View ChangesPanel(std::string root, std::size_t completed_runs);
 #endif

@@ -143,7 +143,8 @@ void LaunchPickImages(Host host, std::shared_ptr<Workspace> workspace,
   if (sources->attachments.size() >= Attachments::MaxImages) return;
   failed = false;
   auto busy = State<bool>{true};
-  tasks.Launch(SelectImages(std::move(picker), std::move(sources), ImageImporter(std::move(host), sources), busy, failed));
+  auto importer = ImageImporter(std::move(host), sources);
+  tasks.Launch(SelectImages(std::move(picker), std::move(sources), std::move(importer), busy, failed));
 }
 
 [[huxerui::composable]]

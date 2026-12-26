@@ -5,6 +5,7 @@
 
 namespace ariamist::desktop {
 inline constexpr std::size_t limit = 64 * 1024;
+std::optional<std::string> Preview(Directory directory, std::string path, std::stop_token stop);
 std::string Digest(std::string_view text);
 std::optional<Directory> InspectDirectory(std::string path);
 std::optional<FileSnapshot> InspectFile(Directory directory, std::string path, std::stop_token stop);

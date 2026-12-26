@@ -1,6 +1,7 @@
 #include <app_resources.h>
 #include "ui/design.h"
 #include "ui/workspace.h"
+#include "ui/preview.h"
 
 #include <huxerui/codeeditor.h>
 #include <huxerui/markdown.h>
@@ -33,11 +34,6 @@ namespace {
 struct TerminalState {
   std::optional<terminal::TerminalSession> session;
   std::string error;
-};
-
-struct FilesView {
-  std::string text;
-  bool markdown = false;
 };
 
 enum class ConnectionKind { Ssh, Wsl };
@@ -114,17 +110,6 @@ void SaveConnections(AgentAppState& state, const std::vector<Connection>& connec
     });
   }
   state.SetPreference("connections", json.dump());
-}
-
-bool Matches(const std::string& path, const char* suffix) {
-  const auto size = std::char_traits<char>::length(suffix);
-  if (path.size() < size) return false;
-  for (std::size_t i = 0; i < size; ++i) {
-    char a = path[path.size() - size + i];
-    if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
-    if (a != suffix[i]) return false;
-  }
-  return true;
 }
 
 std::string Join(const std::string& directory, const std::string& name) {
@@ -384,12 +369,12 @@ View TerminalPanel() {
 }
 
 [[huxerui::composable]]
-View BrowserPanel() {
+View BrowserPanel(std::string initial) {
   auto controller = UseWebViewController();
   const auto& theme = UseTheme();
-  auto address = UseState(TextEditingValue::FromText("about:blank"));
-  auto current = UseState(std::string("about:blank"));
-  auto navigation = UseState(WebViewNavigationState{.url = "about:blank"});
+  auto address = UseState(TextEditingValue::FromText(initial));
+  auto current = UseState(initial);
+  auto navigation = UseState(WebViewNavigationState{.url = initial});
   auto failed = UseState(std::string{});
 
   auto navigate = [address, current, controller] {
@@ -445,12 +430,13 @@ View BrowserPanel() {
         .On<WebViewEvents::LoadFailed>([failed](const WebViewLoadError& error) {
           failed = error.message;
         })
-        .With(Grow(1.0F), ClipChildren()),
+        // Inserting or clearing the error banner must not remount the native view and retry the URL.
+        .With(Grow(1.0F), ClipChildren()).Key("browser-webview"),
   }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface));
 }
 
 [[huxerui::composable]]
-View FilesPanel() {
+View FilesPanel(std::string initial) {
   auto state = UseService<AgentAppState>();
   auto tasks = UseTaskScope();
   const auto& theme = UseTheme();
@@ -458,10 +444,12 @@ View FilesPanel() {
   const auto files_failed = UseString(app::strings::files_failed);
   const auto files_unreadable = UseString(app::strings::files_unreadable);
   auto editor = codeeditor::UseCodeEditor();
-  auto relative = UseState(std::string{});
-  auto open = UseState(std::string{});
+  const auto slash = initial.rfind('/');
+  auto relative = UseState(slash == initial.npos ? std::string{} : initial.substr(0, slash));
+  auto open = UseState(initial);
   auto entries = UseState(std::vector<FileEntry>{});
-  auto content = UseState(std::shared_ptr<FilesView>{});
+  auto content = UseState(std::shared_ptr<const FileContent>{});
+  auto source = UseState(false);
   auto loading = UseState(false);
   auto error = UseState(std::string{});
   auto epoch = UseState(0);
@@ -472,19 +460,19 @@ View FilesPanel() {
   const auto relative_path = relative.Get();
   const auto open_path = open.Get();
 
-  Lifecycle([state, tasks, relative_path, open_path, root, entries, content, loading, error] {
+  Lifecycle([state, tasks, relative_path, open_path, root, session_key, entries, content, loading, error, source] {
+    source = false;
+    content = nullptr;
+    entries = std::vector<FileEntry>{};
     if (root.empty()) return std::function<void()>{[] {}};
     loading = true;
     error = {};
-    if (!open_path.empty()) content = nullptr;
-    auto worker = tasks.Launch([state, relative_path, open_path, entries, content, loading, error]() -> Task<void> {
+    auto worker = tasks.Launch([state, relative_path, open_path, root, session_key, entries, content, loading, error]() -> Task<void> {
       if (!open_path.empty()) {
         auto read = co_await state->ReadFileAsync(open_path);
         if (read.Succeeded()) {
-          auto view = std::make_shared<FilesView>();
-          view->text = std::move(read).Value();
-          view->markdown = Matches(open_path, ".md") || Matches(open_path, ".markdown");
-          content = std::move(view);
+          content = std::make_shared<FileContent>(FileContent{
+              FileFormat(open_path), std::move(read).Value(), open_path, session_key, root});
         } else error = read.Error().message;
       } else {
         auto list = co_await state->ListFilesAsync(relative_path);
@@ -520,9 +508,18 @@ View FilesPanel() {
       : View(Text(open_path, TextRole::Label).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis)
                  .With(Grow(), Foreground(theme.colors.on_surface)));
   const bool can_go_up = !open_path.empty() || !relative_path.empty();
+  const auto view = content.Get();
+  const bool ready = view && view->path == open_path && view->session == session_key && view->root == root;
+  View toggle;
+  if (ready && view->format.HasSource()) {
+    toggle = CompactPillButton(source.Get() ? app::strings::files_preview : app::strings::files_source,
+        [source] { source = !source.Get(); }, {}, false, true, "files-toggle-source");
+  }
 
   View body;
-  if (loading.Get()) {
+  if (FileFormat(open_path).kind == PreviewKind::LegacyOffice) {
+    body = Text(app::strings::files_legacy_office, TextRole::Label).With(Padding(12.0F));
+  } else if (loading.Get()) {
     body = Column {
       Row {
         ProgressCircle().With(Frame{.width = 14.0F, .height = 14.0F}),
@@ -573,16 +570,18 @@ View FilesPanel() {
     body = ScrollView {
       Column(std::move(rows)).With(Spacing(1.0F), Padding(6.0F), CrossAlign(CrossAxisAlignment::Stretch)),
     }.With(ScrollBar(), Grow(1.0F));
-  } else if (const auto view = content.Get()) {
-    if (view->markdown) {
+  } else if (ready) {
+    if (view->format.kind == PreviewKind::Markdown) {
       body = ScrollView {
         Column {
-          markdown::Markdown(view->text),
+          markdown::Markdown(view->bytes),
         }.With(Padding(10.0F), CrossAlign(CrossAxisAlignment::Stretch)),
       }.With(ScrollBar(), Grow(1.0F));
+    } else if (view->format.kind != PreviewKind::Text && !source.Get()) {
+      body = PreviewPane(view);
     } else {
       codeeditor::EditorOptions options;
-      options.document = view->text;
+      options.document = view->bytes;
       options.settings = codeeditor::EditorSettings{};
       options.settings.read_only = true;
       options.theme = codeeditor::EditorTheme::FromThemeSpec(theme);
@@ -599,6 +598,7 @@ View FilesPanel() {
       ActionIcon(app::images::ic_arrow_left, app::strings::files_back, go_up,
                  false, can_go_up, "files-back", 24.0F),
       std::move(title),
+      std::move(toggle),
       ActionIcon(app::images::ic_refresh, app::strings::files_refresh, [epoch] { epoch = epoch.Get() + 1; },
                  false, true, "files-refresh", 24.0F),
     }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),

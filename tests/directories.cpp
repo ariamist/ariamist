@@ -1,4 +1,5 @@
 #include "workspace/access.h"
+#include "workspace/preview.h"
 
 #include <filesystem>
 #include <fstream>
@@ -55,6 +56,28 @@ void TestDirectories() {
   Write(folder / "invalid", "\xff");
   for (auto bad : {"binary", "large", "invalid"})
     RequireDirectory(!files.read(*root, bad, {}), "unexpected file accepted");
+  const std::string image(80000, '\0');
+  Write(folder / "image.PnG", image);
+  RequireDirectory(files.preview(*root, "image.PnG", {}) == image &&
+                   !files.read(*root, "image.PnG", {}) && !files.snapshot(*root, "image.PnG", {}),
+                   "binary preview must not expand agent read or edit access");
+  RequireDirectory(!files.preview(*root, "binary", {}) && !files.preview(*root, "../image.PnG", {}),
+                   "preview accepted an invalid text file or path");
+  std::stop_source cancelled;
+  cancelled.request_stop();
+  RequireDirectory(!files.preview(*root, "image.PnG", cancelled.get_token()), "revoked preview");
+  fs::create_hard_link(folder / "image.PnG", folder / "linked.png");
+  RequireDirectory(!files.preview(*root, "linked.png", {}), "preview followed a hard link");
+  fs::remove(folder / "linked.png");
+  fs::resize_file(folder / "image.PnG", ariamist::FileFormat("image.png").bytes + 1);
+  RequireDirectory(!files.preview(*root, "image.PnG", {}), "oversized preview");
+  fs::remove(folder / "image.PnG");
+  using enum ariamist::PreviewKind;
+  RequireDirectory(ariamist::FileFormat("example.svg").HasSource() && ariamist::FileFormat("index.HTML").HasSource() &&
+                   ariamist::FileFormat("report.PDF").kind == Pdf && ariamist::FileFormat("table.xlsx").kind == Office &&
+                   ariamist::FileFormat("table.xls").kind == LegacyOffice && ariamist::FileFormat("sound.wav").kind == Audio &&
+                   ariamist::FileFormat("film.mp4").kind == Video && ariamist::FileFormat("readme.MD").kind == Markdown,
+                   "preview format detection");
   fs::create_hard_link(target, folder / "other");
   RequireDirectory(!files.read(*root, path, {}), "hard link");
   fs::remove(folder / "other");

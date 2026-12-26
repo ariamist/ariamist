@@ -76,6 +76,8 @@ struct DirectoryBackend {
   std::function<std::vector<SkillFiles>(Directory, std::string, std::stop_token, std::stop_token)> skills;
   std::function<std::optional<std::vector<DirectoryEntry>>(Directory, std::string, std::stop_token)> list;
   std::function<std::vector<ShellOption>()> shells;
+  // UI-only snapshots. Agent tools continue to use read and snapshot.
+  std::function<std::optional<std::string>(Directory, std::string, std::stop_token)> preview;
 };
 
 #if ARIAMIST_DESKTOP

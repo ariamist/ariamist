@@ -18,7 +18,27 @@ huxerui run linux
 
 On Linux, `ariamist_tests live-probe` runs the same short Chat Completions connection test with an explicit HTTPS endpoint and process-only credentials supplied through the three environment variables above. It is opt-in and excluded from CTest. It prints a chunk count or an error category. Keep credentials out of shell history and project files.
 
+## Chat links and images
+
+Click an HTTP or HTTPS URL in the main chat to open a **Browser** tab. Click a workspace path such as `src/main.cpp:42`, `root1/README.md` or a Markdown link to open a **Files** tab. Line numbers are removed when opening the file. The file browser uses the currently authorized project directory. Paths outside it cannot be opened from a message.
+
+Right-click a reference to copy the link or absolute path, or to choose where to open it. External opening uses the default system application when supported and is limited to web links and recognized document, source and media types. Drag to select text as usual.
+
+Both participants can use Markdown such as `![Screenshot](screenshots/main.png)`. Local PNG and JPEG images appear inline with folder access. Click to inspect the image in **Files**. Remote images open in **Browser** on click so reading the conversation does not send requests to third parties. A Markdown picture is a display reference. To send image pixels to a vision model, attach the image as described under [Image attachments](#image-attachments).
+
+## File previews
+
+Open **Files** in the right sidebar after granting access to a desktop workspace. Open a PNG, JPEG, GIF, WebP or SVG image and use the wheel or the zoom buttons. Drag to pan. Double-click to switch between fitting the image and viewing it at original size. **Source** and **Preview** switch between code and the rendered SVG or static HTML. HTML previews disable document scripts and external assets. Audio and video playback depends on the WebView's installed codecs.
+
+PDF and PPTX previews have page controls. DOCX text adapts to the sidebar width, and XLSX workbooks have sheet tabs. Office previews are read-only and support unencrypted Open XML files. Convert legacy DOC, XLS or PPT files before opening them.
+
+Previews read an authorized local snapshot. The size limits are 4 MiB for SVG and HTML, 16 MiB for other images, 32 MiB for Office and 64 MiB for PDF, audio and video. Text and Markdown retain the 64 KiB limit. Opening a preview does not attach the file to a message or extend the model's tool permissions.
+
 ## Sessions and settings
+
+Hover over the ring in the main composer to see estimated input tokens for the latest model request. When a model supplies a budget, the ring uses the remaining input capacity after output reserves as its scale. When the limit is unknown, the tooltip labels the 131,072-token reference scale. This display does not change the model limit or trigger compaction.
+
+Right-click the desktop tray icon to show Ariamist, start a new chat or quit. On Windows and macOS, the menu follows the app's light or dark appearance. Windows uses the system menu in high contrast mode. On Linux, the desktop panel draws the menu using its own theme.
 
 To get a different answer after a reply finishes, send a follow-up with the changes you want. **Retry** is available for eligible failed requests.
 
@@ -175,7 +195,7 @@ For the latest version, **Propose revision** replaces the approved fragment and 
 
 When saving a Chat Completions, Gemini GenerateContent or Gemini Interactions model, enable **Model accepts images** only if the specific endpoint accepts vision requests. This setting is off by default and belongs to the saved model revision. The text-only connection probe cannot verify image support.
 
-Use **Add image**, paste an image or drop PNG and JPEG files into the main composer. Each image must be at most 2 MiB and 16 megapixels. Each message accepts up to four images totaling at most 3 MiB. Other input and history count toward the model context budget. Review the thumbnails before sending. Switching to a text-only model keeps the draft until you remove the images or select a compatible model.
+Use **Add image**, paste an image or drop PNG and JPEG files into the main composer. Each image must be at most 2 MiB and 16 megapixels. Each message accepts up to four images totaling at most 3 MiB. Other input and history count toward the model context budget. Click a thumbnail before or after sending to view the full image and copy it. Switching to a text-only model keeps the draft until you remove the images or select a compatible model.
 
 Draft images stay in memory. Submitting an image to a normal conversation stores its exact bytes in the local profile, including any embedded metadata. Click the image entry to preview it after restart. A normal follow-up does not automatically send the previous image again. Deleting the conversation removes the stored images. Side chats do not inherit images from the parent conversation. After the first side chat question you can paste or drop images into its separate composer when the session model accepts images. Side chat images live in memory until exit with a combined 16 MiB limit.
 

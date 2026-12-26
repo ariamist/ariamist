@@ -1,5 +1,6 @@
 #if ARIAMIST_DESKTOP && !defined(_WIN32)
 #include "desktop.h"
+#include "preview.h"
 #include <array>
 #include <algorithm>
 #include <cerrno>
@@ -43,10 +44,11 @@ bool SameVersion(const struct stat& a, const struct stat& b) {
          Changed(a).tv_sec == Changed(b).tv_sec && Changed(a).tv_nsec == Changed(b).tv_nsec;
 }
 
-std::optional<FileSnapshot> Snapshot(int fd, std::stop_token stop) {
+std::optional<FileSnapshot> Snapshot(int fd, std::stop_token stop, const PreviewFormat* preview = nullptr) {
+  const auto maximum = preview ? preview->bytes : limit;
   struct stat info{};
   if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-      info.st_nlink != 1 || info.st_size < 0 || static_cast<std::size_t>(info.st_size) > limit) return {};
+      info.st_nlink != 1 || info.st_size < 0 || static_cast<std::uint64_t>(info.st_size) > maximum) return {};
   std::string output;
   std::array<char, 4096> buffer{};
   while (!stop.stop_requested()) {
@@ -54,23 +56,36 @@ std::optional<FileSnapshot> Snapshot(int fd, std::stop_token stop) {
     if (count == 0) {
       struct stat end{};
       if (fstat(fd, &end) != 0 || !SameVersion(info, end) ||
-          !workspace::ValidText(output)) return {};
+          ((!preview || preview->IsText()) && !workspace::ValidText(output))) return {};
+      if (preview) return FileSnapshot{std::move(output), {}};
       auto version = std::to_string(info.st_ino) + "-" + std::to_string(Changed(info).tv_sec) + "-" +
                      std::to_string(Changed(info).tv_nsec) + "-" + Digest(output);
       return FileSnapshot{std::move(output), std::move(version)};
     }
-    if (count < 0 || output.size() + count > limit) return {};
+    if (count < 0 || output.size() + count > maximum) return {};
     output.append(buffer.data(), count);
   }
   return {};
 }
 
-std::optional<FileSnapshot> InspectFile(Directory directory, std::string path, std::stop_token stop) {
+static std::optional<FileSnapshot> ReadSnapshot(Directory directory, std::string path, std::stop_token stop,
+                                                const PreviewFormat* preview) {
   if (!WorkspaceAccess::ValidPath(path) || stop.stop_requested()) return {};
   Descriptor root(OpenRoot(directory.path));
   if (IdentifyRoot(directory.path, root.value) != directory) return {};
   Descriptor file(OpenBelow(root.value, path));
-  return Snapshot(file.value, stop);
+  return Snapshot(file.value, stop, preview);
+}
+
+std::optional<FileSnapshot> InspectFile(Directory directory, std::string path, std::stop_token stop) {
+  return ReadSnapshot(std::move(directory), std::move(path), stop, nullptr);
+}
+
+std::optional<std::string> Preview(Directory directory, std::string path, std::stop_token stop) {
+  const auto format = FileFormat(path);
+  auto data = ReadSnapshot(std::move(directory), std::move(path), stop, &format);
+  if (!data) return {};
+  return std::move(data->text);
 }
 
 bool Visit(const Directory& directory, const std::string& path, const Visitor& visitor) {

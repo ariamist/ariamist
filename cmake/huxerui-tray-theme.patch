@@ -1,0 +1,310 @@
+--- a/include/huxerui/app.h
++++ b/include/huxerui/app.h
+@@ -317,6 +317,8 @@
+ /// aborts initialization, releasing services already installed by earlier hooks.
+ using ApplicationHook = std::function<void(ApplicationContext&)>;
+ 
++struct ThemeSpec;
++
+ /// Configures one system tray presentation.
+ struct SystemTrayOptions {
+   /// Optional localized tooltip displayed by the platform tray host.
+@@ -354,6 +356,9 @@
+   /// @throws std::invalid_argument If the icon is empty, invalid, or fails to resolve to an encoded raster image.
+   /// @throws std::logic_error If the original application has expired or the application thread/context is wrong.
+   void Show(ImageVariant icon, SystemTrayOptions options = {}) const;
++
++  /// Applies the effective application theme where the platform allows menu styling.
++  void ShowThemed(ImageVariant icon, SystemTrayOptions options, const ThemeSpec& theme) const;
+ 
+   /// Removes the current application tray presentation and its desired contents.
+   /// Repeated calls and calls after service disconnection are harmless on the owning application thread.
+--- a/src/application/system_tray_internal.h
++++ b/src/application/system_tray_internal.h
+@@ -10,6 +10,7 @@
+ 
+ #include <huxerui/app.h>
+ #include <huxerui/state.h>
++#include <huxerui/theme.h>
+ 
+ #include "resources/resource_internal.h"
+ 
+@@ -26,10 +27,16 @@
+   std::optional<Color> icon_tint;
+ };
+ 
++struct SystemTrayMenuTheme {
++  ThemeBrightness brightness;
++  ColorScheme colors;
++};
++
+ struct ResolvedSystemTrayPresentation {
+   ImageAsset icon;
+   std::string tooltip;
+   std::vector<ResolvedSystemTrayMenuEntry> menu;
++  std::optional<SystemTrayMenuTheme> theme;
+   std::uint64_t generation = 0;
+ };
+ 
+@@ -68,7 +75,7 @@
+ 
+   bool IsAvailable();
+ 
+-  void Show(ImageVariant icon, SystemTrayOptions options);
++  void Show(ImageVariant icon, SystemTrayOptions options, std::optional<SystemTrayMenuTheme> theme = std::nullopt);
+ 
+   void Hide();
+ 
+@@ -84,6 +91,7 @@
+   struct DesiredPresentation {
+     ImageVariant icon;
+     SystemTrayOptions options;
++    std::optional<SystemTrayMenuTheme> theme;
+   };
+ 
+   SystemTrayService(std::shared_ptr<SystemTrayTransport> transport, std::shared_ptr<AppResources> resources);
+--- a/src/application/system_tray.cpp
++++ b/src/application/system_tray.cpp
+@@ -63,7 +63,9 @@
+   return available_->value;
+ }
+ 
+-void SystemTrayService::Show(ImageVariant icon, SystemTrayOptions options) {
++void SystemTrayService::Show(
++    ImageVariant icon, SystemTrayOptions options, std::optional<SystemTrayMenuTheme> theme
++) {
+   const auto application = execution_->application.lock();
+   if (!application) throw std::logic_error("HuxerUI system tray application is disconnected");
+   ValidateApplicationCall(execution_);
+@@ -75,6 +77,7 @@
+   DesiredPresentation desired{
+       .icon = std::move(icon),
+       .options = std::move(options),
++      .theme = std::move(theme),
+   };
+   std::unordered_map<std::uint64_t, std::function<void()>> callbacks;
+   std::uint64_t next_command = next_command_;
+@@ -211,6 +214,7 @@
+   presentation.icon = std::get<ImageAsset>(std::move(icon));
+   presentation.tooltip = ResolveString(desired.options.tooltip, *resources_, locale);
+   presentation.generation = generation;
++  presentation.theme = desired.theme;
+   if (!desired.options.menu.empty()) {
+     presentation.menu = ResolveMenu(desired.options.menu, configuration, next_command, callbacks);
+   }
+@@ -290,6 +294,10 @@
+   service_->Show(std::move(icon), std::move(options));
+ }
+ 
++void SystemTrayHandle::ShowThemed(ImageVariant icon, SystemTrayOptions options, const ThemeSpec& theme) const {
++  service_->Show(std::move(icon), std::move(options), detail::SystemTrayMenuTheme{theme.brightness, theme.colors});
++}
++
+ void SystemTrayHandle::Hide() const {
+   service_->Hide();
+ }
+--- a/platform/macos/appkit_system_tray.mm
++++ b/platform/macos/appkit_system_tray.mm
+@@ -132,6 +132,13 @@
+     ResolvedSystemTrayPresentation replacement_presentation = value;
+     NSImage* image = DecodeImage(value.icon);
+     NSMenu* replacement_menu = value.menu.empty() ? nil : BuildMenu(value.menu);
++    if (replacement_menu && value.theme) {
++      if (@available(macOS 11.0, *)) {
++        NSAppearanceName name = value.theme->brightness == ThemeBrightness::Dark
++            ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
++        replacement_menu.appearance = [NSAppearance appearanceNamed:name];
++      }
++    }
+     NSString* tooltip = value.tooltip.empty() ? nil : ToNSString(value.tooltip);
+     NSStatusItem* replacement_item = status_item;
+     if (replacement_item == nil) {
+--- a/platform/windows/win32_system_tray.cpp
++++ b/platform/windows/win32_system_tray.cpp
+@@ -124,6 +124,121 @@
+   }
+   return icon;
+ }
++
++// Keep native popup tracking, keyboard navigation and the accessible item strings.
++// Use the stock renderer for complex entries and Windows high-contrast mode.
++struct TrayMenuPainter {
++  ColorScheme colors;
++  std::vector<std::wstring> labels;
++  HFONT font = nullptr;
++  HBRUSH background = nullptr;
++  HMENU popup = nullptr;
++  UINT height = 0;
++  UINT width = 0;
++
++  ~TrayMenuPainter() {
++    if (font) DeleteObject(font);
++    if (background) DeleteObject(background);
++  }
++
++  static COLORREF Rgb(Color color) {
++    const auto channel = [](float value) { return static_cast<BYTE>(std::clamp(value, 0.0F, 1.0F) * 255.0F + 0.5F); };
++    return RGB(channel(color.red), channel(color.green), channel(color.blue));
++  }
++
++  void Prepare(HWND target, const ResolvedSystemTrayPresentation& value) {
++    if (!value.theme || std::ranges::any_of(value.menu, [](const auto& item) {
++          return item.icon || item.checked || !item.children.empty();
++        })) return;
++    HIGHCONTRASTW contrast{};
++    contrast.cbSize = sizeof(contrast);
++    NONCLIENTMETRICSW metrics{};
++    metrics.cbSize = sizeof(metrics);
++    if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, contrast.cbSize, &contrast, 0) ||
++        (contrast.dwFlags & HCF_HIGHCONTRASTON) ||
++        !SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize, &metrics, 0)) return;
++    colors = value.theme->colors;
++    for (const auto& item : value.menu) labels.push_back(item.section ? L"" : Utf8ToWide(item.label));
++    font = CreateFontIndirectW(&metrics.lfMenuFont);
++    background = CreateSolidBrush(Rgb(colors.surface_container));
++    if (!font || !background) return;
++    HDC dc = GetDC(target);
++    if (!dc) return;
++    HGDIOBJ old = SelectObject(dc, font);
++    height = static_cast<UINT>(std::max(1, GetSystemMetrics(SM_CYMENU)));
++    for (const auto& label : labels) {
++      SIZE size{};
++      if (GetTextExtentPoint32W(dc, label.c_str(), static_cast<int>(label.size()), &size)) {
++        width = std::max(width, static_cast<UINT>(size.cx));
++        height = std::max(height, static_cast<UINT>(size.cy));
++      }
++    }
++    SelectObject(dc, old);
++    ReleaseDC(target, dc);
++    height += height / 3;
++    width += height;
++  }
++
++  bool Attach(HMENU menu) {
++    if (!width) return true;
++    MENUINFO style{};
++    style.cbSize = sizeof(style);
++    style.fMask = MIM_BACKGROUND;
++    style.hbrBack = background;
++    if (!SetMenuInfo(menu, &style)) return true;
++    for (UINT i = 0; i < labels.size(); ++i) {
++      MENUITEMINFOW item{};
++      item.cbSize = sizeof(item);
++      item.fMask = MIIM_FTYPE | MIIM_DATA;
++      item.fType = MFT_OWNERDRAW | (labels[i].empty() ? MFT_SEPARATOR : 0);
++      item.dwItemData = i + 1;
++      if (!SetMenuItemInfoW(menu, i, TRUE, &item)) return false;
++    }
++    popup = menu;
++    return true;
++  }
++
++  bool Handle(UINT message, LPARAM param) const {
++    if (!popup || !param) return false;
++    if (message == WM_MEASUREITEM) {
++      auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(param);
++      if (item.CtlType != ODT_MENU || !item.itemData || item.itemData > labels.size()) return false;
++      item.itemWidth = width;
++      item.itemHeight = labels[item.itemData - 1].empty() ? height / 3 : height;
++      return true;
++    }
++    if (message != WM_DRAWITEM) return false;
++    const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(param);
++    if (item.CtlType != ODT_MENU || reinterpret_cast<HMENU>(item.hwndItem) != popup ||
++        !item.itemData || item.itemData > labels.size()) return false;
++    HDC dc = item.hDC;
++    const int saved = SaveDC(dc);
++    if (!saved) return false;
++    const auto& label = labels[item.itemData - 1];
++    const bool disabled = item.itemState & (ODS_DISABLED | ODS_GRAYED);
++    const bool selected = !disabled && !label.empty() && (item.itemState & ODS_SELECTED);
++    const auto fill = [dc](RECT rect, Color color) {
++      SetDCBrushColor(dc, Rgb(color));
++      FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
++    };
++    RECT rect = item.rcItem;
++    fill(rect, selected ? colors.primary_container : colors.surface_container);
++    InflateRect(&rect, -static_cast<int>(height / 2), 0);
++    if (label.empty()) {
++      rect.top = (rect.top + rect.bottom) / 2;
++      rect.bottom = rect.top + 1;
++      fill(rect, colors.surface_container_highest);
++    } else {
++      SelectObject(dc, font);
++      SetBkMode(dc, TRANSPARENT);
++      SetTextColor(dc, Rgb(disabled ? colors.on_surface_variant :
++                          selected ? colors.on_primary_container : colors.on_surface));
++      DrawTextW(dc, label.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
++    }
++    RestoreDC(dc, saved);
++    return true;
++  }
++};
+ 
+ } // namespace
+ 
+@@ -257,15 +372,24 @@
+   }
+ 
+   void ShowMenu(HWND target) {
+-    if (!presentation.has_value() || presentation->menu.empty()) {
++    if (active_menu || !presentation.has_value() || presentation->menu.empty()) {
+       return;
+     }
++    TrayMenuPainter painter;
++    painter.Prepare(target, *presentation);
++    const auto generation = presentation->generation;
+     commands.clear();
+     next_menu_id = 1;
+     std::vector<HBITMAP> bitmaps;
+     HMENU menu = nullptr;
+     try {
+       menu = BuildMenu(presentation->menu, bitmaps);
++      if (!painter.Attach(menu)) {
++        DestroyMenu(menu);
++        commands.clear();
++        next_menu_id = 1;
++        menu = BuildMenu(presentation->menu, bitmaps);
++      }
+     } catch (...) {
+       for (HBITMAP bitmap : bitmaps) {
+         DeleteObject(bitmap);
+@@ -274,9 +398,11 @@
+     }
+     POINT position{};
+     GetCursorPos(&position);
++    active_menu = &painter;
+     SetForegroundWindow(target);
+     const UINT selected =
+         TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, position.x, position.y, target, nullptr);
++    active_menu = nullptr;
+     DestroyMenu(menu);
+     for (HBITMAP bitmap : bitmaps) {
+       DeleteObject(bitmap);
+@@ -286,12 +412,13 @@
+     if (found != commands.end() && event_handler) {
+       event_handler({
+           .type = SystemTrayEventType::Command,
+-          .generation = presentation->generation,
++          .generation = generation,
+           .command = found->command,
+       });
+     }
+   }
+ 
++  TrayMenuPainter* active_menu = nullptr;
+   HWND window = nullptr;
+   std::function<void(SystemTrayEvent)> event_handler;
+   std::optional<ResolvedSystemTrayPresentation> presentation;
+@@ -330,7 +457,10 @@
+   impl_->window = window;
+ }
+ 
+-std::optional<LRESULT> Win32SystemTrayTransport::HandleMessage(UINT message, WPARAM, LPARAM l_param) {
++std::optional<LRESULT> Win32SystemTrayTransport::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
++  if (impl_->active_menu && !w_param && impl_->active_menu->Handle(message, l_param)) {
++    return TRUE;
++  }
+   if (impl_->taskbar_created != 0 && message == impl_->taskbar_created) {
+     impl_->added = false;
+     if (impl_->presentation.has_value()) {

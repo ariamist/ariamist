@@ -151,7 +151,13 @@ Task<void> DesktopPolicy() {
     co_return access->PreviewText(session, model);
   };
   RequirePolicy((co_await preview()).find("AGENTS.md") == std::string::npos, "Unauthorized rule source");
+  const std::string payload("a\0b", 3);
+  std::ofstream(path / "diagram.png", std::ios::binary).write(payload.data(), payload.size());
+  RequirePolicy(!(co_await access->ReadPreview(session, id, model, "diagram.png")), "Preview before grant");
   RequirePolicy(co_await access->Allow(session, id, model), "Cannot grant rule access");
+  RequirePolicy((co_await access->ReadPreview(session, id, model, "diagram.png")) == payload, "Preview lost bytes");
+  const kit::SessionId other{"other-preview-session"};
+  RequirePolicy(!(co_await access->ReadPreview(other, id, model, "diagram.png")), "Preview crossed sessions");
   auto info = co_await preview();
   RequirePolicy(info.contains("app/src/AGENTS.md · missing") && info.contains("app/src/ui/AGENTS.md · 2 B") &&
                 !info.contains("tests") && !info.contains("sibling"), "Incorrect rule walk");
@@ -162,5 +168,6 @@ Task<void> DesktopPolicy() {
   RequirePolicy((co_await preview()).contains("app/src/AGENTS.md · missing"), "Did not drop deleted rule");
   access->Revoke(session);
   RequirePolicy(access->PreviewText(session, model).empty(), "Preview survived revocation");
+  RequirePolicy(!(co_await access->ReadPreview(session, id, model, "diagram.png")), "Preview after revocation");
 }
 } // namespace test

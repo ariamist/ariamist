@@ -3,6 +3,7 @@
 #include <huxerui/agentkit/artifact.h>
 #include <huxerui/resource.h>
 #include <map>
+#include <vector>
 
 namespace ariamist {
 
@@ -32,7 +33,7 @@ public:
   void Forget(const huxerui::agentkit::SessionId& session);
 private:
   AttachmentStorage storage_;
-  std::optional<Attachment> preview_;
+  std::vector<Attachment> previews_;
   std::map<huxerui::agentkit::ArtifactId, std::shared_ptr<const Attachment>> temporary_;
   std::map<huxerui::agentkit::ArtifactId, std::weak_ptr<const Attachment>> drafts_;
   huxerui::agentkit::Async<Attachment> Load(huxerui::agentkit::ArtifactResolveRequest request);

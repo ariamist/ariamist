@@ -196,6 +196,7 @@ View AgentWorkspace() {
     auto& draft = workspace->drafts[id];
     kit::AgentChatOptions options{.composer = {.draft = draft.text, .sources = draft.sources, .skills = draft.skills}};
     options.composer.focus = composer_focus;
+    options.renderers.block = ariamist::ChatImageBlock;
     if (state->Collaborative()) options.renderers.form = ariamist::ReviewReply;
     const auto analyst = UseString(app::strings::agent_analyst);
     const auto reviewer = UseString(app::strings::agent_reviewer);
@@ -313,6 +314,7 @@ View AgentWorkspace() {
 #if ARIAMIST_DESKTOP
     body = SettledChat(std::move(body));
 #endif
+    body = ariamist::ChatMedia(std::move(body));
   }
 
   const bool show_settings = phase == Phase::Ready && workspace->show_settings.Get();

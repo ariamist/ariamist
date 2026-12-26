@@ -63,6 +63,10 @@ if (NOT TARGET HuxerUI::huxerui AND NOT TARGET HuxerUI::huxerui_static)
             GIT_TAG "${HuxerUI_REVISION}"
     )
     FetchContent_MakeAvailable(ariamist_huxerui)
+    if (NOT HUXERUI_LIBRARY_GRAPH_ONLY AND (WIN32 OR (APPLE AND NOT IOS)))
+        # GTK publishes a D-Bus menu whose appearance belongs to the desktop host.
+        ariamist_patch(HuxerUI "${ariamist_huxerui_SOURCE_DIR}" huxerui-tray-theme.patch)
+    endif ()
     if (HUXERUI_LIBRARY_GRAPH_ONLY AND HUXERUI_LIBRARY_GRAPH_OUTPUT)
         get_filename_component(graph_dir "${HUXERUI_LIBRARY_GRAPH_OUTPUT}" DIRECTORY)
         file(CONFIGURE OUTPUT "${graph_dir}/ariamist-framework.txt"

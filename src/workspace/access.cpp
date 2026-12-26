@@ -91,10 +91,11 @@ huxerui::Task<std::optional<std::vector<DirectoryEntry>>> WorkspaceAccess::List(
 
 huxerui::Task<std::optional<std::string>> WorkspaceAccess::ReadPreview(
     SessionId session, WorkspaceId id, Model model, std::string path) const {
-  if (!backend_.read || !Granted(session, id, model) || !ValidPath(path)) co_return std::nullopt;
+  const auto& reader = backend_.preview ? backend_.preview : backend_.read;
+  if (!reader || !Granted(session, id, model) || !ValidPath(path)) co_return std::nullopt;
   const auto grant = grants_.at(session);
   const auto directory = directories_.at(id);
-  auto text = co_await huxerui::RunWorker(backend_.read, directory, std::move(path), grant.revocation.get_token());
+  auto text = co_await huxerui::RunWorker(reader, directory, std::move(path), grant.revocation.get_token());
   if (grant.revocation.get_token().stop_requested() || !Granted(session, id, model)) co_return std::nullopt;
   co_return text;
 }

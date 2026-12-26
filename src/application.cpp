@@ -1,5 +1,8 @@
 #include <huxerui/alphavideo.h>
 #include <huxerui/media_player.h>
+#if ARIAMIST_DESKTOP
+#include <huxerui/office/view.h>
+#endif
 #include <huxerui/speech.h>
 #include <huxerui/terminal.h>
 #include <huxerui/webview.h>
@@ -45,7 +48,12 @@ const huxerui::Application application{
         .show_debug_overlay = false,
         .single_instance = true,
         .application_hooks = {
-            huxerui::media::Install, huxerui::alphavideo::Install,
+#if ARIAMIST_DESKTOP
+            huxerui::office::Install, // Includes Media and Print.
+#else
+            huxerui::media::Install,
+#endif
+            huxerui::alphavideo::Install,
             huxerui::InstallWebView, huxerui::terminal::Install, huxerui::speech::Install,
 #if ARIAMIST_HAS_GIT
             huxerui::git::Install,

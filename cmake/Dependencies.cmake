@@ -91,7 +91,7 @@ function(ariamist_adapt_agentkit)
                            agentkit-message-actions.patch agentkit-queue-steer.patch
                            agentkit-edge-scrollbar.patch agentkit-host-delegation.patch agentkit-host-input.patch
                            agentkit-tool-failure.patch agentkit-composer-surface.patch
-                           agentkit-no-regenerate.patch)
+                           agentkit-no-regenerate.patch agentkit-context-meter.patch agentkit-chat-media.patch)
         ariamist_patch(AgentKit "${root}" "${name}")
     endforeach ()
     # Lib-Markdown now paints inline code via HuxerUI text spans.

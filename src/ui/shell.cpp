@@ -62,6 +62,18 @@ struct Shell {
   }
 };
 
+#if ARIAMIST_DESKTOP
+template <typename Tray>
+void ShowTray(const Tray& tray, SystemTrayOptions options, const ThemeSpec& theme) {
+  // A desktop shell may own the menu appearance (Linux StatusNotifierItem).
+  if constexpr (requires { tray.ShowThemed(app::images::ariamist, options, theme); }) {
+    tray.ShowThemed(app::images::ariamist, std::move(options), theme);
+  } else {
+    tray.Show(app::images::ariamist, std::move(options));
+  }
+}
+#endif
+
 } // namespace
 
 void InstallShell(ApplicationContext& context) {
@@ -123,13 +135,13 @@ View WorkspaceTitleBar() {
   const auto show_label = UseString(app::strings::show_app);
   const auto new_label = UseString(app::strings::new_chat);
   const auto quit_label = UseString(app::strings::quit_app);
-  Lifecycle([tray, shell, state, workspace, tray_pref, show_label, new_label, quit_label] {
+  Lifecycle([tray, shell, state, workspace, tray_pref, show_label, new_label, quit_label, theme] {
     if (!tray_pref) {
       tray.Hide();
       if (shell->hidden) shell->Show();
       return;
     }
-    tray.Show(app::images::ariamist, {
+    ShowTray(tray, {
         .tooltip = "Ariamist",
         .menu = {
             MenuItem(show_label, [shell] { shell->Show(); }),
@@ -144,8 +156,8 @@ View WorkspaceTitleBar() {
               if (shell->window) shell->window->Close();
             }),
         },
-    });
-  }, tray_pref, show_label, new_label, quit_label);
+    }, theme);
+  }, tray_pref, show_label, new_label, quit_label, theme.brightness, theme.colors);
   Lifecycle([shell, tray_active] {
     if (!tray_active && shell->hidden) shell->Show();
   }, tray_active);

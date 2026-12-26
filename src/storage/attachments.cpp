@@ -42,12 +42,14 @@ kit::Async<Attachment> Attachments::Load(kit::ArtifactResolveRequest request) {
 }
 
 std::optional<huxerui::ImageAsset> Attachments::Preview(const kit::SessionId& session, const kit::ArtifactRef& ref) const {
-  if (!preview_ || preview_->session != session || preview_->id != ref.id || ref.version != 1) return {};
-  return preview_->image;
+  if (ref.version == 1)
+    for (const auto& preview : previews_)
+      if (preview.session == session && preview.id == ref.id) return preview.image;
+  return {};
 }
 
 void Attachments::Forget(const kit::SessionId& session) {
-  if (preview_ && preview_->session == session) preview_.reset();
+  std::erase_if(previews_, [&](const Attachment& item) { return item.session == session; });
   std::erase_if(temporary_, [&](const auto& item) { return item.second->session == session; });
   std::erase_if(drafts_, [&](const auto& item) {
     auto draft = item.second.lock();
@@ -92,8 +94,11 @@ kit::ArtifactStore Attachments::Callbacks() {
     using Result = kit::AgentResult<kit::ArtifactPreview>;
     auto item = co_await self->Load(request);
     if (!item.Succeeded()) co_return Result::Failure(item.Error());
-    // Keep only the most recently authorized preview. Never put encoded bytes in preview JSON.
-    self->preview_ = item.Value();
+    // Concurrent callbacks for one message must not evict each other's images.
+    auto& cache = self->previews_;
+    std::erase_if(cache, [&](const Attachment& entry) { return entry.id == item.Value().id; });
+    if (cache.size() >= MaxImages) cache.erase(cache.begin());
+    cache.push_back(item.Value());
     auto& image = item.Value().image;
     co_return Result::Success({.artifact = request.artifact,
         .summary = std::to_string(image.PixelWidth()) + " × " + std::to_string(image.PixelHeight()),

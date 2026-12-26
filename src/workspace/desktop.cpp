@@ -116,7 +116,7 @@ std::optional<std::string> Search(Directory directory, std::string query, std::s
 
 DirectoryBackend DesktopDirectories() {
   using namespace desktop;
-  return {InspectDirectory, ReadText, Search, InspectFile, Replace, Create, Absent, RunCommand, Skills, List, ListShells};
+  return {InspectDirectory, ReadText, Search, InspectFile, Replace, Create, Absent, RunCommand, Skills, List, ListShells, Preview};
 }
 } // namespace ariamist
 #endif

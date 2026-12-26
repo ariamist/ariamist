@@ -1293,8 +1293,18 @@ View RightSidebarBody() {
       case RightTabKind::SideChat: page = SideChatPanel(); break;
       case RightTabKind::Context: page = ContextPanel(); break;
       case RightTabKind::Terminal: page = TerminalPanel(); break;
-      case RightTabKind::Browser: page = BrowserPanel(); break;
-      case RightTabKind::Files: page = FilesPanel(); break;
+      case RightTabKind::Browser: page = BrowserPanel(tab.target.empty() ? "about:blank" : tab.target); break;
+      case RightTabKind::Files: {
+        if (!tab.target.empty()) {
+          const auto folder = UseService<AgentAppState>()->Folder();
+          if (!folder || !folder->granted || folder->session.value != tab.session || folder->path != tab.root) {
+            page = Text(app::strings::files_need_grant, TextRole::Label).With(Padding(12.0F));
+            break;
+          }
+        }
+        page = FilesPanel(tab.target);
+        break;
+      }
       case RightTabKind::Changes:
 #if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
         if (tab.id == active_id) {

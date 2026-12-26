@@ -1,0 +1,170 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -13,4 +13,9 @@
+ 
+ #include <huxerui/agentkit/runtime.h>
++#include <huxerui/text.h>
++
++namespace huxerui::markdown { struct MarkdownNode; }
++
++
+ #include <huxerui/file.h>
+ #include <huxerui/view.h>
+@@ -39,4 +44,16 @@
+   /// Parsed Markdown destination as supplied to both callbacks.
+   std::string destination;
++};
++
++/// Optional host decoration of complete paragraphs, retaining the source selection layer.
++struct AgentChatMedia {
++  struct Renderer {
++    std::function<View(View, const markdown::MarkdownNode*, const AttributedText&, const TextStyle&,
++                       TextAlign, TextShapingOptions)> paragraph;
++    std::function<void(ImageAsset)> preview;
++  };
++  std::shared_ptr<const Renderer> renderer;
++  static AgentChatMedia Default() { return {}; }
++  bool operator==(const AgentChatMedia&) const = default;
+ };
+ 
+--- a/src/markdown_selection.cpp
++++ b/src/markdown_selection.cpp
+@@ -372,14 +372,19 @@
+       pressed_ = true;
+       dragging_ = event.modifiers.shift && range_.has_value();
+-      static_cast<void>(spec_.focus.RequestFocus());
++      // Let an inline link keep focus until its click has been resolved.
++      if (dragging_) static_cast<void>(spec_.focus.RequestFocus());
+       SetRange({dragging_ ? range_->anchor : *hit, *hit});
+       return dragging_ ? PointerResult::CancelTarget : PointerResult::Observe;
+     }
+     if (!pressed_) return PointerResult::Ignored;
+-    if (event.type == PointerEventType::Up) pressed_ = false;
++    if (event.type == PointerEventType::Up) {
++      pressed_ = false;
++      static_cast<void>(spec_.focus.RequestFocus());
++    }
+     if (!dragging_ && std::hypot(event.position.x - origin_.x, event.position.y - origin_.y) < 6.0F)
+       return PointerResult::Observe;
+     const auto hit = PositionAt(event.position);
+     if (!hit) return PointerResult::Observe;
++    if (!dragging_) static_cast<void>(spec_.focus.RequestFocus());
+     dragging_ = true;
+     if (range_) SetRange({range_->anchor, *hit});
+@@ -616,4 +621,7 @@
+                         std::function<void(const markdown::MarkdownLinkActivation&)> activate, MarkdownImageLoad load,
+                         std::string reading_owner) {
++#ifdef HUXERUI_MARKDOWN_SOURCE_MAPPING
++  auto host_decorate = std::move(options.decorate_text);
++#endif
+   if (options.style) {
+     options.code_block_renderer = [style = *options.style, selectable = static_cast<bool>(changed),
+@@ -658,4 +666,14 @@
+   }
+ #endif
++#ifdef HUXERUI_MARKDOWN_SOURCE_MAPPING
++  if (host_decorate) {
++    options.decorate_text = [host = std::move(host_decorate), base = std::move(options.decorate_text)](
++        View view, const markdown::MarkdownNode& node, const AttributedText& text, const TextStyle& style,
++        TextAlign alignment, std::span<const markdown::MarkdownSourceSegment> source) {
++      view = host(std::move(view), node, text, style, alignment, source);
++      return base(std::move(view), node, text, style, alignment, source);
++    };
++  }
++#endif
+   auto body = markdown::Markdown(document, std::move(options));
+   if (activate) body = std::move(body).On<markdown::MarkdownEvents::LinkActivated>(std::move(activate));
+@@ -671,11 +689,13 @@
+ View SelectablePlainText(std::string text, TextStyle style, TextShapingOptions shaping, Color highlight,
+                          ViewHandle focus, std::optional<MarkdownRange> selection,
+-                         std::function<void(std::optional<MarkdownExcerpt>)> changed) {
++                         std::function<void(std::optional<MarkdownExcerpt>)> changed,
++                         std::function<View(View, const AttributedText&)> decorate) {
+   AttributedText content(std::move(text));
+   auto paragraph = std::make_shared<ParagraphText>(ParagraphText{
+       .text = content, .style = style, .alignment = TextAlign::Leading, .shaping = shaping});
++  View view = Text(content).Style(std::move(style)).Shaping(std::move(shaping));
++  if (decorate) view = decorate(std::move(view), content);
+   return Column{
+-      Text(content).Style(std::move(style)).Shaping(std::move(shaping))
+-          .LayoutValue<ParagraphKey>({std::move(paragraph)}).Key("chat-selectable-text"),
++      std::move(view).LayoutValue<ParagraphKey>({std::move(paragraph)}).Key("chat-selectable-text"),
+   }.With(CrossAlign(CrossAxisAlignment::Stretch), Focusable{}, focus,
+       SelectionModifier{std::move(content), highlight, focus, selection, std::move(changed)});
+--- a/src/markdown_selection.h
++++ b/src/markdown_selection.h
+@@ -62,5 +62,6 @@
+ View SelectablePlainText(std::string text, TextStyle style, TextShapingOptions shaping, Color highlight,
+                          ViewHandle focus, std::optional<MarkdownRange> selection,
+-                         std::function<void(std::optional<MarkdownExcerpt>)> changed);
++                         std::function<void(std::optional<MarkdownExcerpt>)> changed,
++                         std::function<View(View, const AttributedText&)> decorate);
+ 
+ std::optional<std::size_t> Utf8Offset(std::string_view text, TextOffset units);
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -344,4 +344,9 @@
+   auto highlight = theme.colors.primary;
+   highlight.alpha = 0.30F;
++  std::function<View(View, const AttributedText&)> decorate;
++  auto media = UseEnvironment<AgentChatMedia>().renderer;
++  if (media && media->paragraph) decorate = [media, style, shaping](View view, const AttributedText& text) {
++    return media->paragraph(std::move(view), nullptr, text, style, TextAlign::Leading, shaping);
++  };
+   return detail::SelectablePlainText(std::move(text), style, shaping, highlight, anchor,
+       owns_selection(selected) ? selected->range : std::nullopt,
+@@ -356,5 +361,5 @@
+             .text = std::move(excerpt->source.text), .range = excerpt->range,
+             .toolbar_anchor = SelectionToolbarAnchor{anchor, excerpt->active_caret, excerpt->pointer_selecting}};
+-      }).With(frame).Key(std::move(key));
++      }, std::move(decorate)).With(frame).Key(std::move(key));
+ }
+ 
+@@ -1091,4 +1096,5 @@
+   const auto link_error = UseState(std::string{});
+   const auto images = OptionalChatService<AgentChatImageLoader>();
++  const auto media = UseEnvironment<AgentChatMedia>().renderer;
+   const auto action_style = ChatActionStyle(UseEnvironment<ButtonStyle>(), theme);
+   const auto source_mode = UseState(false);
+@@ -1138,4 +1144,13 @@
+           return link_enabled && links->allows({message, block, std::string(destination)});
+         }};
++#ifdef HUXERUI_MARKDOWN_SOURCE_MAPPING
++    if (complete && media && media->paragraph) {
++      options.link_policy = [](std::string_view) { return true; };
++      options.decorate_text = [media](View view, const markdown::MarkdownNode& node, const AttributedText& text,
++          const TextStyle& style, TextAlign align, std::span<const markdown::MarkdownSourceSegment>) {
++        return media->paragraph(std::move(view), &node, text, style, align, {});
++      };
++    }
++#endif
+     std::function<void(const markdown::MarkdownLinkActivation&)> activate;
+     if (link_enabled) {
+@@ -1323,5 +1338,5 @@
+     }
+     if (const auto* text = std::get_if<TextBlock>(&block.body)) {
+-      if (text->markdown) {
++      if (text->markdown || (user && text->text.find("](") != std::string::npos)) {
+         content.push_back(MarkdownMessageBlock(message.ref, block.id, text->text, message.state == MessageState::Complete,
+             selectable, selection, links, !user).Key(block.id.value));
+@@ -2102,4 +2117,5 @@
+   const auto theme = UseTheme();
+   const auto action_style = ChatActionStyle(UseEnvironment<ButtonStyle>(), theme);
++  const auto media = UseEnvironment<AgentChatMedia>().renderer;
+   std::vector<View> chips;
+   for (const auto& item : draft->attachments) {
+@@ -2117,8 +2133,12 @@
+     std::vector<View> row_items;
+     if (has_preview) {
+-      row_items.push_back(Column{Image(*item->preview).Fit(ImageFit::Cover).With(Grow())}
++      View thumb = Column{Image(*item->preview).Fit(ImageFit::Cover).With(Grow())}
+           .With(Frame{.width = 34.0F, .height = 34.0F}, CornerRadius(5.0F), ClipChildren{},
+                 Background(theme.colors.surface_container_highest))
+-          .Key("attachment-thumb/" + item->id.value));
++          .Key("attachment-thumb/" + item->id.value);
++      if (media && media->preview) thumb = std::move(thumb).OnClick([media, image = *item->preview] {
++        media->preview(image);
++      });
++      row_items.push_back(std::move(thumb));
+     }
+     row_items.push_back(Column(std::move(label_lines))

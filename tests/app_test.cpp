@@ -1,4 +1,5 @@
 #include "ui/design.h"
+#include "ui/chat_targets.h"
 #include "ui/shell.h"
 #include "ui/workspace.h"
 #include "agent/runtime.h"
@@ -46,7 +47,17 @@ void Check(bool ok, const char* reason) {
   if (!ok) throw std::runtime_error(reason);
 }
 
+struct MediaProbe {
+  std::shared_ptr<ariamist::Workspace> workspace;
+};
+
+View MediaRoot() {
+  UseService<MediaProbe>()->workspace = UseService<ariamist::Workspace>();
+  return App();
+}
+
 struct Fixture {
+  std::shared_ptr<MediaProbe> probe;
   std::shared_ptr<ariamist::AgentAppState> state;
   int attempts = 0;
   TaskScope tasks;
@@ -54,13 +65,14 @@ struct Fixture {
   UiTest ui;
 
   explicit Fixture(bool fail_once = false, std::shared_ptr<test::Script> script = {}, const char* database = nullptr,
-                   Size viewport = {1080, 760})
-      : app(App, {.window = {.content_mode = WindowContentMode::EdgeToEdge},
-                  .application_hooks = {[this, fail_once, script, database](ApplicationContext& context) {
+                   Size viewport = {1080, 760}, bool media = false)
+      : app(media ? MediaRoot : App, {.window = {.content_mode = WindowContentMode::EdgeToEdge},
+                  .application_hooks = {[this, fail_once, script, database, media](ApplicationContext& context) {
           tasks = UseApplicationTaskScope();
           ariamist::HostOptions host;
+          if (media) context.Provide(probe = std::make_shared<MediaProbe>());
+          if (database || media) host.bind_selection = ariamist::InstallSelection(context);
           if (database) {
-            host.bind_selection = ariamist::InstallSelection(context);
             host.database = File(database);
             host.available = [](auto capability) { return capability == ariamist::HostCapability::Storage; };
           }
@@ -190,6 +202,69 @@ void ChangesTest(std::string root) {
 }
 #endif
 
+void ChatMediaTest() {
+  using namespace ariamist::chat;
+  Check(Website("https://example.com/a?q=1#b") && !Website("javascript:alert(1)") &&
+        !Website("https://user@example.com") && !Website("file:///tmp/a"), "unexpected website policy");
+  Check(Relative("C:\\Work\\a b\\main.cpp:15:2", "C:/Work", true) == "a b/main.cpp" &&
+        Relative("root1/src/main.cpp#L14", "/work", false) == "src/main.cpp" &&
+        Relative("./test%20image.png", "/work", true) == "test image.png", "file link normalization");
+  Check(!Relative("/work-other/foo.cpp", "/work", true) && !Relative("../foo.cpp", "/work", true) &&
+        !Relative("root2/foo.cpp", "/work", true) && !Relative("data:image/png,x", "/work", true) &&
+        !Relative("src/../../foo.cpp", "/work", true) && !ExternalDocument("launch.cmd") &&
+        !ExternalDocument("app.exe") && ExternalDocument("foo.cpp"), "unsafe file link");
+
+  Fixture f(false, {}, nullptr, {1120, 780}, true);
+  auto& ui = f.ui;
+  auto key = [&](std::string value) { return ui.Find(UiSelector::Key(value)); };
+  auto text = [&](std::string value) { return ui.Find(UiSelector::Text(value)); };
+  const auto& workspace = f.probe->workspace;
+  f.Send("https://example.com");
+  f.Wait([&] { return text("Echo: https://example.com").Exists() && !key("agent-chat-stop").Exists(); });
+  auto user = key("chat-user-bubble").Find(UiSelector::Text("https://example.com")).One().visible_bounds;
+  const Point at{user.x + 12, user.y + user.height / 2};
+  PointerEvent click{.type = PointerEventType::Down, .pointer_id = 7, .position = at,
+      .device_kind = PointerDeviceKind::Mouse, .changed_button = PointerButton::Secondary,
+      .pressed_buttons = PointerButton::Secondary};
+  ui.SendPointer(click);
+  click.type = PointerEventType::Up;
+  click.pressed_buttons = PointerButton::None;
+  ui.SendPointer(click);
+  f.Wait([&] { return text("Copy link").Exists() && text("Open in Ariamist").Exists(); });
+  ui.PressKey(Key::Escape);
+  f.Wait([&] { return !text("Copy link").Exists(); });
+  f.Send("[Example](https://example.com/path)");
+  f.Wait([&] { return text("Echo: Example").Exists() && !key("agent-chat-stop").Exists(); });
+  ui.Pump(std::chrono::milliseconds(400));
+  const auto reply = text("Echo: Example").One().visible_bounds;
+  ui.TapAt({reply.x + 60, reply.y + reply.height / 2}, {.device_kind = PointerDeviceKind::Mouse});
+  f.Wait([&] { return key("browser-address").Exists(); });
+  Check(workspace->right_tabs->size() == 3 && workspace->right_tabs->back().target == "https://example.com/path",
+        "wrong markdown destination");
+  key("toggle-right-sidebar").Tap();
+  f.Send("![photo](https://example.com/photo.jpg)");
+  f.Wait([&] { return key("chat-markdown-picture").Exists() && !key("agent-chat-stop").Exists(); });
+  Check(workspace->right_tabs->size() == 3 && !workspace->show_right_sidebar.Get(), "image loaded without a click");
+  const auto picture = key("chat-markdown-picture").All().back().visible_bounds;
+  ui.TapAt({picture.x + 8, picture.y + picture.height / 2});
+  f.Wait([&] { return workspace->right_tabs->size() == 4; });
+  Check(workspace->right_tabs->back().target == "https://example.com/photo.jpg", "wrong remote image");
+  key("toggle-right-sidebar").Tap();
+  auto image = ImageAsset::FromFile(File(ARIAMIST_TEST_THUMBNAIL));
+  auto& sources = workspace->drafts.at(f.state->active->value).sources;
+  kit::AgentChatDraftSources staged;
+  staged.attachments.push_back(std::make_shared<kit::AgentChatAttachment>(
+      kit::AgentChatAttachment{{"sample"}, "test.png", image}));
+  sources = std::move(staged);
+  f.Wait([&] { return key("attachment-thumb/sample").Exists(); });
+  key("attachment-thumb/sample").Tap();
+  f.Wait([&] { return key("chat-image-full").Exists(); });
+  ui.PressKey(Key::Escape);
+  f.Wait([&] { return !key("chat-image-full").Exists(); });
+  sources = kit::AgentChatDraftSources{};
+  f.Close();
+}
+
 void EchoTest(bool retry) {
   if (!retry) CheckWorkspaceColors();
   Fixture f(retry);
@@ -208,6 +283,7 @@ void EchoTest(bool retry) {
   auto echo = chat.Find(UiSelector::Text("Echo: hello"));
   ui.PumpUntil([&] { return echo.Count() == 1 && hello.Count() == 1 &&
                             chat.Find(UiSelector::Text("Completed")).Exists(); });
+  Check(chat.Find(UiSelector::Key("composer-context")).Count() == 1, "missing or duplicate context meter");
   Check(!chat.Find(UiSelector::Key("chat-regenerate-answer")).Exists() &&
         chat.Find(UiSelector::Key("chat-run-time")).Exists(), "unexpected completed reply controls");
   if (!retry) {
@@ -1336,6 +1412,7 @@ int main(int argc, char** argv) {
     if (name == "protocols" || name == "live-probe") return RunProtocolTests(name == "live-probe");
 #endif
     if (argc == 3 && (name == "store" || name == "interrupt")) StoreTest(argv[2], name == "interrupt");
+    else if (name == "chat-media") ChatMediaTest();
     else if (name == "switch") SwitchTest();
     else if (name == "compact-stop") CompactStopTest();
     else if (name == "commands") CommandsTest();

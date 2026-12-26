@@ -1,0 +1,67 @@
+--- a/src/run.cpp
++++ b/src/run.cpp
+@@ -418,5 +418,9 @@
+   using Result = AgentResult<void>;
+   const auto& limits = model.context_limits;
+-  if (!limits.context_window && !limits.max_input_tokens) co_return Result::Success();
++  if (!limits.context_window && !limits.max_input_tokens) {
++    // Measure the assembled turn without imposing an artificial compaction limit.
++    run.view.context_usage = ModelContextUsage{.estimated_input_tokens = EstimateTokens(request)};
++    co_return Result::Success();
++  }
+   if (authorized_at != state.access_revision)
+     co_return Fail<void>(ErrorCode::Conflict, "Model input access changed before context compaction");
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -541,15 +541,20 @@
+ View ComposerContextIndicator(ModelContextUsage usage, const ColorScheme& colors) {
+   const auto label = huxerui_agentkit::strings::ui_composer_context;
+-  const auto ratio = usage.input_budget_tokens ?
+-      std::min(1.0, static_cast<double>(usage.estimated_input_tokens) / usage.input_budget_tokens) : 1.0;
++  // The reference scale is for the gauge only. It never changes requests or model limits.
++  constexpr std::uint64_t reference = 128 * 1024;
++  const auto scale = usage.input_budget_tokens ? usage.input_budget_tokens : reference;
++  const auto ratio = std::min(1.0, static_cast<double>(usage.estimated_input_tokens) / scale);
+   const auto percent = static_cast<unsigned>(std::floor(ratio * 100.0));
+   const auto used = detail::FormatTokenCount(usage.estimated_input_tokens);
+-  const auto budget = detail::FormatTokenCount(usage.input_budget_tokens);
+-  auto details = UseString(huxerui_agentkit::strings::ui_composer_context_progress, percent);
++  const auto budget = detail::FormatTokenCount(scale);
++  auto details = usage.input_budget_tokens
++      ? UseString(huxerui_agentkit::strings::ui_composer_context_progress, percent)
++      : UseString(huxerui_agentkit::strings::ui_composer_context_estimate, used, budget);
+   if (usage.context_window_tokens) {
+     details += '\n' + UseString(huxerui_agentkit::strings::ui_composer_context_window,
+         detail::FormatTokenCount(*usage.context_window_tokens, true));
+   }
+-  details += '\n' + UseString(huxerui_agentkit::strings::ui_composer_context_usage, used, budget);
++  if (usage.input_budget_tokens)
++    details += '\n' + UseString(huxerui_agentkit::strings::ui_composer_context_usage, used, budget);
+   if (usage.before_compaction_tokens) {
+     details += '\n' + UseString(huxerui_agentkit::strings::ui_composer_context_compacted,
+@@ -3454,6 +3459,7 @@
+   const auto selected_model = options.composer.run_controls ? options.composer.run_controls->next->model : std::nullopt;
+   std::optional<View> context_indicator;
+-  if (auto context = ComposerContextUsage(*current, selected_model)) {
+-    auto indicator = ComposerContextIndicator(*context, theme.colors);
++  const auto context = ComposerContextUsage(*current, selected_model);
++  if (context || options.composer.leading_actions) {
++    auto indicator = ComposerContextIndicator(context.value_or(ModelContextUsage{}), theme.colors);
+     if (bubbles) context_indicator = std::move(indicator);
+     else actions.push_back(std::move(indicator));
+--- a/resources/strings/common.properties
++++ b/resources/strings/common.properties
+@@ -124,4 +124,5 @@
+ ui_model_stream_interrupted=The model connection was interrupted
+ ui_composer_context = "Model context"
++ui_composer_context_estimate = "Estimated input {0} tokens\nUnknown context limit · {1} token reference scale"
+ ui_composer_context_progress = "Model context · {0}%"
+ ui_composer_context_window = "Configured context window {0} tokens"
+--- a/resources/strings-zh/common.properties
++++ b/resources/strings-zh/common.properties
+@@ -124,4 +124,5 @@
+ ui_model_stream_interrupted=模型连接已中断
+ ui_composer_context = "模型上下文"
++ui_composer_context_estimate = "估算输入 {0} token\n模型上限未知，按 {1} token 参考刻度显示"
+ ui_composer_context_progress = "模型上下文 · {0}%"
+ ui_composer_context_window = "配置的上下文窗口 {0} token"
