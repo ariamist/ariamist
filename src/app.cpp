@@ -367,7 +367,7 @@ View AgentWorkspace() {
         ).With(Grow(1.0F)),
       }.With(
           CrossAlign(CrossAxisAlignment::Stretch),
-          Background(theme.colors.surface_container_low),
+          Background(theme.colors.surface),
           CornerRadius(CornerRadii{0.0F, inner_radius, inner_radius, 0.0F})
       ).Key("right-sidebar-pane");
     }
@@ -418,8 +418,8 @@ View AgentWorkspace() {
       );
     }
   }
-  const bool single_main = compact && (show_settings || (!show_sidebar && !show_right));
-  const auto background = single_main ? theme.colors.surface : theme.colors.surface_container_low;
+  const bool compact_content = compact && (show_settings || !show_sidebar);
+  const auto background = compact_content ? theme.colors.surface : theme.colors.surface_container_low;
   View root = Column {
     ariamist::WorkspaceTitleBar(),
     std::move(content).With(Grow(1.0F)),

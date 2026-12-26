@@ -1277,7 +1277,7 @@ View RightSidebar() {
     CompactHeader(RightSidebarHeader()),
     Divider().Key("right-header-divider"),
     RightSidebarBody().With(Grow(1.0F)),
-  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface_container_low));
+  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface));
 }
 
 namespace {

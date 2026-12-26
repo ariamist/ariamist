@@ -39,8 +39,8 @@ Ink 和 Modern 通过 [AriamistTheme](../src/ui/design.cpp) 使用相同的工�
 
 | 区域 | HuxerUI 颜色 | 用途 |
 | --- | --- | --- |
-| 主内容 | `surface` | 对话、设置正文、工作内容和标题 |
-| 辅助区域 | `background`、`surface_container_low` | 窗口、会话列表、设置导航、右侧工具栏和侧栏滚动渐隐 |
+| 主内容与右侧栏 | `surface` | 对话、设置正文、工作内容、标题、右侧工具栏及其标签栏，单栏工具页也使用相同底色 |
+| 左侧导航与窗口 | `background`、`surface_container_low` | 窗口、会话列表、设置导航和左侧栏滚动渐隐 |
 | 浮层 | `surface_container` | 输入框、菜单、对话框 |
 | 交互 | `surface_container_high`、`surface_container_highest` | 选中、选中后悬浮或按下 |
 | 内容和边界 | `on_surface`、`on_surface_variant`、`outline` | 正文、辅助文案和单像素分割线 |
