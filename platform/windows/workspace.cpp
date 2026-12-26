@@ -524,7 +524,7 @@ std::vector<ShellOption> ListShells() {
     seen.push_back(key);
     auto utf8_path = Utf8(path);
     if (utf8_path.empty()) return;
-    result.push_back({utf8_path, std::move(display) + " (" + utf8_path + ")"});
+    result.push_back({std::move(utf8_path), std::move(display)});
   };
   wchar_t sysdir[MAX_PATH]{};
   const std::wstring system_root = GetSystemDirectoryW(sysdir, MAX_PATH) ? std::wstring(sysdir) : std::wstring{};

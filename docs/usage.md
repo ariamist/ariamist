@@ -20,6 +20,10 @@ On Linux, `ariamist_tests live-probe` runs the same short Chat Completions conne
 
 ## Sessions and settings
 
+In **Settings → General → Follow-up send mode**, choose **Send now** to add instructions to a running task or **Queue** to wait for it to finish. This preference applies to both main and side chats. You can still send an individual queued message early or withdraw it.
+
+In **Settings → Terminal** on desktop, choose the shell for agent commands. The menu shows shell names. Ariamist saves the full executable path.
+
 On narrow screens and phones, swipe inward from the left edge for conversations or the right edge for tools. Swipe inward from the opposite edge to return to the chat. The buttons in the top corners also switch panels. Your draft stays in the chat. The settings page uses its own back button.
 
 On a phone, open conversations and type in the search field at the top. Results include matching chat titles, project paths and text in the current conversation. Tap a result to open the chat or clear the field to return to the list.

@@ -33,11 +33,26 @@
 
 > 以后讨论或修改“main 区域”“main 的样式/标题/布局”时，均严格指主大卡片里的 `main_pane`；其他页面（如设置页、后续新增工作台页）同样遵循**左侧导航（卡片外）与 `main` 主内容区（卡片内）分离**的结构。
 
+## 明暗主题的区域层级
+
+Ink 和 Modern 通过 [AriamistTheme](../src/ui/design.cpp) 使用相同的工作区底色。浅色主题的主内容最亮，深色主题的主内容最暗。两种主题都保留各自的强调色、字体和控件风格。
+
+| 区域 | HuxerUI 颜色 | 用途 |
+| --- | --- | --- |
+| 主内容 | `surface` | 对话、设置正文、工作内容和标题 |
+| 辅助区域 | `background`、`surface_container_low` | 窗口、会话列表、设置导航、右侧工具栏和侧栏滚动渐隐 |
+| 浮层 | `surface_container` | 输入框、菜单、对话框 |
+| 交互 | `surface_container_high`、`surface_container_highest` | 选中、选中后悬浮或按下 |
+| 内容和边界 | `on_surface`、`on_surface_variant`、`outline` | 正文、辅助文案和单像素分割线 |
+
+选中行和标签只用底色区分，不重复描边。单栏模式的系统栏随当前面板切换底色。
+
 ## 顶部横线与高度规则
 
 - `main` 顶部标题栏（聊天页 `MainTitleHeader()`）与右侧栏顶部标签栏（`RightSidebarHeader()`）必须共用常量 `ariamist::kHeaderHeight`（`44.0F`，定义于 [design.h](../src/ui/design.h)），并使用固定 `Frame{.height = kHeaderHeight}` 而非 `min_height`，避免不同字体行高（尤其 CJK）或标签高度导致横线错位。
 - 设置页（`SettingsPage()`）顶部标题栏同样沿用 `kHeaderHeight`，但不显示标题下方横线；左侧 `SettingsNav()` 的“返回对话”下方也不加横线。
 - `main` 与右侧栏顶部栏均从大卡片内 `y = 0` 处开始，垂直内边距为 `0.0F`，子元素通过 `CrossAlign(CrossAxisAlignment::Center)` 垂直居中，使 `main-header-divider` 与 `right-header-divider` 严格对齐在同一水平线上。
+- 设置页的 `main` 与列表共用 `surface` 底色。相邻设置项之间只画一条 `1px` 的 `outline` 横线，分组用标题和留白区分，不加独立卡片边框。下拉框用浅色填充，保留键盘焦点提示。
 - 聊天页左侧栏底部只保留「设置」，上方不加分隔线。列表下方还有内容时，底部最多 20px 渐隐至侧栏背景，滚动到底时完整显示末行。角色管理入口位于「设置 → 模型 → 角色预设」。
 - 左侧栏位于大卡片外部，是独立的多行导航区（筛选切换 + 搜索 + 列表 + 底部入口），不要求与 `main` 顶部横线对齐。
 

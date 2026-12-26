@@ -4,48 +4,59 @@
    bool chat_bubbles = false;
    /// Shows per-Run status, elapsed time, and collapsible activity from session events.
    bool show_run_activity = false;
-+  /// Default send mode while a Run is active (true = queue, false = steer immediately).
++  /// Send mode from settings while a Run is active (true = queue, false = steer immediately).
 +  bool default_queue = false;
    /// Tool IDs whose later output replaces the first visible output in the view when show_run_activity is enabled.
    std::vector<ToolId> inline_tool_updates;
  
 --- a/src/agent_chat.cpp
 +++ b/src/agent_chat.cpp
-@@ -2367,7 +2367,7 @@
-   const auto focused_interaction = UseState(std::optional<InteractionId>{});
+@@ -2368,10 +2368,7 @@
    const auto error = UseState(std::string{});
    const auto sending = UseState(false);
 -  const auto queue = UseState(std::optional<RunId>{});
-+  const auto queue = UseState(std::optional<std::pair<RunId, bool>>{});
    const auto side_service = OptionalChatService<AgentChatSelection>();
    const auto links = OptionalChatService<AgentChatLinkHandler>();
-   const auto send_menu = UseMenu();
-@@ -2617,7 +2617,7 @@
-   const auto active = current->summary.active_run;
+-  const auto send_menu = UseMenu();
+   const auto dialogs = UseOptionalChatDialogs();
+-  const auto send_mode = UseViewHandle();
+   const auto composer_focused = UseState(false);
+   const auto drop_hover = UseState(false);
+@@ -2618,5 +2615,5 @@
    const bool stopping = current->summary.run_state == RunState::Cancelling;
    const bool send_as_new = draft_sources->send_as_new_task;
 -  const bool enqueue = active && (send_as_new || queue.Get() == active);
-+  const bool enqueue = active && (send_as_new || ((queue.Get() && queue.Get()->first == *active) ? queue.Get()->second : layout_style.default_queue));
++  const bool enqueue = active && (send_as_new || layout_style.default_queue);
    const auto restore = [tasks, conversation, vacant, recovering, draft, draft_sources, recovered, draft_skills,
                          focus_after_restore, error](std::variant<QueueItemId, CommandId> origin) {
-     if (!vacant() || recovering.Get()) return;
-@@ -3361,12 +3361,12 @@
-           .OnClick(std::move(stop)).With(Enabled(!stopping), Tooltip(label)).Key("agent-chat-stop")));
+@@ -3362,26 +3359,4 @@
      }
    }
 -  if (active && !send_as_new && !stop_only) {
-+  if (active && !send_as_new && !stopping && (!stop_only || !bubbles)) {
-     const auto& mode = enqueue ? huxerui_agentkit::strings::ui_queue : huxerui_agentkit::strings::ui_send_now;
-     const auto choose_mode = [send_menu, send_mode, queue, active, enqueue] {
-       send_menu.Show(send_mode, {
+-    const auto& mode = enqueue ? huxerui_agentkit::strings::ui_queue : huxerui_agentkit::strings::ui_send_now;
+-    const auto choose_mode = [send_menu, send_mode, queue, active, enqueue] {
+-      send_menu.Show(send_mode, {
 -          MenuItem(huxerui_agentkit::strings::ui_send_now, [queue] { queue = std::nullopt; }).Checked(!enqueue),
 -          MenuItem(huxerui_agentkit::strings::ui_queue, [queue, active] { queue = active; }).Checked(enqueue),
-+          MenuItem(huxerui_agentkit::strings::ui_send_now, [queue, active] { queue = std::pair{*active, false}; }).Checked(!enqueue),
-+          MenuItem(huxerui_agentkit::strings::ui_queue, [queue, active] { queue = std::pair{*active, true}; }).Checked(enqueue),
-       }, {.placement = {AnchorSide::Above, AnchorAlignment::End}});
-     };
-     const auto mode_semantics = Semantics{.label = huxerui_agentkit::strings::ui_send_mode, .value = mode};
-@@ -3443,9 +3443,26 @@
+-      }, {.placement = {AnchorSide::Above, AnchorAlignment::End}});
+-    };
+-    const auto mode_semantics = Semantics{.label = huxerui_agentkit::strings::ui_send_mode, .value = mode};
+-    const auto mode_tip = Tooltip(StringVariant::Format(huxerui_agentkit::strings::ui_send_mode_0, UseString(mode)));
+-    if (bubbles && (compact || side_chat)) {
+-      const auto glyph = enqueue ? huxerui_agentkit::images::queue : huxerui_agentkit::images::chevron_down;
+-      actions.push_back(ProvideEnvironment(compact_action, IconButton(glyph, mode).OnClick(choose_mode)
+-          .With(send_mode, mode_semantics, mode_tip).Key("send-mode")));
+-    } else {
+-      const auto label = !bubbles ? mode : enqueue ? huxerui_agentkit::strings::ui_send_mode_to_queue
+-                                                  : huxerui_agentkit::strings::ui_send_mode_current_task;
+-      actions.push_back(detail::ChatControlWithIcons(Button(label).OnClick(choose_mode)
+-          .With(send_mode, mode_semantics, mode_tip).Key("send-mode"),
+-          action_style, theme.colors.on_surface_variant, detail::ChatControlIcon::Chevron));
+-    }
+-  }
+   if (conclusion) {
+     actions.push_back(ProvideEnvironment(action_style, Button(huxerui_agentkit::strings::ui_bring_back_conclusion)
+@@ -3443,9 +3418,26 @@
        });
        auto title = input->text.empty() ? std::string("Attachment") : ShortPreview(input->text);
        if (!rejected) title = "Queued \xc2\xb7 " + title;

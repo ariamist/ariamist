@@ -37,7 +37,7 @@ View WindowCaptionButton(ImageResource icon, StringVariant tooltip, std::functio
   const auto& theme = UseTheme();
   auto hovered = UseState(false);
   const bool dark = theme.brightness == ThemeBrightness::Dark;
-  const Color hover_neutral = WithAlpha(dark ? Color::Rgb(255, 255, 255) : Color::Rgb(0, 0, 0), dark ? 0.10F : 0.07F);
+  const Color hover_neutral = RowSurfaceColor(theme, false, true);
   const Color bg = hovered.Get()
       ? (danger ? WithAlpha(theme.colors.error, dark ? 0.18F : 0.14F) : hover_neutral)
       : Color::Transparent();

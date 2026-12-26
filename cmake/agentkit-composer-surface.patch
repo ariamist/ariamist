@@ -1,0 +1,20 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -517,14 +517,9 @@
+   }
+   for (const auto& child : content) items.push_back(child);
+-  const auto focused_border = Color{
+-      std::lerp(colors.outline.red, colors.primary.red, 0.32F),
+-      std::lerp(colors.outline.green, colors.primary.green, 0.32F),
+-      std::lerp(colors.outline.blue, colors.primary.blue, 0.32F),
+-      1.0F,
+-  };
++  auto focused_border = colors.on_surface;
++  focused_border.alpha = 0.36F;
+   return Column(std::move(items)).With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch),
+       Padding(bubbles ? 11.0F : 8.0F), CornerRadius(bubbles ? 14.0F : 11.0F),
+-      Background(bubbles ? colors.surface_container : colors.surface),
+-      Shadow{.color = Color::Rgb(0, 0, 0, 0.08F), .blur_radius = 14.0F, .spread = -4.0F},
++      Background(colors.surface_container),
+       Border{drop_active ? colors.primary : focused.Get() ? focused_border : colors.outline,
+              drop_active ? 1.5F : 1.0F}).Key("agent-chat-composer");

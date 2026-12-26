@@ -22,7 +22,7 @@ struct SegmentOption {
   std::string key;
 };
 
-huxerui::ThemeSpec AriamistTheme(bool dark);
+huxerui::ThemeSpec AriamistTheme(bool dark, bool use_ink);
 huxerui::View ApplyWorkbenchStyles(huxerui::View content);
 
 huxerui::Color WithAlpha(huxerui::Color color, float alpha);
@@ -51,6 +51,7 @@ huxerui::View DialogFrame(DialogSize size, std::vector<huxerui::View> fields, hu
 huxerui::View DialogHeader(huxerui::StringVariant title,
                            std::optional<huxerui::StringVariant> subtitle = std::nullopt);
 huxerui::View SectionCard(std::vector<huxerui::View> children, float padding = 10.0F, float spacing = 8.0F);
+huxerui::View SettingsList(std::vector<huxerui::View> rows);
 huxerui::View SectionTitle(huxerui::StringVariant label);
 huxerui::View SettingRow(huxerui::StringVariant label, huxerui::View control,
                          std::optional<huxerui::StringVariant> description = std::nullopt);

@@ -367,7 +367,7 @@ View AgentWorkspace() {
         ).With(Grow(1.0F)),
       }.With(
           CrossAlign(CrossAxisAlignment::Stretch),
-          Background(theme.colors.surface),
+          Background(theme.colors.surface_container_low),
           CornerRadius(CornerRadii{0.0F, inner_radius, inner_radius, 0.0F})
       ).Key("right-sidebar-pane");
     }
@@ -418,7 +418,8 @@ View AgentWorkspace() {
       );
     }
   }
-  const auto background = compact && !show_sidebar ? theme.colors.surface : theme.colors.surface_container_low;
+  const bool single_main = compact && (show_settings || (!show_sidebar && !show_right));
+  const auto background = single_main ? theme.colors.surface : theme.colors.surface_container_low;
   View root = Column {
     ariamist::WorkspaceTitleBar(),
     std::move(content).With(Grow(1.0F)),
@@ -442,23 +443,15 @@ View ThemedWorkspace() {
   const auto locale = language == "zh" || language == "en" ? Locale::FromLanguageTag(language) : system_locale;
   const bool dark = appearance == "dark" || (appearance != "light" && system == ThemeBrightness::Dark);
   const bool use_ink = state->Preference("theme") != "modern";
+  const auto theme = ariamist::AriamistTheme(dark, use_ink);
   if (use_ink) {
-    const auto brightness = dark ? ThemeBrightness::Dark : ThemeBrightness::Light;
-    auto tokens = ink::InkThemeSpec(brightness);
-    // Keep Ariamist's compact workbench scale and subtle nested card borders.
-    tokens.typography.body_large = 14.0F;
-    tokens.typography.body_medium = 13.0F;
-    tokens.typography.body_small = 11.5F;
-    tokens.typography.label_large = 12.5F;
-    tokens.typography.title_large = 15.0F;
-    tokens.typography.headline_small = 20.0F;
-    tokens.colors.outline = ariamist::WithAlpha(tokens.colors.on_surface, dark ? 0.16F : 0.15F);
+    auto definition = ink::InkThemeDefinition(theme);
+    definition.Set(DividerStyle{theme.colors.outline, 1.0F});
     return Theme {
-      ink::InkThemeDefinition(tokens),
+      std::move(definition),
       ProvideEnvironment(locale, Scope([] { return AgentWorkspace(); })),
     };
   }
-  const auto theme = ariamist::AriamistTheme(dark);
   return HuxerTheme {
     theme,
     ProvideEnvironment(locale, Scope([] { return ariamist::ApplyWorkbenchStyles(Scope([] { return AgentWorkspace(); })); })),

@@ -109,6 +109,8 @@ For Web, the static core and importing app use the same Emscripten PIC default. 
 
 With HuxerUI 0.9.5 and a Lib-Markdown that supplies inline code backgrounds, the [span compatibility patch](../cmake/agentkit-span-background.patch) leaves rendering to the text spans.
 
+The [composer surface patch](../cmake/agentkit-composer-surface.patch) uses the theme's raised surface and focus colors. The [follow-up patch](../cmake/agentkit-queue-steer.patch) reads the send mode from settings and retains per-message queue actions.
+
 The [tool failure patch](../cmake/agentkit-tool-failure.patch) localizes stream parsing and retry notices. It preserves AgentKit’s retry restrictions and distinguishes a completed tool call from an unknown outcome.
 
 The [host delegation patch](../cmake/agentkit-host-delegation.patch) exposes AgentKit's built-in delegation tool to explicitly opted-in hosted completions, pins the child to the parent model revision and projects task text into the owning user's snapshot. The [host input patch](../cmake/agentkit-host-input.patch) keeps empty host instructions out of model requests. A local AgentKit override must provide these interfaces and behaviors too. The offline `ariamist.presets` test exercises ordinary delegation and reopens the task history through the UI.

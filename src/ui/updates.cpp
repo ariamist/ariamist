@@ -93,7 +93,6 @@ View UpdateSettings() {
     message = StatusBanner(tone, Message(step));
   }
   return Column {
-    Divider(),
     Row {
       Text("Ariamist " ARIAMIST_VERSION, TextRole::Label)
           .With(Grow(), Foreground(UseTheme().colors.on_surface_variant)),

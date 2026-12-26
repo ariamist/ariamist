@@ -15,6 +15,11 @@ static void RequirePolicy(bool ok, const char* reason) {
 Task<void> TestPolicy(std::string path) {
   bool available = true;
   auto access = std::make_shared<ariamist::WorkspaceAccess>(ariamist::DesktopDirectories(), [&] { return available; });
+  const auto shells = co_await access->AvailableShells();
+  for (const auto& shell : shells) {
+    RequirePolicy(!shell.id.empty() && !shell.label.empty() && shell.label.find_first_of("/\\") == std::string::npos,
+                  "Shell menu label includes an executable path");
+  }
   auto directory = co_await access->Inspect(path);
   RequirePolicy(directory.has_value(), "Missing test directory");
   const auto id = access->Identify(*directory);

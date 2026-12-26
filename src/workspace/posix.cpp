@@ -319,9 +319,7 @@ std::vector<ShellOption> ListShells() {
     if (path.empty() || path.front() != '/' || path.front() == '#' || !seen.insert(path).second) return;
     struct stat info{};
     if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || access(path.c_str(), X_OK) != 0) return;
-    const auto slash = path.rfind('/');
-    const auto name = slash == std::string::npos ? path : path.substr(slash + 1);
-    result.push_back({path, name + " (" + path + ")"});
+    result.push_back({path, path.substr(path.rfind('/') + 1)});
   };
   if (std::ifstream file("/etc/shells"); file.is_open()) {
     std::string line;
@@ -333,7 +331,7 @@ std::vector<ShellOption> ListShells() {
     add(fallback);
   }
   std::ranges::sort(result, [](const ShellOption& a, const ShellOption& b) {
-    return a.label < b.label;
+    return a.label == b.label ? a.id < b.id : a.label < b.label;
   });
   return result;
 }

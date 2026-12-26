@@ -107,7 +107,6 @@ View ChatRow(kit::SessionSummary row, float indent_left = 0.0F) {
          Padding(EdgeInsets{.right = 2.0F}),
          CornerRadius(theme.shapes.small),
          Background(RowSurfaceColor(theme, selected, hovered.Get())),
-         Border{selected ? colors.outline : Color::Transparent(), 1.0F},
          SurfaceFocusPress(theme, theme.shapes.small));
 }
 
@@ -1036,6 +1035,7 @@ View SideChatPanel() {
               .content_width = 0.0F,
               .chat_bubbles = false,
               .show_run_activity = false,
+              .default_queue = state->Preference("send_mode") == "queue",
           },
           kit::AgentChat(std::move(current), std::move(options))
               .With(Grow(1.0F))
@@ -1217,8 +1217,7 @@ View RightSidebarHeader() {
           .OnClick([workspace, id = tab.id] { CloseRightTab(workspace, id); })
           .Key("right-tab-close-" + std::to_string(tab.id)),
     }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center),
-           Background(active ? theme.colors.surface : Color::Transparent()),
-           Border{active ? theme.colors.outline : Color::Transparent(), 1.0F},
+           Background(active ? theme.colors.surface_container_high : Color::Transparent()),
            CornerRadius(theme.shapes.extra_small),
            SurfaceHover(theme, theme.shapes.extra_small))
         .Key("right-tab-" + std::to_string(tab.id)));
@@ -1278,7 +1277,7 @@ View RightSidebar() {
     CompactHeader(RightSidebarHeader()),
     Divider().Key("right-header-divider"),
     RightSidebarBody().With(Grow(1.0F)),
-  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface));
+  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface_container_low));
 }
 
 namespace {

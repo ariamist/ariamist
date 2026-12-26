@@ -26,10 +26,7 @@ View PluginsSection() {
   (void)epoch.Get();
 
   if (!plugins) {
-    return SectionCard({
-      SectionTitle(app::strings::plugins),
-      Text(app::strings::plugins_none, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
-    });
+    return Text(app::strings::plugins_none, TextRole::Label).With(Foreground(theme.colors.on_surface_variant));
   }
 
   std::vector<View> rows;
@@ -71,8 +68,7 @@ View PluginsSection() {
   }
 
   return Column {
-    SectionCard({
-      SectionTitle(app::strings::plugins),
+    Column {
       Text(app::strings::plugins_desc, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
       TextField(path).Variant(TextFieldVariant::Outlined).Label(app::strings::plugin_path)
           .OnChanged([path](const TextEditingValue& value) { path = value; })
@@ -109,8 +105,9 @@ View PluginsSection() {
                 .With(Foreground(theme.colors.on_surface_variant), Tooltip(inspection->digest))
           : View{},
       error->empty() ? View{} : StatusBanner(BannerTone::Error, StringVariant(error.Get())),
-    }),
-    SectionCard(std::move(rows)),
+    }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    Divider(),
+    SettingsList(std::move(rows)),
   }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch));
 #else
   return Column{}.With(Grow());

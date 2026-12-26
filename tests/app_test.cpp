@@ -1,9 +1,11 @@
+#include "ui/design.h"
 #include "ui/shell.h"
 #include "ui/workspace.h"
 #include "agent/runtime.h"
 #include "scripted_model.h"
 #include "storage/profile.h"
 
+#include <algorithm>
 #include <thread>
 #include <set>
 #include <source_location>
@@ -112,7 +114,33 @@ struct Fixture {
   }
 };
 
+void CheckWorkspaceColors() {
+  const auto luminance = [](Color color) {
+    const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+    return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue);
+  };
+  for (bool dark : {false, true}) {
+    for (bool ink : {false, true}) {
+      const auto theme = ariamist::AriamistTheme(dark, ink);
+      const auto& colors = theme.colors;
+      const double main = luminance(colors.surface);
+      const double sidebar = luminance(colors.surface_container_low);
+      Check(dark ? main < sidebar : main > sidebar, "main and sidebar brightness reversed");
+      const auto selected = ariamist::RowSurfaceColor(theme, true, false);
+      const auto pressed = ariamist::RowSurfaceColor(theme, true, true);
+      Check(selected != colors.surface_container_low && pressed != selected, "indistinct sidebar states");
+      for (Color bg : {colors.surface, colors.surface_container_low, colors.surface_container, selected, pressed}) {
+        for (Color fg : {colors.on_surface, colors.on_surface_variant}) {
+          const auto a = luminance(fg), b = luminance(bg);
+          Check((std::max(a, b) + 0.05) / (std::min(a, b) + 0.05) >= 4.5, "insufficient text contrast");
+        }
+      }
+    }
+  }
+}
+
 void EchoTest(bool retry) {
+  if (!retry) CheckWorkspaceColors();
   Fixture f(retry);
   auto& ui = f.ui;
   f.state->Start();
@@ -173,6 +201,7 @@ void StreamTest(std::string_view mode) {
   f.Send();
   auto stop = ui.Find(UiSelector::Key("agent-chat-stop"));
   ui.PumpUntil([&] { return stop.Exists() && ui.Find(UiSelector::Text("First chunk")).Exists(); });
+  Check(!ui.Find(UiSelector::Key("send-mode")).Exists(), "send mode belongs in settings");
   const auto stop_bounds = stop.One().bounds;
   Check(std::abs(stop_bounds.x - send_bounds.x) <= 1.0F &&
         std::abs(stop_bounds.y - send_bounds.y) <= 1.0F &&
@@ -189,7 +218,8 @@ void StreamTest(std::string_view mode) {
   if (mode == "stream") {
     ui.Find(UiSelector::Key("composer")).ReplaceText("follow up while running");
     ui.Pump();
-    Check(stop.Exists() && !ui.Find(UiSelector::Key("chat-send/Send")).Exists() &&
+    Check(stop.Exists() && !ui.Find(UiSelector::Key("send-mode")).Exists() &&
+          !ui.Find(UiSelector::Key("chat-send/Send")).Exists() &&
           !ui.Find(UiSelector::Key("chat-send/Queue message")).Exists(),
           "send button should not add a second slot while running");
     ui.Find(UiSelector::Key("composer")).ReplaceText("");
@@ -225,9 +255,19 @@ void CompactStopTest() {
   f.Wait([&] { return ui.Find(UiSelector::Key("composer")).Exists(); });
   visible("composer");
   visible("chat-send/Send");
+  f.state->SetPreference("send_mode", "queue");
   f.Send("cancel in the compact window");
   ui.PumpUntil([&] { return stop.Exists() && ui.Find(UiSelector::Text("First chunk")).Exists(); });
   visible("agent-chat-stop");
+  f.Send("queued follow-up");
+  auto chat = f.state->conversation.Get();
+  f.Wait([&] { return chat->Snapshot()->summary.queued_inputs == 1; });
+  Check(!ui.Find(UiSelector::Key("send-mode")).Exists(), "compact composer has a mode picker");
+  const auto id = chat->Snapshot()->queue.back().id;
+  f.tasks.Launch([chat, id]() -> Task<void> {
+    co_await chat->WithdrawQueuedInputAsync(kit::NewCommandId(), id);
+  });
+  f.Wait([&] { return chat->Snapshot()->summary.queued_inputs == 0; });
   stop.Tap();
   f.Wait([&] { return !stop.Exists() && script->stops == 1; });
   visible("chat-send/Send");
@@ -564,7 +604,22 @@ void LocaleTest(std::string_view mode, const char* path) {
     text("Settings").Tap();
     f.Wait([&] { return key("setting-language").Exists(); });
     ui.Pump(std::chrono::milliseconds(350));
+    key("setting-send-mode").Tap();
+    f.Wait([&] { return key("send-mode-queue").Exists(); });
+    key("send-mode-queue").Tap();
+    f.Wait([&] { return !state->busy && state->Preference("send_mode") == "queue" &&
+                        !key("send-mode-steer").Exists(); });
 #if ARIAMIST_DESKTOP
+    key("settings-nav-terminal").Tap();
+    f.Wait([&] { return key("setting-default-shell").Exists() && key("setting-default-shell").One().enabled; });
+    key("setting-default-shell").Tap();
+    f.Wait([&] { return key("shell-0").Exists(); });
+    const auto shell = key("shell-0").One().text.value_or("");
+    Check(!shell.empty() && shell.find_first_of("/\\(") == std::string::npos, "shell menu exposed a path");
+    key("shell-0").Tap();
+    f.Wait([&] { return !state->busy && !state->Preference("default_shell").empty() &&
+                        !key("shell-system").Exists(); });
+    Check(state->Preference("default_shell").ends_with("/" + shell), "shell executable path lost");
     key("settings-nav-about").Tap();
     f.Wait([&] { return key("update-action").Exists(); });
     Check(key("update-action").One().enabled && text("Check for updates").Exists(), "missing desktop updater");
@@ -607,6 +662,7 @@ void LocaleTest(std::string_view mode, const char* path) {
     state->SetPreference("appearance", "dark");
     f.Wait([&] { return !state->busy; });
   } else {
+    Check(state->Preference("send_mode") == "queue", "lost send mode on restart");
     Check(state->Preference("language") == "zh" && state->Preference("sidebar") == "hidden" &&
           state->Preference("appearance") == "dark", "lost locale or appearance settings");
     f.Wait([&] { return text("新对话").Exists() && key("composer").Exists(); });

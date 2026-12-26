@@ -1,6 +1,7 @@
 #include "ui/design.h"
 
 #include <app_resources.h>
+#include <ink/ink.h>
 
 #include <algorithm>
 #include <utility>
@@ -14,9 +15,7 @@ Color WithAlpha(Color color, float alpha) {
 }
 
 Indication CircleHover(const ThemeSpec& theme) {
-  const Color ink = theme.brightness == ThemeBrightness::Dark
-      ? Color::Rgb(255, 255, 255)
-      : Color::Rgb(0, 0, 0);
+  const Color ink = theme.colors.on_surface;
   return {
       .geometry = {.clip_corner_radii = CornerRadii{theme.shapes.full}},
       .focus = IndicationLayer{
@@ -35,9 +34,7 @@ Indication CircleHover(const ThemeSpec& theme) {
 }
 
 Indication SurfaceHover(const ThemeSpec& theme, float radius) {
-  const Color ink = theme.brightness == ThemeBrightness::Dark
-      ? Color::Rgb(255, 255, 255)
-      : Color::Rgb(0, 0, 0);
+  const Color ink = theme.colors.on_surface;
   return {
       .geometry = {.clip_corner_radii = CornerRadii{radius}},
       .focus = IndicationLayer{
@@ -56,9 +53,7 @@ Indication SurfaceHover(const ThemeSpec& theme, float radius) {
 }
 
 Indication SurfaceFocusPress(const ThemeSpec& theme, float radius) {
-  const Color ink = theme.brightness == ThemeBrightness::Dark
-      ? Color::Rgb(255, 255, 255)
-      : Color::Rgb(0, 0, 0);
+  const Color ink = theme.colors.on_surface;
   return {
       .geometry = {.clip_corner_radii = CornerRadii{radius}},
       .focus = IndicationLayer{
@@ -73,45 +68,57 @@ Indication SurfaceFocusPress(const ThemeSpec& theme, float radius) {
 }
 
 Color RowSurfaceColor(const ThemeSpec& theme, bool selected, bool hovered) {
-  if (selected) return theme.colors.surface_container_high;
-  if (hovered) {
-    const Color ink = theme.brightness == ThemeBrightness::Dark
-        ? Color::Rgb(255, 255, 255)
-        : Color::Rgb(0, 0, 0);
-    return WithAlpha(ink, theme.brightness == ThemeBrightness::Dark ? 0.08F : 0.055F);
-  }
+  if (selected) return hovered ? theme.colors.surface_container_highest : theme.colors.surface_container_high;
+  if (hovered) return WithAlpha(theme.colors.on_surface, theme.brightness == ThemeBrightness::Dark ? 0.065F : 0.045F);
   return Color::Transparent();
 }
 
-ThemeSpec AriamistTheme(bool dark) {
-  ThemeSpec theme = dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec();
-  if (dark) {
-    theme.colors.background = Color::Rgb(28, 29, 34);
-    theme.colors.surface = Color::Rgb(15, 16, 20);
-    theme.colors.surface_container_low = Color::Rgb(28, 29, 34);
-    theme.colors.surface_container = Color::Rgb(23, 24, 30);
-    theme.colors.surface_container_high = Color::Rgb(39, 41, 49);
-    theme.colors.surface_container_highest = Color::Rgb(49, 52, 62);
-    theme.colors.outline = Color::Rgb(255, 255, 255, 0.13F);
-    theme.colors.on_surface = Color::Rgb(236, 238, 244);
-    theme.colors.on_surface_variant = Color::Rgb(148, 154, 170);
-  } else {
-    theme.colors.background = Color::Rgb(252, 252, 253);
-    theme.colors.surface = Color::Rgb(244, 245, 248);
-    theme.colors.surface_container_low = Color::Rgb(252, 252, 253);
-    theme.colors.surface_container = Color::Rgb(237, 239, 243);
-    theme.colors.surface_container_high = Color::Rgb(229, 232, 238);
-    theme.colors.surface_container_highest = Color::Rgb(219, 223, 231);
-    theme.colors.outline = Color::Rgb(0, 0, 0, 0.12F);
-    theme.colors.on_surface = Color::Rgb(24, 26, 32);
-    theme.colors.on_surface_variant = Color::Rgb(96, 102, 117);
-  }
+namespace {
+struct WorkspaceSurfaces {
+  Color main;
+  Color sidebar;
+  Color elevated;
+  Color selected;
+  Color pressed;
+};
+
+constexpr WorkspaceSurfaces light_surfaces{
+    .main = Color::Rgb(255, 255, 255),
+    .sidebar = Color::Rgb(246, 246, 247),
+    .elevated = Color::Rgb(250, 250, 251),
+    .selected = Color::Rgb(225, 226, 229),
+    .pressed = Color::Rgb(216, 218, 222),
+};
+constexpr WorkspaceSurfaces dark_surfaces{
+    .main = Color::Rgb(21, 22, 23),
+    .sidebar = Color::Rgb(31, 32, 34),
+    .elevated = Color::Rgb(38, 39, 42),
+    .selected = Color::Rgb(53, 55, 59),
+    .pressed = Color::Rgb(63, 65, 70),
+};
+} // namespace
+
+ThemeSpec AriamistTheme(bool dark, bool use_ink) {
+  const auto brightness = dark ? ThemeBrightness::Dark : ThemeBrightness::Light;
+  auto theme = use_ink ? ink::InkThemeSpec(brightness) : dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec();
+  // Share HuxerUI's color roles with AgentKit, overlays and native window chrome.
+  const auto& surfaces = dark ? dark_surfaces : light_surfaces;
+  auto& colors = theme.colors;
+  colors.surface = surfaces.main;
+  colors.background = colors.surface_container_low = surfaces.sidebar;
+  colors.surface_container = surfaces.elevated;
+  colors.surface_container_high = surfaces.selected;
+  colors.surface_container_highest = surfaces.pressed;
+  colors.on_surface = dark ? Color::Rgb(236, 237, 239) : Color::Rgb(25, 26, 29);
+  colors.on_surface_variant = dark ? Color::Rgb(173, 175, 181) : Color::Rgb(91, 94, 102);
+  colors.outline = WithAlpha(colors.on_surface, dark ? 0.13F : 0.11F);
   theme.typography.body_large = 14.0F;
   theme.typography.body_medium = 13.0F;
   theme.typography.body_small = 11.5F;
   theme.typography.label_large = 12.5F;
   theme.typography.title_large = 15.0F;
   theme.typography.headline_small = 20.0F;
+  if (use_ink) return theme;
   theme.typography.title_weight = FontWeight::SemiBold;
   theme.typography.label_weight = FontWeight::Medium;
   theme.shapes.extra_small = 4.0F;
@@ -202,7 +209,7 @@ View DialogFrame(DialogSize size, std::vector<View> fields, View actions) {
   }.With(
       Frame{.width = width, .max_width = width},
       CrossAlign(CrossAxisAlignment::Stretch),
-      Background(theme.colors.surface),
+      Background(theme.colors.surface_container),
       Border{theme.colors.outline, 1.0F},
       CornerRadius(theme.shapes.large),
       ClipChildren()
@@ -232,6 +239,17 @@ View SectionCard(std::vector<View> children, float padding, float spacing) {
   );
 }
 
+View SettingsList(std::vector<View> rows) {
+  std::vector<View> items;
+  items.reserve(rows.size() * 2);
+  for (auto& row : rows) {
+    if (!row) continue;
+    if (!items.empty()) items.push_back(Divider());
+    items.push_back(std::move(row));
+  }
+  return Column(std::move(items)).With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
 [[huxerui::composable]]
 View SectionTitle(StringVariant label) {
   const auto& theme = UseTheme();
@@ -242,6 +260,13 @@ View SectionTitle(StringVariant label) {
 [[huxerui::composable]]
 View SettingRow(StringVariant label, View control, std::optional<StringVariant> description) {
   const auto& theme = UseTheme();
+  if (description && UseWindow().ClientSize().width < 480.0F) {
+    return Column {
+      Text(std::move(label), TextRole::Body).With(Foreground(theme.colors.on_surface)),
+      Text(*description, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+      std::move(control),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Start));
+  }
   return Row {
     Column {
       Text(std::move(label), TextRole::Body).With(Foreground(theme.colors.on_surface)),
@@ -387,7 +412,6 @@ View NavRow(ImageResource resource, StringVariant label, std::function<void()> o
       Padding(EdgeInsets::Symmetric(8.0F, 6.0F)),
       CrossAlign(CrossAxisAlignment::Center),
       Background(active ? theme.colors.surface_container_high : Color::Transparent()),
-      Border{active ? theme.colors.outline : Color::Transparent(), 1.0F},
       CornerRadius(theme.shapes.small),
       SurfaceHover(theme, theme.shapes.small),
       Enabled{enabled}
@@ -484,7 +508,7 @@ View CheckPopupContent(PopupHandle popup, std::shared_ptr<LayerId> layer,
       Padding(4.0F),
       Spacing(2.0F),
       CrossAlign(CrossAxisAlignment::Stretch),
-      Background(theme.colors.surface),
+      Background(theme.colors.surface_container),
       Border{theme.colors.outline, 1.0F},
       CornerRadius(theme.shapes.medium)
   );

@@ -336,11 +336,11 @@ View ModelRow(ModelVersion model) {
     Row {
       Text(disabled ? StringVariant::Format(app::strings::disabled_model, label) : StringVariant(label), TextRole::Label)
           .LineLimit(1).Overflow(TextOverflow::Ellipsis)
-          .With(Grow(), Foreground(active ? theme.colors.on_primary_container : theme.colors.on_surface)),
+          .With(Grow(), Foreground(theme.colors.on_surface)),
       model.reasoning_effort.empty() ? View{} : Badge(EffortText(model.reasoning_effort), BadgeTone::Neutral),
       active ? Badge(app::strings::default_model, BadgeTone::Accent) : View{},
     }.With(Grow(), Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center),
-           Padding(EdgeInsets::Symmetric(8.0F, 6.0F)), Enabled{!disabled && !state->busy})
+           Padding(EdgeInsets::Symmetric(0.0F, 6.0F)), Enabled{!disabled && !state->busy})
         .OnClick([state, id] { state->SelectModel(id, false); }),
     id.value.starts_with("user-") ? Row {
       Icon(app::images::ic_more, 13.0F, theme.colors.on_surface_variant),
@@ -363,10 +363,7 @@ View ModelRow(ModelVersion model) {
           menu.Show(anchor, std::move(items));
         }).Key("model-actions-" + id.value) : View{},
   }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
-         Padding(EdgeInsets::Symmetric(2.0F, 1.0F)),
-         Background(active ? WithAlpha(theme.colors.primary_container, 0.6F) : theme.colors.surface),
-         Border{active ? WithAlpha(theme.colors.primary, 0.35F) : theme.colors.outline, 1.0F},
-         CornerRadius(theme.shapes.small));
+         SurfaceHover(theme, theme.shapes.small));
 }
 
 } // namespace
@@ -483,48 +480,44 @@ View GeneralSection(bool show_header = true) {
 
   std::vector<View> items;
   if (show_header) items.push_back(DialogHeader(app::strings::settings_general));
-  items.push_back(SectionCard({
+  items.push_back(SettingsList({
       SettingRow(app::strings::theme,
           Select(themes, theme_index, ChoiceText)
               .OnChanged([state](std::size_t idx) {
                 state->SetPreference("theme", idx == 1 ? "modern" : "ink");
               }).With(Frame{.width = 176.0F}).Key("setting-theme"),
           app::strings::settings_theme_desc),
-      Divider(),
       SettingRow(app::strings::appearance,
           Select(appearances, app_index, ChoiceText)
               .OnChanged([state](std::size_t idx) {
                 state->SetPreference("appearance", idx == 1 ? "light" : idx == 2 ? "dark" : "system");
               }).With(Frame{.width = 176.0F}).Key("setting-appearance"),
           app::strings::settings_appearance_desc),
-      Divider(),
       SettingRow(app::strings::language,
           Select(languages, lang_index, ChoiceText)
               .OnChanged([state](std::size_t idx) {
                 state->SetPreference("language", idx == 1 ? "en" : idx == 2 ? "zh" : "system");
               }).With(Frame{.width = 176.0F}).Key("setting-language"),
           app::strings::settings_language_desc),
-      Divider(),
       SettingRow(app::strings::settings_send_mode,
           Select(send_modes, queue_default ? 1 : 0, ChoiceText)
               .OnChanged([state](std::size_t idx) {
                 state->SetPreference("send_mode", idx == 1 ? "queue" : "steer");
               }).With(Frame{.width = 176.0F}).Key("setting-send-mode"),
           app::strings::settings_send_mode_desc),
-    }, 12.0F, 10.0F));
-  items.push_back(SectionTitle(app::strings::settings_layout_section));
-  items.push_back(SectionCard({
+    }));
+  items.push_back(SectionTitle(app::strings::settings_layout_section).With(Padding(EdgeInsets{.top = 12.0F})));
+  items.push_back(SettingsList({
       SettingRow(app::strings::settings_show_sidebar,
           Switch(sidebar_shown).OnChanged([state](bool on) {
             state->SetPreference("sidebar", on ? "visible" : "hidden");
           }).Key("setting-sidebar")),
-      Divider(),
       SettingRow(app::strings::settings_show_right,
           Switch(right_shown).OnChanged([state, workspace](bool on) {
             state->SetPreference("right_sidebar", on ? "visible" : "hidden");
             workspace->show_right_sidebar = on;
           }).Key("setting-right-sidebar")),
-    }, 12.0F, 10.0F));
+    }));
 
 #if ARIAMIST_DESKTOP
   const auto tray = UseApplication().SystemTray();
@@ -536,33 +529,29 @@ View GeneralSection(bool show_header = true) {
       {"close-quit", app::strings::settings_close_quit, ""},
       {"close-tray", app::strings::settings_close_tray, ""},
   };
-  items.push_back(SectionTitle(app::strings::settings_tray_section));
-  items.push_back(SectionCard({
-    Row {
-      Text(app::strings::settings_tray_section, TextRole::Label).With(Grow()),
-      Badge(tray_available ? app::strings::settings_tray_ready : app::strings::settings_tray_unavailable,
-            tray_available ? BadgeTone::Success : BadgeTone::Neutral),
-    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
-    Divider(),
+  items.push_back(Row {
+    SectionTitle(app::strings::settings_tray_section).With(Grow()),
+    Badge(tray_available ? app::strings::settings_tray_ready : app::strings::settings_tray_unavailable,
+          tray_available ? BadgeTone::Success : BadgeTone::Neutral),
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center), Padding(EdgeInsets{.top = 12.0F})));
+  items.push_back(SettingsList({
     SettingRow(app::strings::settings_tray_enabled,
         Switch(tray_enabled).OnChanged([state](bool on) {
           state->SetPreference("tray_enabled", on ? "on" : "off");
         }).Key("setting-tray-enabled"),
         app::strings::settings_tray_desc),
-    Divider(),
     SettingRow(app::strings::settings_minimize_tray,
         Switch(min_to_tray).OnChanged([state](bool on) {
           state->SetPreference("minimize_to_tray", on ? "on" : "off");
         }).With(Enabled{tray_enabled && tray_available}).Key("setting-minimize-tray"),
         app::strings::settings_minimize_desc),
-    Divider(),
     SettingRow(app::strings::settings_close_action,
         Select(close_choices, close_to_tray ? 1 : 0, ChoiceText)
             .OnChanged([state](std::size_t idx) {
               state->SetPreference("close_action", idx == 1 ? "tray" : "quit");
             }).With(Enabled{tray_enabled && tray_available}, Frame{.width = 176.0F}).Key("setting-close-action"),
         app::strings::settings_close_desc),
-  }, 12.0F, 10.0F));
+  }));
 #endif
   return Column(std::move(items)).With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
@@ -574,15 +563,18 @@ View ModelsSection(bool show_header = true) {
   auto echo = UseString(app::strings::local_echo);
   std::vector<View> rows;
   for (const auto& model : state->Models(true)) rows.push_back(ModelRow(model).Key(model.ref.id.value));
+  if (rows.empty()) {
+    rows.push_back(Text(state->next->model && state->next->model->id.value == "ariamist.echo" ?
+        echo : state->model_label.Get(), TextRole::Label));
+  }
+  if (!state->Models().empty()) {
+    rows.push_back(NavRow(app::images::ic_agents, app::strings::presets,
+        [dialogs] { dialogs.Show(PresetsDialog); }, true, "settings-presets"));
+  }
   return Column {
     show_header ? DialogHeader(app::strings::default_model) : View{},
     state->error->has_value() ? StatusBanner(BannerTone::Error, HostError(state->error->value())) : View{},
-    rows.empty() ? SectionCard({
-      Text(state->next->model && state->next->model->id.value == "ariamist.echo" ?
-           echo : state->model_label.Get(), TextRole::Label),
-    }) : SectionCard(std::move(rows), 10.0F, 6.0F),
-    !state->Models().empty() ? NavRow(app::images::ic_agents, app::strings::presets,
-        [dialogs] { dialogs.Show(PresetsDialog); }, true, "settings-presets") : View{},
+    SettingsList(std::move(rows)),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
@@ -594,7 +586,7 @@ View InstructionsSection(bool show_header = true) {
   const auto& rules = state->Projects().rules;
   return Column {
     show_header ? DialogHeader(app::strings::settings_instructions) : View{},
-    SectionCard({
+    Column {
       Row {
         Text(app::strings::user_rules, TextRole::Label).With(Grow()),
         Badge(std::to_string(rules.size()) + " / 16384 B",
@@ -609,7 +601,7 @@ View InstructionsSection(bool show_header = true) {
         SecondaryButton(app::strings::settings_edit_rules,
                         [dialogs] { dialogs.Show([](DialogContext d) { return RuleEditor(d, {}); }); }),
       },
-    }, 12.0F, 10.0F),
+    }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch)),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
@@ -645,7 +637,7 @@ View McpSection(bool show_header = true) {
   });
   return Column {
     show_header ? DialogHeader(app::strings::mcp_servers) : View{},
-    SectionCard(std::move(card), 12.0F, 10.0F),
+    SettingsList(std::move(card)),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
@@ -668,7 +660,7 @@ View AboutSection(bool show_header = true) {
 #endif
   return Column {
     show_header ? DialogHeader(app::strings::settings_about) : View{},
-    SectionCard({
+    SettingsList({
       Row {
         Image(app::images::ariamist).Fit(ImageFit::Contain).With(Frame{.width = 36.0F, .height = 36.0F}),
         Column {
@@ -677,17 +669,14 @@ View AboutSection(bool show_header = true) {
               .With(Foreground(theme.colors.on_surface_variant)),
         }.With(Grow(), Spacing(2.0F)),
       }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Center)),
-      Divider(),
       Row {
         Text(app::strings::settings_environment, TextRole::Label).With(Grow(), Foreground(theme.colors.on_surface_variant)),
         Badge(env, BadgeTone::Neutral),
       }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
-    }, 12.0F, 10.0F),
+    }),
 #if ARIAMIST_DESKTOP
-    SectionTitle(app::strings::settings_updates),
-    SectionCard({
-      UpdateSettings(),
-    }, 12.0F, 8.0F),
+    SectionTitle(app::strings::settings_updates).With(Padding(EdgeInsets{.top = 12.0F})),
+    UpdateSettings(),
 #endif
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
@@ -709,7 +698,6 @@ StringResource SettingsSectionTitle(int section) {
 View TerminalSection(bool show_header = true) {
   auto state = UseService<AgentAppState>();
   auto tasks = UseTaskScope();
-  const auto& theme = UseTheme();
   auto shells = UseState(std::vector<ShellOption>{});
   auto loaded = UseState(false);
   auto scan_rev = UseState(0);
@@ -741,7 +729,8 @@ View TerminalSection(bool show_header = true) {
   const bool missing = loaded.Get() && !saved_found;
   if (missing) {
     selected = ids.size();
-    items.push_back({"shell-missing", app::strings::settings_shell_system, saved});
+    const auto separator = saved.find_last_of("/\\");
+    items.push_back({"shell-missing", app::strings::settings_shell_system, saved.substr(separator + 1)});
     ids.push_back(saved);
   }
 
@@ -750,25 +739,19 @@ View TerminalSection(bool show_header = true) {
   if (missing) {
     rows.push_back(StatusBanner(BannerTone::Warning, app::strings::settings_shell_missing, "shell-missing-banner"));
   }
-  rows.push_back(SectionCard({
-    SettingRow(
-        app::strings::settings_default_shell,
-        Row {
-          Select(items, selected, ChoiceText)
-              .OnChanged([state, ids](std::size_t idx) {
-                if (idx < ids.size()) state->SetPreference("default_shell", ids[idx]);
-              })
-              .With(Frame{.width = 240.0F})
-              .Key("setting-default-shell"),
-          ActionIcon(app::images::ic_refresh, app::strings::settings_shell_refresh,
-                     [scan_rev] { scan_rev = scan_rev.Get() + 1; }, false, true, "setting-shell-refresh", 26.0F),
-        }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
-        app::strings::settings_default_shell_desc),
-    saved.empty() ? View{} : Text(saved, TextRole::Label)
-        .LineLimit(1)
-        .Overflow(TextOverflow::MiddleEllipsis)
-        .With(Foreground(theme.colors.on_surface_variant)),
-  }, 12.0F, 10.0F));
+  rows.push_back(SettingRow(
+      app::strings::settings_default_shell,
+      Row {
+        Select(items, selected, ChoiceText)
+            .OnChanged([state, ids](std::size_t idx) {
+              if (idx < ids.size()) state->SetPreference("default_shell", ids[idx]);
+            })
+            .With(Enabled{loaded.Get()}, Frame{.width = 220.0F})
+            .Key("setting-default-shell"),
+        ActionIcon(app::images::ic_refresh, app::strings::settings_shell_refresh,
+                   [scan_rev] { scan_rev = scan_rev.Get() + 1; }, false, true, "setting-shell-refresh", 26.0F),
+      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+      app::strings::settings_default_shell_desc));
   return Column(std::move(rows)).With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 #endif
@@ -830,6 +813,12 @@ View SettingsPage() {
   const bool compact = UseCompactWorkspace();
   const auto& theme = UseTheme();
   const int section = workspace->settings_section.Get();
+  auto select = UseEnvironment<SelectStyle>();
+  select.background = WithAlpha(theme.colors.on_surface, 0.06F);
+  select.border = Border{Color::Transparent(), 0.0F};
+  select.trigger_shadow.reset();
+  select.corner_radii = CornerRadii{8.0F};
+  select.minimum_height = 36.0F;
   auto edit = [dialogs, state](ModelVersion model) {
     state->notice = ModelNotice::None;
     state->error = std::nullopt;
@@ -837,22 +826,31 @@ View SettingsPage() {
   };
   View compact_nav;
   if (compact) {
-    compact_nav = Flow {
-      CompactPillButton(app::strings::settings_general, [workspace] { workspace->settings_section = kGeneral; },
-                        std::nullopt, section == kGeneral, true, "settings-nav-general"),
-      CompactPillButton(app::strings::settings_models, [workspace] { workspace->settings_section = kModels; },
-                        std::nullopt, section == kModels, true, "settings-nav-models"),
-      CompactPillButton(app::strings::settings_instructions, [workspace] { workspace->settings_section = kInstructions; },
-                        std::nullopt, section == kInstructions, true, "settings-nav-instructions"),
-      CompactPillButton(app::strings::mcp_servers, [workspace] { workspace->settings_section = kMcp; },
-                        std::nullopt, section == kMcp, true, "settings-nav-mcp"),
-#if ARIAMIST_HAS_PLUGINS
-      CompactPillButton(app::strings::plugins, [workspace] { workspace->settings_section = kPlugins; },
-                        std::nullopt, section == kPlugins, true, "settings-nav-plugins"),
+    auto style = UseEnvironment<ChipStyle>();
+    style.normal.background = Color::Transparent();
+    style.normal.border = Border{Color::Transparent(), 0.0F};
+    style.selected.background = WithAlpha(theme.colors.on_surface, 0.09F);
+    style.selected.foreground = theme.colors.on_surface;
+    style.selected.border = style.normal.border;
+    style.minimum_height = 34.0F;
+    style.padding = EdgeInsets::Symmetric(10.0F, 6.0F);
+    const auto tab = [workspace, section](int id, std::string key) {
+      return Chip(SettingsSectionTitle(id), section == id)
+          .OnChanged([workspace, id](bool) { workspace->settings_section = id; }).Key(std::move(key));
+    };
+    compact_nav = ProvideEnvironment(std::move(style), Flow {
+      tab(kGeneral, "settings-nav-general"),
+      tab(kModels, "settings-nav-models"),
+      tab(kInstructions, "settings-nav-instructions"),
+      tab(kMcp, "settings-nav-mcp"),
+#if ARIAMIST_DESKTOP
+      tab(kTerminal, "settings-nav-terminal"),
 #endif
-      CompactPillButton(app::strings::settings_about, [workspace] { workspace->settings_section = kAbout; },
-                        std::nullopt, section == kAbout, true, "settings-nav-about"),
-    }.With(Spacing(6.0F));
+#if ARIAMIST_HAS_PLUGINS
+      tab(kPlugins, "settings-nav-plugins"),
+#endif
+      tab(kAbout, "settings-nav-about"),
+    }.With(Spacing(4.0F)));
   }
   return Column {
     Row {
@@ -877,7 +875,8 @@ View SettingsPage() {
       Row {
         Column {
           compact ? std::move(compact_nav) : View{},
-          SettingsSectionBody(section),
+          ProvideEnvironment(DividerStyle{theme.colors.outline, 1.0F},
+              ProvideEnvironment(std::move(select), SettingsSectionBody(section))),
         }.With(
             Frame{.max_width = 640.0F},
             Grow(),
