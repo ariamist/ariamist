@@ -84,6 +84,11 @@ def snapshot():
 
 
 def committed():
+    # Streaming can persist the reply before the final run records. Compare
+    # snapshots only after the UI shows a single completed Echo answer.
+    labels = [node["text"] for node in nodes_now()]
+    if labels.count("Echo: resumecheck") != 1 or "Completed" not in labels:
+        return None
     result = snapshot()
     return result if result and result[1] else None
 
@@ -119,6 +124,15 @@ def parse_ui_xml(data):
 
 def center_of(bounds):
     return ((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
+
+
+def quickstep_wait_point(nodes):
+    # The stock Pixel launcher can stall on first boot. Never dismiss an app failure.
+    if not any(n["text"] == "Quickstep isn't responding" for n in nodes):
+        return None
+    return next((center_of(n["bounds"]) for n in nodes
+                 if n["class"] == "android.widget.Button" and n["clickable"] and n["enabled"]
+                 and n["text"] == "Wait"), None)
 
 
 def nodes_now():
@@ -217,6 +231,9 @@ def exercise():
     def composer():
         if not any("mCurrentFocus" in line and package in line
                    for line in shell("dumpsys", "window").splitlines()):
+            point = quickstep_wait_point(nodes_now())
+            if point:
+                shell("input", "tap", str(point[0]), str(point[1]))
             return None
         return next((center_of(n["bounds"]) for n in nodes_now()
                      if n["enabled"] and n["class"] == "android.widget.EditText" and n["desc"] == "Message"), None)
@@ -236,7 +253,6 @@ def exercise():
     x, y = wait_for(lambda: text_point(nodes_now(), "Send", icon=True), timeout=20)
     shell("input", "tap", str(x), str(y))
     original = wait_for(committed)
-    time.sleep(1)
     shell("input", "keyevent", "KEYCODE_HOME")
     time.sleep(2)
     shell("am", "kill", "--user", "0", package)
