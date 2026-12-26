@@ -8,7 +8,7 @@ if (CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "D
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
 endif ()
 
-project(ariamist VERSION 0.1.4 LANGUAGES NONE)
+project(ariamist VERSION 0.1.5 LANGUAGES NONE)
 
 option(ARIAMIST_BUILD_TESTS "Build offline host tests" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/HuxerUIProject.cmake")
