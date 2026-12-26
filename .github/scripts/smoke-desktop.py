@@ -26,12 +26,62 @@ def wait_for_session(process, database):
     raise TimeoutError("No committed Echo session")
 
 
+def check_windows_snap_target(pid):
+    """Check the installed window's native hit test without moving the user's pointer."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    user32 = ct.WinDLL("user32", use_last_error=True)
+    windows = []
+
+    @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def collect(handle, _):
+        window = wt.HWND(handle)
+        owner = wt.DWORD()
+        user32.GetWindowThreadProcessId(window, ct.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(window):
+            rect = wt.RECT()
+            if user32.GetClientRect(window, ct.byref(rect)):
+                windows.append((rect.right * rect.bottom, window))
+        return True
+
+    # Use physical screen coordinates even when the runner scales its display.
+    user32.SetThreadDpiAwarenessContext.restype = ct.c_void_p
+    previous = user32.SetThreadDpiAwarenessContext(ct.c_void_p(-4))  # Per-monitor V2
+    if not previous:
+        raise ct.WinError(ct.get_last_error())
+    try:
+        if not user32.EnumWindows(collect, 0) or not windows:
+            raise RuntimeError("No visible Ariamist window for Snap Layout test")
+        _, window = max(windows, key=lambda pair: pair[0])
+        dpi = user32.GetDpiForWindow(window)
+        rect = wt.RECT()
+        if not dpi or not user32.GetClientRect(window, ct.byref(rect)):
+            raise ct.WinError(ct.get_last_error())
+        # HuxerUI reserves three caption buttons at least 46 DIP wide.
+        button = max(46 * dpi / 96, user32.GetSystemMetricsForDpi(30, dpi))  # SM_CXSIZE
+        point = wt.POINT(round(rect.right - 1.5 * button), round(24 * dpi / 96))
+        if not user32.ClientToScreen(window, ct.byref(point)):
+            raise ct.WinError(ct.get_last_error())
+        position = (point.x & 0xffff) | ((point.y & 0xffff) << 16)
+        hit = ct.c_size_t()
+        if not user32.SendMessageTimeoutW(window, 0x0084, 0, wt.LPARAM(position), 2, 2000, ct.byref(hit)):
+            raise RuntimeError("WM_NCHITTEST did not complete")
+        if hit.value != 9:  # HTMAXBUTTON
+            raise RuntimeError(f"Expected HTMAXBUTTON for Snap Layouts, got {hit.value}")
+        print("Native maximize button hit test passed")
+    finally:
+        user32.SetThreadDpiAwarenessContext(ct.c_void_p(previous))
+
+
 def launch(executable, environment, database):
     with subprocess.Popen([executable], env=environment) as app:
         try:
             session = wait_for_session(app, database)
             time.sleep(2)
             assert session == wait_for_session(app, database)
+            if sys.platform == "win32":
+                check_windows_snap_target(app.pid)
             return session
         finally:
             if app.poll() is None:

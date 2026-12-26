@@ -1,5 +1,6 @@
 #include <app_resources.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include "ui/design.h"
 #include "ui/shell.h"
@@ -24,6 +25,48 @@ namespace kit = huxerui::agentkit;
 namespace {
 
 using ariamist::CompactPane;
+
+#if ARIAMIST_DESKTOP
+struct ResizingChat {
+  using Value = bool;
+};
+
+// Reuse the last settled line width while the native window is resizing. Height
+// stays live so the composer remains anchored and the transcript can still scroll.
+class ChatViewport final : public Layout<ChatViewport> {
+public:
+  using Layout::Layout;
+
+  static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+    auto& child = node.ChildAt(0);
+    auto& width = node.Cache<float>();
+    const auto* resizing = child.LayoutValue<ResizingChat>();
+    if (!resizing || !*resizing || width <= 0.0F) width = constraints.max_width;
+    auto inner = constraints;
+    if (std::isfinite(width)) inner.min_width = inner.max_width = width;
+    const auto measured = context.Measure(child, inner);
+    const auto size = constraints.Constrain(measured);
+    return LayoutResult{}.SetSize(size).Place(child, {std::max(0.0F, (size.width - measured.width) / 2), 0.0F});
+  }
+};
+
+[[huxerui::composable]]
+View SettledChat(View body) {
+  const auto width = UseWindow().ClientSize().width;
+  auto settled = UseState(width);
+  auto tasks = UseTaskScope();
+  Lifecycle([width, settled, tasks] {
+    if (settled.Get() == width) return std::function<void()>{[] {}};
+    auto worker = tasks.Launch([width, settled]() -> Task<void> {
+      co_await Delay(std::chrono::milliseconds(100));
+      settled = width;
+    });
+    return std::function<void()>{[worker] { worker.Cancel(); }};
+  }, width);
+  return ChatViewport { View(body).LayoutValue<ResizingChat>(settled.Get() != width) }
+      .With(ClipChildren()).Key("chat-viewport");
+}
+#endif
 
 struct EdgeSwipe {
   std::int64_t pointer;
@@ -267,6 +310,9 @@ View AgentWorkspace() {
         body = kit::AgentChat(std::move(conversation), std::move(options)).Key(id);
       }
     }
+#if ARIAMIST_DESKTOP
+    body = SettledChat(std::move(body));
+#endif
   }
 
   const bool show_settings = phase == Phase::Ready && workspace->show_settings.Get();
@@ -341,7 +387,7 @@ View AgentWorkspace() {
   } else if (compact && show_sidebar) {
     content = AnimatedPane(ariamist::Sidebar(), -32.0F, true).Key("compact-sessions");
   } else if (compact && show_right) {
-    content = AnimatedPane(ariamist::RightSidebar().With(ClipChildren()), 32.0F, true).Key("compact-tools");
+    content = AnimatedPane(ariamist::RightSidebar().With(ClipChildren()), 32.0F, false).Key("compact-tools");
   } else if (compact) {
     content = std::move(main_pane);
   } else {

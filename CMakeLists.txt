@@ -340,7 +340,7 @@ if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
             add_test(NAME ariamist.projects COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/workspace.py" $<TARGET_FILE:ariamist_tests> projects)
             set_tests_properties(ariamist.projects ariamist.review PROPERTIES TIMEOUT 65 SKIP_RETURN_CODE 77)
-            foreach (scenario IN ITEMS protocols workspace updates mcp catalog images presets exchange web_profile)
+            foreach (scenario IN ITEMS protocols changes workspace updates mcp catalog images presets exchange web_profile)
                 add_test(NAME ariamist.${scenario} COMMAND "${Python3_EXECUTABLE}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/${scenario}.py" $<TARGET_FILE:ariamist_tests>)
                 set_tests_properties(ariamist.${scenario} PROPERTIES TIMEOUT 65 SKIP_RETURN_CODE 77)

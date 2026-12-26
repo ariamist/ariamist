@@ -32,33 +32,6 @@ using namespace huxerui;
 namespace {
 
 [[huxerui::composable]]
-View WindowCaptionButton(ImageResource icon, StringVariant tooltip, std::function<void()> on_click,
-                         bool danger, std::string key) {
-  const auto& theme = UseTheme();
-  auto hovered = UseState(false);
-  const bool dark = theme.brightness == ThemeBrightness::Dark;
-  const Color hover_neutral = RowSurfaceColor(theme, false, true);
-  const Color bg = hovered.Get()
-      ? (danger ? WithAlpha(theme.colors.error, dark ? 0.18F : 0.14F) : hover_neutral)
-      : Color::Transparent();
-  const Color fg = hovered.Get() && danger ? theme.colors.error
-                 : hovered.Get() ? theme.colors.on_surface
-                 : theme.colors.on_surface_variant;
-  return Row {
-    Icon(icon, 14.0F, fg),
-  }.With(
-      MainAlign(MainAxisAlignment::Center),
-      CrossAlign(CrossAxisAlignment::Center),
-      Frame{.width = 28.0F, .height = 28.0F},
-      CornerRadius(14.0F),
-      Background(bg),
-      Tooltip(std::move(tooltip))
-  ).On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
-    hovered = event.type != HoverEventType::Leave;
-  }).OnClick(std::move(on_click)).Key(std::move(key));
-}
-
-[[huxerui::composable]]
 View BrandMark() {
   auto mark = Image(app::images::ariamist).Fit(ImageFit::Contain).With(Frame{.width = 28.0F, .height = 28.0F});
 #if ARIAMIST_ALPHA_VIDEO
@@ -270,33 +243,18 @@ View WorkspaceTitleBar() {
       CrossAlign(CrossAxisAlignment::Center),
       Padding(EdgeInsets{.right = 6.0F, .left = 10.0F})
   );
-  std::vector<View> trailing;
+  View right_controls;
   if (!compact && ready_now && !show_settings) {
-    trailing.push_back(ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [workspace, show_right] {
-      workspace->show_right_sidebar = !show_right;
-    }, show_right, true, "toggle-right-sidebar", 28.0F));
+    right_controls = Row {
+      ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [workspace, show_right] {
+        workspace->show_right_sidebar = !show_right;
+      }, show_right, true, "toggle-right-sidebar", 28.0F),
+    }.With(Padding(EdgeInsets{.right = 10.0F, .left = 6.0F}));
   }
-#if ARIAMIST_DESKTOP && !defined(__APPLE__)
-  const bool maximized = window.IsMaximized();
-  trailing.push_back(WindowCaptionButton(app::images::ic_window_minimize, app::strings::window_minimize,
-      [window] { window.Minimize(); }, false, "window-minimize"));
-  trailing.push_back(WindowCaptionButton(
-      maximized ? app::images::ic_window_restore : app::images::ic_window_maximize,
-      maximized ? app::strings::window_restore : app::strings::window_maximize,
-      [window] { window.ToggleMaximize(); }, false, "window-maximize"));
-  trailing.push_back(WindowCaptionButton(app::images::ic_window_close, app::strings::window_close,
-      [window] { window.Close(); }, true, "window-close"));
-#endif
-  View right_controls = trailing.empty()
-      ? View{}
-      : Row(std::move(trailing)).With(
-            Spacing(4.0F),
-            CrossAlign(CrossAxisAlignment::Center),
-            Padding(EdgeInsets{.right = 10.0F, .left = 6.0F})
-        );
+  // Keep a drag target before the host supplies caption metrics, even in compact mode.
   return WindowTitleBar {
     std::move(left_controls),
-    Spacer().With(Grow()),
+    Spacer().With(Grow(), Frame{.height = 28.0F}),
     std::move(right_controls),
   }.With(
       Padding(EdgeInsets{.top = 6.0F, .right = 0.0F, .bottom = 2.0F, .left = 0.0F}),

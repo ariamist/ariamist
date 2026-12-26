@@ -1,0 +1,116 @@
+--- a/platform/windows/src/webview_windows.cpp
++++ b/platform/windows/src/webview_windows.cpp
+@@ -1,6 +1,7 @@
+ #include <windows.h>
+ #include <wrl.h>
+ #include <shlwapi.h>
++#include <shlobj.h>
+ 
+ #include <WebView2.h>
+ 
+@@ -57,6 +58,10 @@
+                       result.data(), size);
+   return result;
+ }
++
++struct WindowsWebViewInstance;
++void InitializeWebView(const std::shared_ptr<WindowsWebViewInstance>& instance);
++constexpr UINT initialize_webview_message = WM_APP + 1;
+ 
+ struct WindowsWebViewInstance : std::enable_shared_from_this<WindowsWebViewInstance> {
+   HWND window = nullptr;
+@@ -95,6 +100,17 @@
+       SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(instance));
+     }
+     if (instance != nullptr) {
++      if (message == initialize_webview_message) {
++        if (!instance->disposed) InitializeWebView(instance->shared_from_this());
++        return 0;
++      }
++      if (message == WM_ERASEBKGND) {
++        RECT bounds{};
++        GetClientRect(window, &bounds);
++        const bool dark = instance->properties.theme_brightness == ThemeBrightness::Dark;
++        FillRect(reinterpret_cast<HDC>(word), &bounds, GetSysColorBrush(dark ? COLOR_WINDOWTEXT : COLOR_WINDOW));
++        return 1;
++      }
+       if (message == WM_SIZE) {
+         instance->UpdateBounds();
+       } else if (message == WM_SETFOCUS && instance->controller) {
+@@ -606,8 +622,8 @@
+     const std::wstring url = Utf8ToWide(properties.url);
+     if (url.empty() && !properties.url.empty()) {
+       EmitLoadError(instance, "webview/invalid-url", "The WebView URL is not valid UTF-8");
+-    } else {
+-      instance->web_view->Navigate(url.c_str());
++    } else if (FAILED(instance->web_view->Navigate(url.c_str()))) {
++      EmitLoadError(instance, "windows/webview2/navigate", "Could not navigate to the requested URL");
+     }
+   }
+ }
+@@ -727,9 +743,24 @@
+ 
+ void InitializeWebView(const std::shared_ptr<WindowsWebViewInstance>& instance) {
+   std::weak_ptr<WindowsWebViewInstance> weak_instance = instance;
++  // The default user data directory is next to the executable, often in Program Files.
++  PWSTR local = nullptr;
++  const HRESULT folder = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &local);
++  std::wstring profile = local ? local : L"";
++  CoTaskMemFree(local);
++  if (FAILED(folder) || profile.empty()) {
++    EmitLoadError(instance, "windows/webview2/profile", "Could not locate LocalAppData for WebView2");
++    return;
++  }
++  profile += L"\\Ariamist\\WebView2";
++  const int created = SHCreateDirectoryExW(nullptr, profile.c_str(), nullptr);
++  if (created != ERROR_SUCCESS && created != ERROR_ALREADY_EXISTS) {
++    EmitLoadError(instance, "windows/webview2/profile", "Could not create the WebView2 data directory");
++    return;
++  }
+   const HRESULT started = CreateCoreWebView2EnvironmentWithOptions(
+       nullptr,
+-      nullptr,
++      profile.c_str(),
+       nullptr,
+       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+           [weak_instance](HRESULT result, ICoreWebView2Environment* environment) -> HRESULT {
+@@ -747,7 +778,7 @@
+               return S_OK;
+             }
+             current->environment = environment;
+-            return environment->CreateCoreWebView2Controller(
++            const HRESULT creating = environment->CreateCoreWebView2Controller(
+                 current->window,
+                 Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                     [weak_instance](HRESULT controller_result, ICoreWebView2Controller* controller) -> HRESULT {
+@@ -779,6 +810,7 @@
+                         return S_OK;
+                       }
+                       value->UpdateBounds();
++                      controller->put_IsVisible(TRUE);
+                       AttachEvents(value);
+                       const WebViewProperties properties = value->properties;
+                       value->properties.url.clear();
+@@ -788,6 +820,11 @@
+                     })
+                     .Get()
+             );
++            if (FAILED(creating)) {
++              current->pending_commands.clear();
++              EmitLoadError(current, "windows/webview2/controller", "Could not start the WebView2 controller");
++            }
++            return S_OK;
+           })
+           .Get()
+   );
+@@ -822,6 +859,9 @@
+   if (instance->window == nullptr) {
+     throw std::runtime_error("Could not create the WebView host window");
+   }
+-  InitializeWebView(instance);
++  // Wait until the platform view is mounted so synchronous failures reach LoadFailed.
++  if (!PostMessageW(instance->window, initialize_webview_message, 0, 0)) {
++    InitializeWebView(instance);
++  }
+   return instance;
+ }

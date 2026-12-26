@@ -58,7 +58,7 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 | Runner | Work |
 | --- | --- |
 | Ubuntu 24.04 · Linux | Build once with Clang 20, libc++, clang-scan-deps and Ninja. Run CTest, create deb and RPM from the same installation tree, inspect both and run each extracted app twice on Ubuntu. |
-| Windows 2022 | Build MSVC modules, run shared tests and check WiX installation, repair and restart. |
+| Windows 2022 | Build MSVC modules, run shared tests and check WiX installation, maximize-button hit testing, repair and restart. |
 | macOS 26 | Build the app and DMG, run shared tests and check startup from a copied app bundle. |
 | Ubuntu 24.04 · Web | Build Wasm, extract the deployment archive and exercise Chromium storage, Echo and MCP. |
 | Ubuntu 24.04 · Android | Try Google’s Maven Central mirror before Central on GitHub-hosted runners to reduce rate limiting. Build an unsigned APK for arm64-v8a and x86_64, then check Echo and process recovery on the emulator. |
@@ -97,6 +97,10 @@ When RichEditor builds SweetLine on Apple platforms, CMake includes `<locale>` f
 
 For Apple targets, SecureStorage needs `__STDC_WANT_LIB_EXT1__` before the first system header for `memset_s`. CMake applies this definition only to that library.
 
+The [Windows WebView host patch](../cmake/webview-windows-host.patch) stores WebView2 data in `%LOCALAPPDATA%\Ariamist\WebView2` so installations under Program Files can start the browser. It clears the child window during startup and starts WebView2 after the event handler is connected. For a Windows smoke test, launch the installed app as a standard user, open **Browser** from the right sidebar, load a page, switch tabs and reload. Maximize and restore on each display and check that the taskbar remains accessible.
+
+The Windows installer smoke test sends [WM_NCHITTEST to the maximize button](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu) and expects `HTMAXBUTTON`. To check the flyout itself, use Windows 11 with Snap Layouts enabled. Hover over the maximize or restore button with the sidebar closed and again with Browser open. Check that the layout picker appears and that selecting a zone places the window there.
+
 The [macOS](../cmake/webview-macos-cookie-keys.patch) and [iOS](../cmake/webview-ios-cookie-keys.patch) WebView patches use string values for `HttpOnly` and `SameSite=None` where Foundation lacks the corresponding constants.
 
 On macOS, upstream Clang diagnoses CoreFoundation's `CF_ENUM` typedefs as invalid C++. The directory adapter scopes an exception to the SDK include. DesktopUpdater treats the same diagnostic as a warning in its private C++ build.
@@ -112,5 +116,7 @@ With HuxerUI 0.9.5 and a Lib-Markdown that supplies inline code backgrounds, the
 The [composer surface patch](../cmake/agentkit-composer-surface.patch) uses the theme's raised surface and focus colors. The [follow-up patch](../cmake/agentkit-queue-steer.patch) reads the send mode from settings and retains per-message queue actions.
 
 The [tool failure patch](../cmake/agentkit-tool-failure.patch) localizes stream parsing and retry notices. It preserves AgentKit’s retry restrictions and distinguishes a completed tool call from an unknown outcome.
+
+The [reply actions patch](../cmake/agentkit-no-regenerate.patch) removes regeneration from chat controls and callbacks. It keeps the status, elapsed time and change summary. Local AgentKit overrides must provide the same behavior.
 
 The [host delegation patch](../cmake/agentkit-host-delegation.patch) exposes AgentKit's built-in delegation tool to explicitly opted-in hosted completions, pins the child to the parent model revision and projects task text into the owning user's snapshot. The [host input patch](../cmake/agentkit-host-input.patch) keeps empty host instructions out of model requests. A local AgentKit override must provide these interfaces and behaviors too. The offline `ariamist.presets` test exercises ordinary delegation and reopens the task history through the UI.

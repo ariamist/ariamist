@@ -34,9 +34,7 @@
  }
  
  enum class ChatPart { Full, Messages, Composer };
-@@ -2839,7 +2855,7 @@
-        history_loading, history_window, loading = history_loading.Get(), theme, action_style, restore,
-        vacant, recovering, regenerate_source, sending, history_owner, reply_toolbar, side_service, dialogs,
+@@ -2841,5 +2857,5 @@
         agent_label = options.labels.agent, avatar_for, links, selected, draft_sources, selection_focus, focus_cited_draft,
 -       inline_summary = std::move(inline_summary), render_block = options.renderers.block,
 +       inline_summary = std::move(inline_summary), render_block = options.renderers.block, render_message_actions = options.renderers.message_actions, content_width = layout_style.content_width, lane_gutter = gutter, chat_part = part,

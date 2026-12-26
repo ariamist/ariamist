@@ -20,6 +20,8 @@ On Linux, `ariamist_tests live-probe` runs the same short Chat Completions conne
 
 ## Sessions and settings
 
+To get a different answer after a reply finishes, send a follow-up with the changes you want. **Retry** is available for eligible failed requests.
+
 In **Settings → General → Follow-up send mode**, choose **Send now** to add instructions to a running task or **Queue** to wait for it to finish. This preference applies to both main and side chats. You can still send an individual queued message early or withdraw it.
 
 In **Settings → Terminal** on desktop, choose the shell for agent commands. The menu shows shell names. Ariamist saves the full executable path.
@@ -100,13 +102,23 @@ In the receiving chat, open **Collaboration** to check the source and deadline. 
 
 ## Projects and folders
 
-Use **+** next to **Chats** to create a group or a project. Open a group’s **…** menu to add subgroups and projects. Use **Move to**, **Move up** and **Move down** to reorganize the list. You can also drag a group or project into another group and drop a chat on a project. **Collapse all** saves the collapsed state. Search shows matching branches temporarily. **Recent** lists the latest 50 matching chats with their project paths.
+Hover anywhere on a sidebar row to reveal its actions, or use Tab to focus a button. Buttons stay visible on Android, iOS and narrow Web screens.
 
-Use **New chat** from a project menu to start inside it. The title-bar button creates an unassigned chat. Use the chat menu to change its project. Finish active work and approvals first. Moving a chat keeps its ID, messages and receipts, and removes its old folder access. Removing a group promotes its direct children. Removing a project returns its chats to **Unassigned**. Neither operation deletes disk files. Archive and restore keep project membership.
+Use **+** next to **Projects** to create a group or a project. Open a group’s **…** menu to add subgroups and projects. On desktop, choosing a folder in **New project** fills in its name. Choosing another folder updates the suggestion until you type your own name. Clear the field to use the next folder’s name.
+
+Use **Move to**, **Move up** and **Move down** to reorganize the list. You can also drag a group or project into another group and drop a chat on a project. **Collapse all** saves the collapsed state. Search shows matching branches temporarily. **Recent** lists the latest 50 matching chats with their project paths.
+
+Use **+** on a project row to start a chat inside it. The **+** next to **Conversations** creates an unassigned chat. Use the chat menu to change its project. Finish active work and approvals first. Moving a chat keeps its ID, messages and receipts, and removes its old folder access. Removing a group promotes its direct children. Removing a project returns its chats to **Unassigned**. Neither operation deletes disk files. Archive and restore keep project membership.
 
 On desktop, select **Add folder** in the project menu. Give each root a short alias such as `app` or `kit`. Aliases use ASCII letters, digits, hyphens and underscores. Overlapping roots are rejected. The star marks the primary folder for new chats. Set a different primary before removing it if other roots remain. **Locate again** requires the same physical directory. If the directory was replaced, remove the old link and add the new one explicitly.
 
 Switch folders using the alias next to the path above the composer. **Allow access** applies to that folder, chat and model version. Grant access separately to each folder the model should use. Selecting a different folder keeps the other grants active. Revoke each one when finished. **Remove link** only affects the current project. **Forget folder** disconnects all references to that location. Reopening the app restores selections without restoring grants.
+
+### Inspect Git changes
+
+On desktop, open **+ → Changes** in the right sidebar for the current authorized folder. **Unstaged** compares working files with the index and includes untracked files. **Staged** compares the index with HEAD. A file can appear in both groups. If you opened a subfolder, the list stays inside that folder.
+
+Select a file to read its diff. Use the back arrow to return to the list or refresh to pick up external edits. The panel also refreshes when reopened or when a run finishes. This view is read-only. Binary files have no text preview. Previews are limited to 1 MiB or 10,000 lines and stop at lines larger than 16 KiB.
 
 ### Composer commands
 

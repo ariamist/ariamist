@@ -46,14 +46,46 @@ View RenameDialog(DialogContext dialog, kit::SessionSummary row) {
   }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 
+// Keep the action slots mounted so hovering never moves the label or a menu anchor.
+struct SidebarRowActions {
+  State<bool> hovered;
+  State<bool> focused;
+  bool touch;
+
+  auto TrackHover() const {
+    return [hovered = hovered](const HoverEvent& event) {
+      hovered = event.type != HoverEventType::Leave;
+    };
+  }
+
+  Opacity Visibility() const {
+    return Opacity(touch || hovered.Get() || focused.Get() ? 1.0F : 0.0F);
+  }
+
+  View Action(View button) const {
+    // Mouse-opened menus must not restore keyboard focus to an otherwise hidden action.
+    return std::move(button).With(Focusable{}, PreventFocusChange{}, Visibility())
+        .On<ViewEvents::FocusChanged>([focused = focused](bool active) { focused = active; });
+  }
+};
+
+constexpr bool ShowSidebarActionsByDefault([[maybe_unused]] bool compact) {
+#if ARIAMIST_DESKTOP
+  return false;
+#elif defined(__EMSCRIPTEN__)
+  return compact;
+#else
+  return true;
+#endif
+}
+
 [[huxerui::composable]]
-View ChatRow(kit::SessionSummary row, float indent_left = 0.0F) {
+View ChatRow(kit::SessionSummary row, float indent_left, SidebarRowActions actions) {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto menu = UseMenu();
   auto anchor = UseViewHandle();
   auto dialog = UseDialog();
-  auto hovered = UseState(false);
   const auto placeholder = UseString(app::strings::new_conversation);
   const bool compact = UseCompactWorkspace();
   const float button = compact ? 40.0F : 22.0F;
@@ -68,11 +100,8 @@ View ChatRow(kit::SessionSummary row, float indent_left = 0.0F) {
   return Row {
     Text(title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
         .With(Grow(), Padding(EdgeInsets{.top = padding, .right = 7.0F, .bottom = padding, .left = 7.0F + indent_left}),
-              Foreground((selected || hovered.Get()) ? colors.on_surface : colors.on_surface_variant),
+              Foreground((selected || actions.hovered.Get()) ? colors.on_surface : colors.on_surface_variant),
               Indication{})
-        .On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
-          hovered = event.type != HoverEventType::Leave;
-        })
         .OnClick([state, workspace, row, archived] {
           workspace->show_settings = false;
           if (archived) {
@@ -82,8 +111,8 @@ View ChatRow(kit::SessionSummary row, float indent_left = 0.0F) {
             workspace->compact_pane = CompactPane::Chat;
           }
         }).Key("open-" + row.id.value),
-    Row {
-      Icon(app::images::ic_more, 13.0F, (selected || hovered.Get()) ? colors.on_surface : colors.on_surface_variant),
+    actions.Action(Row {
+      Icon(app::images::ic_more, 13.0F, (selected || actions.hovered.Get()) ? colors.on_surface : colors.on_surface_variant),
     }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
            Frame{.width = button, .height = button}, CornerRadius(button * 0.5F), CircleHover(theme))
         .OnClick([=] {
@@ -102,11 +131,11 @@ View ChatRow(kit::SessionSummary row, float indent_left = 0.0F) {
                             [state, row] { state->Update(row, kit::DeleteSession{}); });
               }),
           });
-        }).Key("actions-" + row.id.value),
+        }).Key("actions-" + row.id.value)),
   }.With(CrossAlign(CrossAxisAlignment::Center),
          Padding(EdgeInsets{.right = 2.0F}),
          CornerRadius(theme.shapes.small),
-         Background(RowSurfaceColor(theme, selected, hovered.Get())),
+         Background(RowSurfaceColor(theme, selected, actions.hovered.Get())),
          SurfaceFocusPress(theme, theme.shapes.small));
 }
 
@@ -430,13 +459,12 @@ View BranchRow(Branch branch, State<Pages> pages) {
   auto workspace = UseService<Workspace>();
   auto dialogs = UseDialog();
   auto menu = UseMenu();
-  auto popup = UsePopup();
   auto anchor = UseViewHandle();
   auto tasks = UseTaskScope();
   auto picker = UseService<FilePicker>();
-  auto hovered = UseState(false);
   const auto& theme = UseTheme();
   const bool compact = UseCompactWorkspace();
+  const SidebarRowActions actions{UseState(false), UseState(false), ShowSidebarActionsByDefault(compact)};
   const float button = compact ? 40.0F : 22.0F;
   const float padding = compact ? 11.0F : 5.0F;
   auto id = branch.id;
@@ -466,21 +494,18 @@ View BranchRow(Branch branch, State<Pages> pages) {
     View row = Row {
       Row {
         Text(branch.name, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-            .With(Foreground(hovered.Get() ? theme.colors.on_surface : theme.colors.on_surface_variant)),
+            .With(Foreground(actions.hovered.Get() ? theme.colors.on_surface : theme.colors.on_surface_variant)),
         branch.count > 0 ? CountBadge(branch.count) : View{},
         Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
              theme.colors.on_surface_variant)
-            .With(Opacity(compact || hovered.Get() ? 1.0F : 0.0F)),
+            .With(actions.Visibility()),
         Spacer(),
       }.With(Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
              Padding(EdgeInsets::Symmetric(5.0F, padding)), Grow(), Indication{})
-          .On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
-            hovered = event.type != HoverEventType::Leave;
-          })
           .OnClick([workspace] {
             workspace->projects_section_collapsed = !workspace->projects_section_collapsed.Get();
           }).Key("toggle-section-projects"),
-      Row {
+      actions.Action(Row {
         Icon(app::images::ic_plus, 12.0F, theme.colors.on_surface_variant),
       }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
              Frame{.width = button, .height = button}, CornerRadius(button * 0.5F), CircleHover(theme),
@@ -515,14 +540,15 @@ View BranchRow(Branch branch, State<Pages> pages) {
               host->SaveProjects(std::move(updated));
             }));
             menu.Show(anchor, std::move(items));
-          }).Key("sidebar-new-project"),
-      FilterButton("sidebar-filter"),
+          }).Key("sidebar-new-project")),
+      actions.Action(FilterButton()),
     }.With(CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets{.right = 2.0F}),
            CornerRadius(theme.shapes.small),
-           Background(RowSurfaceColor(theme, false, hovered.Get())),
+           Background(RowSurfaceColor(theme, false, actions.hovered.Get())),
            SurfaceFocusPress(theme, theme.shapes.small),
            DropTarget::Accepts<DragItem>())
+     .On<ViewEvents::Hover>(actions.TrackHover())
      .On<DropEvents<DragItem>::Dropped>([=](const DragItem& item, const DropEvent&) {
         if (!item.chat) {
           auto tree = host->Projects();
@@ -537,35 +563,33 @@ View BranchRow(Branch branch, State<Pages> pages) {
     View row = Row {
       Row {
         Text(branch.name, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-            .With(Foreground(hovered.Get() ? theme.colors.on_surface : theme.colors.on_surface_variant)),
+            .With(Foreground(actions.hovered.Get() ? theme.colors.on_surface : theme.colors.on_surface_variant)),
         branch.count > 0 ? CountBadge(branch.count) : View{},
         Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
              theme.colors.on_surface_variant)
-            .With(Opacity(compact || hovered.Get() ? 1.0F : 0.0F)),
+            .With(actions.Visibility()),
         Spacer(),
       }.With(Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
              Padding(EdgeInsets::Symmetric(5.0F, padding)), Grow(), Indication{},
              Tooltip(app::strings::project_unassigned))
-          .On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
-            hovered = event.type != HoverEventType::Leave;
-          })
           .OnClick([=] {
             auto tree = host->Projects();
             tree.collapsed = !tree.collapsed;
             host->SaveProjects(std::move(tree));
             if (!branch.expanded && host->has_more) host->LoadDirectory();
           }).Key("toggle-"),
-      ActionIcon(app::images::ic_plus, app::strings::new_chat, [host, workspace] {
+      actions.Action(ActionIcon(app::images::ic_plus, app::strings::new_chat, [host, workspace] {
         workspace->show_settings = false;
         workspace->compact_pane = CompactPane::Chat;
         host->NewChat();
-      }, false, !host->busy, "sidebar-new-standalone-chat", button),
+      }, false, !host->busy, "sidebar-new-standalone-chat", button)),
     }.With(CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets{.right = 2.0F}),
            CornerRadius(theme.shapes.small),
-           Background(RowSurfaceColor(theme, false, hovered.Get())),
+           Background(RowSurfaceColor(theme, false, actions.hovered.Get())),
            SurfaceFocusPress(theme, theme.shapes.small),
            DropTarget::Accepts<DragItem>())
+     .On<ViewEvents::Hover>(actions.TrackHover())
      .On<DropEvents<DragItem>::Dropped>([=](const DragItem& item, const DropEvent&) {
         if (item.chat) MoveChat(dialogs, host, item.id, "");
       }).Key("branch-");
@@ -579,8 +603,9 @@ View BranchRow(Branch branch, State<Pages> pages) {
       branch.name.empty() ? View{} : Text(branch.name, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
           .With(Padding(EdgeInsets{.top = 2.0F, .left = 7.0F + indent_left}),
                 Foreground(theme.colors.on_surface_variant), Tooltip(branch.name)),
-      ChatRow(*branch.chat, indent_left),
-    }.With(CrossAlign(CrossAxisAlignment::Stretch), DragSource(DragItem{chat, true})).Key("row-" + chat);
+      ChatRow(*branch.chat, indent_left, actions),
+    }.With(CrossAlign(CrossAxisAlignment::Stretch), DragSource(DragItem{chat, true}))
+        .On<ViewEvents::Hover>(actions.TrackHover()).Key("row-" + chat);
   }
 
   auto p = host->Projects().Find(id);
@@ -603,28 +628,26 @@ View BranchRow(Branch branch, State<Pages> pages) {
       is_group
           ? Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
                  theme.colors.on_surface_variant)
-                .With(Opacity(compact || hovered.Get() ? 1.0F : 0.0F))
+                .With(actions.Visibility())
           : View{},
       Spacer(),
     }.With(Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets{.top = padding, .right = 4.0F, .bottom = padding, .left = 5.0F + indent_left}),
            Grow(), Indication{}, Tooltip(host->Projects().Path(id)))
-        .On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
-          hovered = event.type != HoverEventType::Leave;
-        })
         .OnClick(toggle).Key("toggle-" + id),
-    (p && !is_group) ? ActionIcon(app::images::ic_plus, app::strings::new_chat, [host, workspace, id] {
+    (p && !is_group) ? actions.Action(ActionIcon(app::images::ic_plus, app::strings::new_chat, [host, workspace, id] {
       workspace->show_settings = false;
       workspace->compact_pane = CompactPane::Chat;
       host->NewProjectChat(id);
-    }, false, !host->busy, "project-new-chat-" + id, button) : View{},
-    p ? ProjectActions(id) : View{},
+    }, false, !host->busy, "project-new-chat-" + id, button)) : View{},
+    p ? actions.Action(ProjectActions(id)) : View{},
   }.With(CrossAlign(CrossAxisAlignment::Center),
          Padding(EdgeInsets{.right = 2.0F}),
          CornerRadius(theme.shapes.small),
-         Background(RowSurfaceColor(theme, false, hovered.Get())),
+         Background(RowSurfaceColor(theme, false, actions.hovered.Get())),
          SurfaceFocusPress(theme, theme.shapes.small),
          DragSource(DragItem{id, false}), DropTarget::Accepts<DragItem>())
+   .On<ViewEvents::Hover>(actions.TrackHover())
    .On<DropEvents<DragItem>::Dropped>([=](const DragItem& item, const DropEvent&) {
       auto tree = host->Projects();
       auto dest = tree.Find(id);
@@ -691,6 +714,7 @@ View SidebarList() {
   };
   auto visible = Branches(tree, state->sessions.Get(), archive, pages.Get(), {},
                           sort, workspace->projects_section_collapsed.Get(), labels);
+  const SidebarRowActions filter_actions{UseState(false), UseState(false), ShowSidebarActionsByDefault(UseCompactWorkspace())};
   View filter_header;
   if (sort != SidebarSort::Tree) {
     const auto mode_label = sort == SidebarSort::Recent ? app::strings::sidebar_sort_recent : app::strings::sidebar_sort_title;
@@ -699,9 +723,10 @@ View SidebarList() {
         Text(mode_label, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
         archive ? Badge(app::strings::archived, BadgeTone::Neutral) : View{},
         Spacer(),
-        FilterButton("sidebar-filter"),
+        filter_actions.Action(FilterButton()),
       }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center),
-             Padding(EdgeInsets::Symmetric(4.0F, 2.0F))),
+             Padding(EdgeInsets::Symmetric(4.0F, 2.0F)))
+          .On<ViewEvents::Hover>(filter_actions.TrackHover()),
       Divider(),
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
   }
@@ -1208,6 +1233,7 @@ View RightSidebarHeader() {
                : tab.kind == RightTabKind::Context ? app::strings::context_tab
                : tab.kind == RightTabKind::Terminal ? app::strings::terminal_tab
                : tab.kind == RightTabKind::Browser ? app::strings::browser_tab
+               : tab.kind == RightTabKind::Changes ? app::strings::changes_tab
                : app::strings::files_tab;
     tab_items.push_back(Row {
       Text(label, TextRole::Label).LineLimit(1)
@@ -1238,6 +1264,9 @@ View RightSidebarHeader() {
           MenuItem(app::strings::context_tab, [workspace] { AddRightTab(workspace, RightTabKind::Context); }),
           MenuItem(app::strings::terminal_tab, [workspace] { AddRightTab(workspace, RightTabKind::Terminal); }),
           MenuItem(app::strings::browser_tab, [workspace] { AddRightTab(workspace, RightTabKind::Browser); }),
+#if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
+          MenuItem(app::strings::changes_tab, [workspace] { AddRightTab(workspace, RightTabKind::Changes); }),
+#endif
           MenuItem(app::strings::files_tab, [workspace] { AddRightTab(workspace, RightTabKind::Files); }),
       });
     }, false, true, "right-tab-add", compact ? 40.0F : 24.0F).With(anchor),
@@ -1266,6 +1295,25 @@ View RightSidebarBody() {
       case RightTabKind::Terminal: page = TerminalPanel(); break;
       case RightTabKind::Browser: page = BrowserPanel(); break;
       case RightTabKind::Files: page = FilesPanel(); break;
+      case RightTabKind::Changes:
+#if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
+        if (tab.id == active_id) {
+          auto state = UseService<AgentAppState>();
+          auto folder = state->Folder();
+          auto chat = state->conversation.Get();
+          auto snapshot = chat ? chat->Snapshot() : nullptr;
+          const auto completed = snapshot ? snapshot->runs.size() -
+              (snapshot->summary.active_run && !snapshot->runs.empty() ? 1 : 0) : 0;
+          if (folder && folder->granted) {
+            page = Column {
+              ChangesPanel(folder->path, completed).Key(folder->session.value + ":" + folder->path),
+            }.With(CrossAlign(CrossAxisAlignment::Stretch));
+          } else {
+            page = Text(app::strings::files_need_grant, TextRole::Label).With(Padding(12.0F));
+          }
+        }
+#endif
+        break;
     }
     if (!page) page = View(Spacer());
     pages.push_back(std::move(page).With(Grow(1.0F)).Key("right-tab-page-" + std::to_string(tab.id)));

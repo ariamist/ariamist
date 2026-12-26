@@ -1,0 +1,70 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -950,5 +950,5 @@
+ [[huxerui::composable]]
+ View ChatRunActivity(RunSnapshot run, bool waits_for_approval,
+-                    std::function<void()> keep_reading, std::function<void()> show_changes, std::function<void()> regenerate,
++                    std::function<void()> keep_reading, std::function<void()> show_changes,
+                     std::optional<View> reply_actions) {
+   using namespace huxerui_agentkit::strings;
+@@ -1005,10 +1005,4 @@
+     disclosure = disclosure ? View{Row{std::move(*disclosure), std::move(changes)}.With(Spacing(10.0F),
+         CrossAlign(CrossAxisAlignment::Center))} : std::move(changes);
+-  }
+-  if (regenerate) {
+-    auto action_view = ActivityAction(Text(ui_regenerate_answer, TextRole::Label).Style(action).With(Frame{.min_height = 24.0F}),
+-        theme, ui_regenerate_answer, std::move(regenerate)).Key("chat-regenerate-answer");
+-    disclosure = disclosure ? View{Row{std::move(*disclosure), std::move(action_view)}.With(Spacing(10.0F),
+-        CrossAlign(CrossAxisAlignment::Center))} : std::move(action_view);
+   }
+   const bool busy = run.state == RunState::Running || run.state == RunState::Cancelling;
+@@ -2933,15 +2927,4 @@
+   const auto last_root = std::ranges::find_if(current->runs.rbegin(), current->runs.rend(),
+       [](const auto& run) { return !run.parent; });
+-  std::optional<RunId> regenerate_source;
+-  if (!active && !sending.Get() && current->summary.queued_inputs == 0 && current->summary.lifecycle == SessionLifecycle::Open &&
+-      last_root != current->runs.rend() && last_root->state == RunState::Succeeded &&
+-      (last_root->trigger == RunTrigger::UserInput || last_root->trigger == RunTrigger::Retry ||
+-       last_root->trigger == RunTrigger::Regenerate) && !last_root->goal &&
+-      (!last_root->result || last_root->result->artifacts.empty()) &&
+-      std::ranges::none_of(current->runs, [&](const auto& run) { return run.parent == last_root->id; }) &&
+-      std::ranges::none_of(current->tools, [&](const auto& call) {
+-        return call.run == last_root->id && (call.issued_targets || !call.effects.empty() || !call.artifacts.empty() ||
+-            call.state == ToolCallState::ResultUnknown);
+-      })) regenerate_source = last_root->id;
+ 
+   auto history_row_builder =
+@@ -2950,5 +2933,5 @@
+        attachment_label = options.labels.review_attachment,
+        history_loading, history_window, loading = history_loading.Get(), theme, action_style, restore,
+-       vacant, recovering, regenerate_source, sending, history_owner, reply_toolbar, side_service, dialogs,
++       vacant, recovering, reply_toolbar, side_service, dialogs,
+        agent_label = options.labels.agent, avatar_for, links, selected, draft_sources, selection_focus, focus_cited_draft,
+        inline_summary = std::move(inline_summary), render_block = options.renderers.block, render_message_actions = options.renderers.message_actions, content_width = layout_style.content_width, lane_gutter = gutter, chat_part = part,
+@@ -3091,24 +3074,11 @@
+         }
+       }
+-      std::function<void()> regenerate;
+-      if (regenerate_source == turn.run.id) {
+-        regenerate = [conversation, tasks, sending, history_owner, error, source = turn.run.id] {
+-          if (sending.Get()) return;
+-          sending = true;
+-          error = "";
+-          tasks.Launch([conversation, sending, history_owner, error, source]() -> Task<void> {
+-            const auto result = co_await conversation->RegenerateAsync(CommandId{"agent-chat:regenerate/" + source.value}, source);
+-            sending = false;
+-            if (history_owner.Get() == conversation && !result.Succeeded()) error = result.Error().message;
+-          });
+-        };
+-      }
+       std::optional<View> reply_actions;
+       if (reply_toolbar && reply_toolbar->render && turn.run.state == RunState::Succeeded && turn.last_reply) {
+         reply_actions = reply_toolbar->render(std::shared_ptr<const Message>(current, &current->messages[*turn.last_reply]),
+-            std::exchange(regenerate, {}));
++            {});
+       }
+       auto details = ChatRunActivity(turn.run, turn.waits_for_approval, keep_reading, std::move(show_changes),
+-          std::move(regenerate), std::move(reply_actions));
++          std::move(reply_actions));
+       row.push_back(bubbles ? AssistantChatLine(std::move(details), assistant_avatar(turn.run.id, turn.run.id), narrow).Key(turn.run.id.value)
+                             : std::move(details));

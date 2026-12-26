@@ -50,12 +50,29 @@ struct Draft {
   huxerui::State<huxerui::agentkit::AgentChatDraftSources> sources{huxerui::agentkit::AgentChatDraftSources{}};
 };
 
+struct ProjectDraft {
+  huxerui::TextEditingValue name;
+  std::string folder_path;
+  bool use_folder_name = true;
+  bool operator==(const ProjectDraft&) const = default;
+
+  void EditName(const huxerui::TextEditingValue& value) {
+    if (value.text != name.text) use_folder_name = value.text.find_first_not_of(" ") == std::string::npos;
+    name = value;
+  }
+
+  void SelectFolder(const huxerui::File& folder) {
+    folder_path = folder.Path();
+    if (use_folder_name) name = huxerui::TextEditingValue::FromText(folder.Name());
+  }
+};
+
 struct CommandError {
   std::string draft;
   huxerui::StringVariant message = huxerui::StringVariant("");
 };
 
-enum class RightTabKind { SideChat, Context, Terminal, Browser, Files };
+enum class RightTabKind { SideChat, Context, Terminal, Browser, Files, Changes };
 
 struct RightTab {
   std::uint64_t id = 0;
@@ -132,6 +149,9 @@ huxerui::View RightSidebarBody();
 huxerui::View TerminalPanel();
 huxerui::View BrowserPanel();
 huxerui::View FilesPanel();
+#if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
+huxerui::View ChangesPanel(std::string root, std::size_t completed_runs);
+#endif
 huxerui::View ChatContextBar();
 huxerui::View ComposerHeader();
 bool SubmitComposerCommand(std::shared_ptr<class AgentAppState> state,

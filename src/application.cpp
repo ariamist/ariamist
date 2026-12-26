@@ -27,12 +27,13 @@ const huxerui::Application application{
             .initial_size = {1080.0F, 760.0F},
 #if ARIAMIST_DESKTOP
             .minimum_size = huxerui::Size{480.0F, 360.0F},
-#if defined(__APPLE__)
+            // Keep the platform caption region, including HTMAXBUTTON on Windows.
             .chrome_mode = huxerui::WindowChromeMode::Custom,
+#if defined(__linux__)
+            .title_bar_height = 36.0F,
 #else
-            .chrome_mode = huxerui::WindowChromeMode::None,
-#endif
             .title_bar_height = 48.0F,
+#endif
 #elif !defined(__EMSCRIPTEN__)
             .content_mode = huxerui::WindowContentMode::EdgeToEdge,
 #endif

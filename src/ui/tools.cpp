@@ -392,7 +392,7 @@ View BrowserPanel() {
   auto navigation = UseState(WebViewNavigationState{.url = "about:blank"});
   auto failed = UseState(std::string{});
 
-  auto navigate = [address, current] {
+  auto navigate = [address, current, controller] {
     auto text = address.Get().text;
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.erase(text.begin());
     while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.pop_back();
@@ -402,7 +402,11 @@ View BrowserPanel() {
       text = std::string(local ? "http://" : "https://") + text;
     }
     address = TextEditingValue::FromText(text);
-    current = text;
+    if (current.Get() == text) {
+      controller.LoadUrl(text);
+    } else {
+      current = text;
+    }
   };
 
   View failure;
@@ -429,12 +433,12 @@ View BrowserPanel() {
     WebView({
         .url = current.Get(),
         .java_script_enabled = true,
+        .theme_brightness = theme.brightness,
     }, controller)
-        .On<WebViewEvents::NavigationChanged>([address, current, navigation, failed](const WebViewNavigationState& state) {
+        .On<WebViewEvents::LoadStarted>([failed](const WebViewNavigationState&) { failed = std::string{}; })
+        .On<WebViewEvents::NavigationChanged>([address, navigation](const WebViewNavigationState& state) {
           navigation = state;
-          failed = std::string{};
           if (!state.url.empty()) {
-            current = state.url;
             address = TextEditingValue::FromText(state.url);
           }
         })

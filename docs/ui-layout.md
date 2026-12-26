@@ -29,7 +29,7 @@
 | --- | --- | --- |
 | **左侧栏**（Left Sidebar / Left Nav） | 左侧 `248px` 导航栏，位于主大卡片**外部**。聊天页为会话/项目树与底部入口，设置页为设置分组导航。**不属于 `main` 区域**。 | `Sidebar()`（[workspace.cpp](../src/ui/workspace.cpp)）、`SettingsNav()`（[settings.cpp](../src/ui/settings.cpp)） |
 | **`main` 区域**（主内容区） | **仅指主大卡片中间的主工作区这一块**，不包含左侧会话列表/设置导航，也不包含右侧工具栏。使用 `surface` 底色和线条风排版，标题直接写在 `main` 内部顶部。 | `main_pane`（[app.cpp](../src/app.cpp)）、`MainTitleHeader()`（[shell.cpp](../src/ui/shell.cpp)）、`SettingsPage()`（[settings.cpp](../src/ui/settings.cpp)） |
-| **右侧栏**（Right Sidebar） | 位于主大卡片右侧（与 `main` 共用一张大卡片、通过 `Divider(Axis::Vertical)` 分割）的 `320px` 可折叠工具面板，承载旁聊、上下文、终端、浏览器、文件预览等标签页。**不属于 `main` 区域**。 | `RightSidebarHeader()` / `RightSidebarBody()`（[workspace.cpp](../src/ui/workspace.cpp)） |
+| **右侧栏**（Right Sidebar） | 位于主大卡片右侧（与 `main` 共用一张大卡片、通过 `Divider(Axis::Vertical)` 分割）的 `320px` 可折叠工具面板，承载旁聊、上下文、终端、浏览器、文件预览和桌面端 Git 改动等标签页。**不属于 `main` 区域**。 | `RightSidebarHeader()` / `RightSidebarBody()`（[workspace.cpp](../src/ui/workspace.cpp)） |
 
 > 以后讨论或修改“main 区域”“main 的样式/标题/布局”时，均严格指主大卡片里的 `main_pane`；其他页面（如设置页、后续新增工作台页）同样遵循**左侧导航（卡片外）与 `main` 主内容区（卡片内）分离**的结构。
 
@@ -55,6 +55,14 @@ Ink 和 Modern 通过 [AriamistTheme](../src/ui/design.cpp) 使用相同的工�
 - 设置页的 `main` 与列表共用 `surface` 底色。相邻设置项之间只画一条 `1px` 的 `outline` 横线，分组用标题和留白区分，不加独立卡片边框。下拉框用浅色填充，保留键盘焦点提示。
 - 聊天页左侧栏底部只保留「设置」，上方不加分隔线。列表下方还有内容时，底部最多 20px 渐隐至侧栏背景，滚动到底时完整显示末行。角色管理入口位于「设置 → 模型 → 角色预设」。
 - 左侧栏位于大卡片外部，是独立的多行导航区（筛选切换 + 搜索 + 列表 + 底部入口），不要求与 `main` 顶部横线对齐。
+
+## 桌面窗口与主聊天排版
+
+- 桌面端统一使用 `WindowChromeMode::Custom`。`WindowTitleBar` 为系统或框架窗口按钮留出空间。应用只放导航和侧栏开关，避免在按钮上叠加点击或悬停层。
+- Windows 最大化使用当前显示器的工作区。HuxerUI 对最大化和还原按钮的 `WM_NCHITTEST` 返回 `HTMAXBUTTON`，允许 Windows 11 显示系统贴靠布局。macOS 保留 AppKit 原生红黄绿按钮及绿色按钮的平铺菜单。
+- Linux 使用 HuxerUI 窗口按钮和 GTK 窗口操作。窗口管理器能处理拖动贴靠和系统快捷键。只绑定在桌面环境原生装饰按钮上的悬停菜单不会自动出现在自绘标题栏中。
+- 桌面窗口宽度连续变化时，主聊天沿用上一次稳定的排版宽度并裁剪溢出内容。窗口宽度稳定 100 毫秒后按新宽度换行。高度、流式消息和滚动仍实时更新。单独拖动侧栏分隔条不延迟。
+- 「改动」仅在选中时读取当前已授权文件夹的 Git 差异，按未暂存、已暂存分组。打开文件时异步加载单文件补丁，虚拟列表只为可见行及其邻近内容创建视图。
 
 ## 裁剪与原生视图边界
 

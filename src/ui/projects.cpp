@@ -146,28 +146,32 @@ View NewProjectDialog(DialogContext dialog, std::string parent) {
   auto picker = UseService<FilePicker>();
   auto tasks = UseTaskScope();
   const auto& theme = UseTheme();
-  auto name = UseState(TextEditingValue{});
-  auto folder_path = UseState(std::string{});
+  auto draft = UseState(ProjectDraft{});
   auto invalid = UseState(false);
   const bool can_pick = host->CanOpenFolder() && picker && picker->CanOpenDirectories();
   std::vector<View> fields{
     DialogHeader(app::strings::new_project),
-    TextField(name).Variant(TextFieldVariant::Outlined)
-        .OnChanged([name](const TextEditingValue& v) { name = v; }).Key("project-name"),
+    TextField(draft->name).Variant(TextFieldVariant::Outlined)
+        .OnChanged([draft, invalid](const TextEditingValue& value) {
+          draft.Update([&](ProjectDraft& current) { current.EditName(value); });
+          invalid = false;
+        }).Key("project-name"),
   };
   if (can_pick) {
     fields.push_back(Row {
       Icon(app::images::ic_folder, 14.0F, theme.colors.on_surface_variant),
-      Text(folder_path->empty() ? StringVariant(app::strings::project_pick_folder)
-                                : StringVariant(folder_path.Get()), TextRole::Label)
+      Text(draft->folder_path.empty() ? StringVariant(app::strings::project_pick_folder)
+                                      : StringVariant(draft->folder_path), TextRole::Label)
           .LineLimit(1).Overflow(TextOverflow::MiddleEllipsis)
-          .With(Grow(), Foreground(folder_path->empty() ? theme.colors.on_surface_variant : theme.colors.on_surface)),
-      SecondaryButton(app::strings::project_add, [picker, tasks, folder_path] {
-        tasks.Launch([picker, folder_path]() -> Task<void> {
+          .With(Grow(), Foreground(draft->folder_path.empty() ? theme.colors.on_surface_variant : theme.colors.on_surface)),
+      SecondaryButton(app::strings::project_add, [picker, tasks, draft, invalid] {
+        tasks.Launch([picker, draft, invalid]() -> Task<void> {
           auto selected = co_await picker->OpenDirectoryAsync();
-          if (!selected) co_return;
-          auto file = selected->AsFile();
-          if (file && selected->Type() == FileType::Directory) folder_path = file->Path();
+          if (!selected || selected->Type() != FileType::Directory) co_return;
+          if (auto file = selected->AsFile()) {
+            draft.Update([&](ProjectDraft& current) { current.SelectFolder(*file); });
+            invalid = false;
+          }
         });
       }),
     }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
@@ -178,12 +182,12 @@ View NewProjectDialog(DialogContext dialog, std::string parent) {
     SecondaryButton(app::strings::cancel, [dialog] { dialog.Dismiss(); }),
     Button(app::strings::save).OnClick([=] {
       auto check = host->Projects();
-      if (check.Add(parent, name->text, false).empty()) {
+      const auto project_name = draft->name.text;
+      if (check.Add(parent, project_name, false).empty()) {
         invalid = true;
         return;
       }
-      const auto chosen = folder_path.Get();
-      const auto project_name = name->text;
+      const auto chosen = draft->folder_path;
       dialog.Dismiss();
       if (chosen.empty()) {
         host->CreateProject(parent, project_name);

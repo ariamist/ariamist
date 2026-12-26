@@ -135,9 +135,7 @@
    const auto active = current->summary.active_run;
    const bool stopping = current->summary.run_state == RunState::Cancelling;
    const bool send_as_new = draft_sources->send_as_new_task;
-@@ -2848,7 +2952,7 @@
-             call.state == ToolCallState::ResultUnknown);
-       })) regenerate_source = last_root->id;
+@@ -2850,5 +2954,5 @@
  
 -  auto history = VirtualList(count,
 +  auto history_row_builder =

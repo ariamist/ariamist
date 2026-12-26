@@ -6,6 +6,7 @@
 #include "storage/profile.h"
 #if ARIAMIST_DESKTOP
 #include "workspace/desktop.h"
+#include <huxerui/git.h>
 #endif
 
 #include <algorithm>
@@ -142,6 +143,53 @@ void CheckWorkspaceColors() {
   }
 }
 
+#if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
+struct ChangesFixture { std::string root; };
+
+View ChangesRoot() {
+  return ariamist::ChangesPanel(UseService<ChangesFixture>()->root, 0);
+}
+
+void ChangesTest(std::string root) {
+  Application app(ChangesRoot, {.application_hooks = {
+    git::Install, ariamist::InstallShell, ariamist::InstallGit,
+    [root](ApplicationContext& context) { context.Provide(std::make_shared<ChangesFixture>(root)); }
+  }});
+  UiTest ui(app, {.viewport = {320, 640}, .resource_provider = std::make_shared<TestResources>()});
+  ui.UpdateWindowLifecycleState(WindowLifecycleState::Active);
+  auto key = [&](const std::string& id) { return ui.Find(UiSelector::Key(id)); };
+  auto wait = [&](const std::string& id) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (!key(id).Exists()) {
+      if (std::chrono::steady_clock::now() > deadline) throw std::runtime_error("Missing " + id);
+      ui.Pump(std::chrono::milliseconds(10));
+      std::this_thread::yield();
+    }
+  };
+  wait("unstaged-example.txt");
+  Check(!ui.Find(UiSelector::Text("outside.txt")).Exists() && !key("unstaged-ignored.txt").Exists(),
+        "unrelated files in diff");
+  Check(key("unstaged-new.txt").Exists() && key("staged-example.txt").Exists(), "incomplete change list");
+  auto check_patch = [&](std::string id, std::string before, std::string after) {
+    wait(id);
+    key(id).Tap();
+    wait("changes-diff");
+    Check(ui.Find(UiSelector::Text(before)).Exists() && ui.Find(UiSelector::Text(after)).Exists(),
+          "wrong patch content");
+    key("changes-back").Tap();
+  };
+  check_patch("unstaged-example.txt", "indexed", "working");
+  check_patch("staged-example.txt", "committed", "indexed");
+  wait("unstaged-new.txt");
+  key("unstaged-new.txt").Tap();
+  wait("changes-diff");
+  Check(ui.Find(UiSelector::Text("new file")).Exists(), "untracked file preview missing");
+  key("changes-refresh").Tap();
+  ui.Pump();
+  wait("changes-diff");
+}
+#endif
+
 void EchoTest(bool retry) {
   if (!retry) CheckWorkspaceColors();
   Fixture f(retry);
@@ -158,8 +206,21 @@ void EchoTest(bool retry) {
   auto chat = ui.Find(UiSelector::Key(id.value));
   auto hello = chat.Find(UiSelector::Text("hello"));
   auto echo = chat.Find(UiSelector::Text("Echo: hello"));
-  ui.PumpUntil([&] { return echo.Count() == 1 && hello.Count() == 1; });
+  ui.PumpUntil([&] { return echo.Count() == 1 && hello.Count() == 1 &&
+                            chat.Find(UiSelector::Text("Completed")).Exists(); });
+  Check(!chat.Find(UiSelector::Key("chat-regenerate-answer")).Exists() &&
+        chat.Find(UiSelector::Key("chat-run-time")).Exists(), "unexpected completed reply controls");
   if (!retry) {
+#if ARIAMIST_DESKTOP
+    const auto initial = chat.One().bounds.width;
+    for (float width : {1110.0F, 1130.0F, 1150.0F}) {
+      ui.SetWindowMetrics({.viewport = {width, 780}});
+      ui.Pump(std::chrono::milliseconds(10));
+      Check(std::abs(chat.One().bounds.width - initial) <= 1.0F, "chat reflowed during window resize");
+    }
+    f.Wait([&] { return chat.One().bounds.width > initial + 60.0F; });
+    Check(echo.Count() == 1, "resize lost the conversation");
+#endif
     const auto user_bubble = chat.Find(UiSelector::Key("chat-user-bubble")).One();
     const auto reply_text = echo.One();
     Check(user_bubble.bounds.x > reply_text.bounds.x,
@@ -173,6 +234,14 @@ void EchoTest(bool retry) {
     ui.PumpUntil([&] { return main_div.Exists() && right_div.Exists(); });
     const float diff = std::abs(main_div.One().bounds.y - right_div.One().bounds.y);
     Check(diff <= 0.1F, "main and right sidebar header dividers misaligned");
+#if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
+    ui.Pump(std::chrono::milliseconds(300));
+    ui.Find(UiSelector::Key("right-tab-add")).Tap();
+    auto changes = ui.Find(UiSelector::Text("Changes"));
+    f.Wait([&] { return changes.Exists(); });
+    changes.Tap();
+    f.Wait([&] { return ui.Find(UiSelector::Text("Allow folder access in Context to browse files.")).Exists(); });
+#endif
     ui.Find(UiSelector::Key("toggle-right-sidebar")).Tap();
     ui.PumpUntil([&] { return !right_div.Exists(); });
   }
@@ -388,6 +457,8 @@ void RetryInputTest(const char* path, bool reopen) {
   }
   f.Wait([&] { return f.ui.Find(UiSelector::Text("First chunk and last")).Exists(); });
   Check(prompt.Count() == 1 && script->turns == (reopen ? 0 : 3), "duplicate question or unexpected replay");
+  f.Wait([&] { return f.ui.Find(UiSelector::Text("Completed")).Exists(); });
+  Check(!f.ui.Find(UiSelector::Key("chat-regenerate-answer")).Exists(), "regeneration shown after retry");
   f.Close();
 }
 
@@ -532,7 +603,25 @@ void SidebarSwipeTest() {
   f.Close();
 }
 
+void CheckProjectDraft() {
+  const File first("work/我的项目.v2");
+  const File second("work/another folder");
+  ariamist::ProjectDraft draft;
+  draft.SelectFolder(first);
+  Check(draft.name.text == "我的项目.v2" && draft.folder_path == first.Path(), "missing folder name");
+  draft.EditName(draft.name);
+  draft.SelectFolder(second);
+  Check(draft.name.text == "another folder", "folder suggestion was not updated");
+  draft.EditName(TextEditingValue::FromText("custom"));
+  draft.SelectFolder(first);
+  Check(draft.name.text == "custom" && draft.folder_path == first.Path(), "custom project name lost");
+  draft.EditName({});
+  draft.SelectFolder(second);
+  Check(draft.name.text == "another folder", "cleared name did not resume folder suggestions");
+}
+
 void PaginationTest() {
+  CheckProjectDraft();
   Fixture f;
   auto state = f.state;
   f.Wait([&] { return state->sessions->size() == 1; });
@@ -761,7 +850,21 @@ void DeleteDialogTest() {
   auto cancel = f.ui.Find(UiSelector::Text("Cancel"));
   for (bool remove : {false, true}) {
     f.Wait([&] { return button.Exists(); });
-    button.Tap();
+    if (!remove) {
+      for (int i = 0; i < 16 && !button.One().focused; ++i) f.ui.PressKey(Key::Tab);
+      Check(button.One().focused, "chat actions unreachable by keyboard");
+      f.ui.PressKey(Key::Enter);
+    } else {
+      const auto row = f.ui.Find(UiSelector::Key("row-" + id.value)).One().bounds;
+      const auto before = button.One().bounds;
+      const auto y = row.y + row.height * 0.5F;
+      for (const float x : {row.x + 4.0F, row.x + row.width * 0.5F, before.x + before.width * 0.5F}) {
+        f.ui.SendPointer({.type = PointerEventType::Move, .position = {x, y}, .device_kind = PointerDeviceKind::Mouse});
+        f.ui.Pump();
+        Check(button.One().bounds == before, "chat actions shifted on hover");
+      }
+      button.Tap({.device_kind = PointerDeviceKind::Mouse});
+    }
     f.Wait([&] { return confirm.Exists(); });
     f.ui.Pump(std::chrono::milliseconds(400));
     confirm.Tap();
@@ -1223,6 +1326,9 @@ int main(int argc, char** argv) {
     if (argc != 2 && argc != 3) throw std::invalid_argument("expected a test name");
     std::string_view name = argv[1];
 #if ARIAMIST_DESKTOP
+#if ARIAMIST_HAS_GIT
+    if (name == "changes" && argc == 3) { ChangesTest(argv[2]); return 0; }
+#endif
     if (name == "directories") { TestDirectories(); return 0; }
     if (name == "directory_policy") { TestDirectoryPolicy(); return 0; }
 #endif
