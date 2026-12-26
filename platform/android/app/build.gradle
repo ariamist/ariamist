@@ -145,8 +145,8 @@ android {
         applicationId = "org.ariamist.app"
         minSdk = huxeruiMinSdk
         targetSdk = huxeruiTargetSdk
-        versionCode = 8
-        versionName = "0.1.7"
+        versionCode = 9
+        versionName = "0.1.8"
 
         if (huxeruiBuildSystem == "cmake") {
             externalNativeBuild {

@@ -68,6 +68,12 @@ function(ariamist_adapt_richeditor)
 endfunction()
 
 function(ariamist_use_library name)
+    if (name STREQUAL "Office" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        # Use Apple's archive index for Office's C dependencies, including
+        # libeverest.a when its optional implementations define no symbols.
+        set(CMAKE_AR "/usr/bin/ar")
+        set(CMAKE_RANLIB "/usr/bin/ranlib")
+    endif ()
     set(url "https://github.com/HuxerUI/Lib-${name}.git")
     ariamist_resolve("${name}" "${url}")
     huxerui_use_library(ariamist TARGET HuxerUI::${name} URL "${url}" COMMIT "${${name}_REVISION}")

@@ -8,7 +8,7 @@ if (CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "D
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
 endif ()
 
-project(ariamist VERSION 0.1.7 LANGUAGES NONE)
+project(ariamist VERSION 0.1.8 LANGUAGES NONE)
 
 option(ARIAMIST_BUILD_TESTS "Build offline host tests" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/HuxerUIProject.cmake")
@@ -208,6 +208,10 @@ if (NOT EMSCRIPTEN)
 endif ()
 if (ARIAMIST_DESKTOP)
     ariamist_use_library(Office)
+    if (MSVC AND TARGET huxerui_office)
+        # The generated Office ribbon exceeds the standard COFF section limit (C1128).
+        target_compile_options(huxerui_office PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/bigobj>")
+    endif ()
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET huxerui_print)
         # GNU extensions define linux as a macro, colliding with the SDK namespace.
         target_compile_options(huxerui_print PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Ulinux>")

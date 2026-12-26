@@ -13,8 +13,14 @@ function(huxerui_configure_platform_app target_name install_component)
                 RUNTIME DESTINATION "${package_directory}/bin"
                 COMPONENT "${install_component}"
         )
-        # System packages resolve system shared libraries through package-manager
-        # dependencies; ship only HuxerUI's own shared library beside the app.
+        # The system package path skips the AppImage dependency scanner. PDFium
+        # comes from the SDK and must be in the app's private runtime directory.
+        install(FILES "$<TARGET_FILE:PDFium::PDFium>"
+                DESTINATION "${package_directory}/lib" COMPONENT "${install_component}")
+        install(FILES "$<TARGET_FILE_DIR:PDFium::PDFium>/../LICENSE"
+                DESTINATION "usr/share/doc/org.ariamist.app/pdfium" COMPONENT "${install_component}")
+        install(DIRECTORY "$<TARGET_FILE_DIR:PDFium::PDFium>/../licenses"
+                DESTINATION "usr/share/doc/org.ariamist.app/pdfium" COMPONENT "${install_component}")
         set(huxerui_runtime_target "")
         foreach (candidate HuxerUI::huxerui huxerui)
             if (TARGET ${candidate})

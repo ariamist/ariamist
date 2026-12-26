@@ -27,7 +27,9 @@ Windows and macOS builds apply the [tray theme patch](../cmake/huxerui-tray-them
 
 The [Ariamist SVG](../platform/linux/package/ariamist.svg) is the master icon. After editing it, run `node tools/icons.mjs` with the `cairosvg` CLI on PATH and commit the generated platform and installer assets together. Normal builds use the checked-in assets.
 
-The desktop file viewer uses Lib-Office with its Print and Media integrations. On Ubuntu, install `libpoppler-glib-dev` and `libcups2-dev` for Print. On Fedora use `poppler-glib-devel` and `cups-devel`. Windows and Linux also use Lib-PDF and its PDFium runtime. macOS uses Core Graphics and ImageIO so the viewer can run on macOS 12.
+The desktop file viewer uses Lib-Office with its Print and Media integrations. On Windows, CMake enables MSVC’s `/bigobj` for the Office target because the generated ribbon exceeds the standard COFF section limit. On macOS, Office dependencies use the system archiver and indexer to keep their archives compatible with the Apple linker.
+
+On Ubuntu, install `libpoppler-glib-dev` and `libcups2-dev` for Print. On Fedora use `poppler-glib-devel` and `cups-devel`. Windows and Linux also use Lib-PDF and its PDFium runtime. Linux DEB and RPM packages install PDFium alongside HuxerUI in the application's private library directory. macOS uses Core Graphics and ImageIO so the viewer can run on macOS 12.
 
 To verify previews, open an authorized folder containing an SVG, a static HTML document, an audio or video clip, a two-page PDF and Office documents. Switch to source and back, change pages and sheets, and revoke access while a file is open. The previous content should disappear.
 
