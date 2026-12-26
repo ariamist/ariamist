@@ -103,7 +103,7 @@ View ChatRow(kit::SessionSummary row, float indent_left = 0.0F) {
          Padding(EdgeInsets{.right = 2.0F}),
          CornerRadius(theme.shapes.small),
          Background(RowSurfaceColor(theme, selected, hovered.Get())),
-         Border{.color = selected ? colors.outline : Color::Transparent(), .width = 1.0F},
+         Border{selected ? colors.outline : Color::Transparent(), 1.0F},
          SurfaceFocusPress(theme, theme.shapes.small));
 }
 
@@ -1129,7 +1129,7 @@ View RightSidebarHeader() {
           .Key("right-tab-close-" + std::to_string(tab.id)),
     }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center),
            Background(active ? theme.colors.surface : Color::Transparent()),
-           Border{.color = active ? theme.colors.outline : Color::Transparent(), .width = 1.0F},
+           Border{active ? theme.colors.outline : Color::Transparent(), 1.0F},
            CornerRadius(theme.shapes.extra_small),
            SurfaceHover(theme, theme.shapes.extra_small))
         .Key("right-tab-" + std::to_string(tab.id)));

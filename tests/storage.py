@@ -15,7 +15,9 @@ executable, scenario = sys.argv[1:]
 
 
 def run(mode, path):
-    return subprocess.check_output([executable, mode, str(path)], text=True, timeout=10).strip()
+    # The model forms exercise several animated menus in a single process.
+    timeout = 20 if mode in ("configure", "configured") else 10
+    return subprocess.check_output([executable, mode, str(path)], text=True, timeout=timeout).strip()
 
 
 with tempfile.TemporaryDirectory() as directory:

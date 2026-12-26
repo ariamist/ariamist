@@ -121,6 +121,15 @@ def center_of(bounds):
     return ((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
 
 
+def nodes_now():
+    shell("uiautomator", "dump", "/data/local/tmp/ariamist-ui.xml", check=False)
+    data = adb("exec-out", "cat", "/data/local/tmp/ariamist-ui.xml", check=False)
+    try:
+        return parse_ui_xml(data)
+    except ET.ParseError:
+        return []
+
+
 def text_point(nodes, label, icon=False):
     matches = []
     for node in nodes:
@@ -195,6 +204,7 @@ def exercise():
     if "1080x2340" not in shell("wm", "size"):
         raise RuntimeError("Unexpected Pixel 5 geometry")
     wait_for_test_profile()
+    shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
     shell("input", "keyevent", "82")
     with TemporaryDirectory() as signing:
         adb("install", sign_for_emulator(Path(signing)), timeout=120)
@@ -204,7 +214,12 @@ def exercise():
     # The send button moves when the IME appears. A cold AVD can take several
     # seconds to focus the editor and finish laying out the keyboard.
     for _ in range(3):
-        shell("input", "tap", "310", "1930")
+        editors = [n["bounds"] for n in nodes_now()
+                   if n["enabled"] and n["class"] == "android.widget.EditText"]
+        # The composer is below the project search field. Keep a fallback for
+        # the first frame, before the accessibility tree has been published.
+        x, y = center_of(max(editors, key=lambda b: b[3])) if editors else (310, 1930)
+        shell("input", "tap", str(x), str(y))
         try:
             wait_for(lambda: "mInputShown=true" in shell("dumpsys", "input_method"), timeout=5)
             break
@@ -215,7 +230,8 @@ def exercise():
     time.sleep(0.5)
     shell("input", "text", "resumecheck")
     time.sleep(1)
-    shell("input", "tap", "959", "1306")
+    x, y = text_point(nodes_now(), "Send", icon=True) or (959, 1306)
+    shell("input", "tap", str(x), str(y))
     original = wait_for(committed)
     time.sleep(1)
     shell("input", "keyevent", "KEYCODE_HOME")
@@ -231,14 +247,6 @@ def exercise():
     def tap_point(point):
         shell("input", "tap", str(point[0]), str(point[1]))
         time.sleep(0.8)
-
-    def nodes_now():
-        shell("uiautomator", "dump", "/data/local/tmp/ariamist-ui.xml", check=False)
-        data = adb("exec-out", "cat", "/data/local/tmp/ariamist-ui.xml", check=False)
-        try:
-            return parse_ui_xml(data)
-        except ET.ParseError:
-            return []
 
     def tap_label(label, icon=False):
         point = wait_for(lambda: text_point(nodes_now(), label, icon), timeout=15)

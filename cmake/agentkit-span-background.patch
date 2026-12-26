@@ -1,0 +1,23 @@
+--- a/src/markdown_selection.cpp
++++ b/src/markdown_selection.cpp
+@@ -637,19 +637,8 @@
+ #ifdef HUXERUI_MARKDOWN_SOURCE_MAPPING
+   if (changed) options.selectable = false;
+-  const auto code_style = options.style;
+-  if (options.style) options.style->code_background = Color::Transparent();
+-  options.decorate_text = [selectable = static_cast<bool>(changed), code_style,
++  options.decorate_text = [selectable = static_cast<bool>(changed),
+                            load = std::move(load), reading_owner = std::move(reading_owner)](
+       View view, const markdown::MarkdownNode& node, const AttributedText& text, const TextStyle& style, TextAlign alignment,
+       std::span<const markdown::MarkdownSourceSegment> source) {
+-    if (code_style && code_style->code_background.alpha > 0.0F) {
+-      std::vector<TextRange> spans;
+-      for (const auto& run : text.StyleRanges()) {
+-        if (run.style.font == code_style->code.font && run.style.background == Color::Transparent())
+-          spans.push_back(run.range);
+-      }
+-      if (!spans.empty()) view = std::move(view).With(InlineCodeBackground{
+-          text, style, alignment, std::move(spans), code_style->code_background});
+-    }
+     auto paragraph = DecorateParagraph(std::move(view), node, text, style, alignment, source, selectable, load);
+     if (source.empty()) return paragraph;

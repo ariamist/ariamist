@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- Git, network access for the first build and the `huxerui` CLI on `PATH` (CLI 0.8.0 tested).
+- Git, network access for the first build and the `huxerui` CLI on `PATH` (CLI 0.9.5 tested).
 - CMake 3.20+ and a compiler supporting C++23 or later. For named modules on Linux, use CMake 3.28+, Ninja 1.11+, and GCC 15+ or Clang 16+ with `clang-scan-deps`.
 - For Linux, install GTK 4, GLib 2 with GIO, libepoxy, libsoup 3, libsecret, libpulse and GStreamer 1.24+ (app, audio, video) development packages. The optional title-bar effect uses the [GTK GStreamer backend](https://packages.ubuntu.com/noble/libgtk-4-media-gstreamer), MP4 demuxing and an H.264 decoder. The static icon remains available if playback fails. The [platform workflow](../.github/workflows/linux.yml) lists the Ubuntu packages. On Ubuntu 24.04 with LLVM 20, the workflow extracts the missing `libunwind.pc` metadata from `libunwind-dev` into a temporary search path. Check `pkg-config --cflags --libs gstreamer-app-1.0 gstreamer-audio-1.0 gstreamer-video-1.0` before building. The Linux test suite also uses Python 3 with SQLite and the OpenSSL 3 CLI for temporary test signatures.
 - Linux packaging requires binutils. Install `file` and `dpkg-dev` for deb, or `rpm-build` on Fedora / `rpm`, `rpm2cpio` and `cpio` on Ubuntu for RPM. AppImage bundling additionally requires patchelf 0.19.0+. System DEB and RPM packages only bundle the app binary, its resources and HuxerUI's own `libhuxerui.so`; system libraries (GTK 4, WebKitGTK, GStreamer, soup, libc++/libstdc++, etc.) are left to the package manager via `dpkg-shlibdeps` (`Depends`) and RPM auto `Requires`, with GStreamer/RSVG plugin packages declared for loaded plugins.
@@ -95,4 +95,8 @@ CMake applies compatibility patches to the fetched AgentKit copy in the build di
 
 When RichEditor builds SweetLine on Apple platforms, CMake includes `<locale>` for its C++ sources so libc++ declares `std::wstring_convert`. With MSVC, CMake detects SweetLine’s generated raw JSON strings and splits them into adjacent literals in a build-local include. The original syntax data and upstream checkout remain unchanged.
 
-For Apple targets, SecureStorage revision `516315cd` needs `__STDC_WANT_LIB_EXT1__` before the first system header for `memset_s`. CMake applies this definition only to that library.
+For Apple targets, SecureStorage needs `__STDC_WANT_LIB_EXT1__` before the first system header for `memset_s`. CMake applies this definition only to that library.
+
+For Web, the static core and importing app use the same Emscripten PIC default. Enabling PIC only on the core changes Wasm target features such as `mutable-globals` and makes its compiled modules incompatible with the app.
+
+With HuxerUI 0.9.5 and a Lib-Markdown that supplies inline code backgrounds, the [span compatibility patch](../cmake/agentkit-span-background.patch) leaves rendering to the text spans.

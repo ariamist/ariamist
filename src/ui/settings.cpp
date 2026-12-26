@@ -365,7 +365,7 @@ View ModelRow(ModelVersion model) {
   }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
          Padding(EdgeInsets::Symmetric(2.0F, 1.0F)),
          Background(active ? WithAlpha(theme.colors.primary_container, 0.6F) : theme.colors.surface),
-         Border{.color = active ? WithAlpha(theme.colors.primary, 0.35F) : theme.colors.outline, .width = 1.0F},
+         Border{active ? WithAlpha(theme.colors.primary, 0.35F) : theme.colors.outline, 1.0F},
          CornerRadius(theme.shapes.small));
 }
 

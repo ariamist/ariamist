@@ -312,7 +312,7 @@ View AgentWorkspace() {
         Spacing(0.0F),
         CrossAlign(CrossAxisAlignment::Stretch),
         Background(theme.colors.surface),
-        Border{.color = theme.colors.outline, .width = 1.0F},
+        Border{theme.colors.outline, 1.0F},
         CornerRadius(radius)
     );
     if (left_shown) {

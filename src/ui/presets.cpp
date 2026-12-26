@@ -54,7 +54,7 @@ View EditPreset(DialogContext dialog, Preset initial) {
           }.With(anchor, Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
                  Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.min_height = 26.0F},
                  Background(theme.colors.surface),
-                 Border{.color = theme.colors.outline, .width = 1.0F},
+                 Border{theme.colors.outline, 1.0F},
                  CornerRadius(theme.shapes.small))
               .OnClick([=] {
                 std::vector<CheckPopupEntry> entries;

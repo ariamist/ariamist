@@ -407,7 +407,7 @@ View ProjectFolders() {
   }.With(anchor, Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
          Padding(EdgeInsets::Symmetric(7.0F, 4.0F)), Frame{.min_height = 24.0F},
          Background(theme.colors.surface_container),
-         Border{.color = theme.colors.outline, .width = 1.0F},
+         Border{theme.colors.outline, 1.0F},
          CornerRadius(theme.shapes.small), Enabled{!host->busy})
       .OnClick([=] { ShowCheckPopup(popup, anchor, entries); })
       .Key("select-folder");

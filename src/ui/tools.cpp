@@ -347,7 +347,7 @@ View TerminalPanel() {
           Icon(app::images::ic_chevron_down, 9.0F, theme.colors.on_surface_variant),
         }.With(anchor, Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
                Padding(EdgeInsets::Symmetric(6.0F, 3.0F)),
-               Background(theme.colors.surface_container), Border{.color = theme.colors.outline, .width = 1.0F},
+               Background(theme.colors.surface_container), Border{theme.colors.outline, 1.0F},
                CornerRadius(theme.shapes.small), SurfaceHover(theme, theme.shapes.small))
             .OnClick(std::move(open_menu)).Key("terminal-connection"),
         Spacer(),

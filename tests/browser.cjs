@@ -82,11 +82,17 @@ async function check(browser) {
   };
   const deploy = async directory => {
     deployed = directory;
-    const response = page.waitForResponse(r => r.url().endsWith('/ariamist.wasm'));
+    // Chromium can evict a large Wasm response from the inspector cache before
+    // mounting completes. Compare the bytes passed through on this navigation.
+    let actual;
+    await page.route('**/ariamist.wasm', async route => {
+      const response = await route.fetch();
+      actual = await response.body();
+      await route.fulfill({response, body: actual});
+    }, {times: 1});
     await page.reload();
     await mount();
-    const actual = await (await response).body();
-    assert(actual.equals(await readFile(join(directory, 'ariamist.wasm'))), 'Unexpected deployed Wasm');
+    assert(actual?.equals(await readFile(join(directory, 'ariamist.wasm'))), 'Unexpected deployed Wasm');
   };
   await page.goto(url);
   await mount();
@@ -100,7 +106,7 @@ async function check(browser) {
     assert(!old.equals(await readFile(join(candidate, 'ariamist.wasm'))), 'Expected different Web builds');
   }
   await deploy(candidate || previous);
-  await click(1010, 24);
+  await click(227, 124);
   await send('websecond');
   if (candidate) {
     await deploy(previous);
@@ -110,16 +116,16 @@ async function check(browser) {
     console.log('Same-origin upgrade, rollback and redeployment retained all Echo replies');
   }
   // Create a nested project in the candidate and verify its membership survives a reload.
-  await click(222, 82);
+  await click(205, 62);
   await click(256, 133);
   await page.keyboard.type('WebGroup');
   await click(662, 425);
-  await click(220, 211);
-  await click(263, 294);
+  await click(227, 91);
+  await click(263, 166);
   await page.keyboard.type('WebProject');
   await click(660, 425);
-  await click(220, 251);
-  await click(266, 296);
+  await click(227, 120);
+  await click(266, 160);
   await send('projectchat');
   await page.reload();
   await mount();
@@ -137,8 +143,15 @@ async function check(browser) {
       });
       return files.some(file => {
         const data = new TextDecoder().decode(file.contents);
-        return data.includes('WebGroup') && data.includes('WebProject') && data.includes('Echo: projectchat') &&
-               data.includes('"current":""') && data.includes('"roots":[]');
+        // ProjectTree is a JSON string inside the browser profile's CBOR settings.
+        const encoded = data.match(/\{"chats":\{.*?\}\],"rules":""\}/)?.[0];
+        if (!encoded) return false;
+        const tree = JSON.parse(encoded);
+        const group = tree.nodes.find(node => node.group && node.name === 'WebGroup');
+        const project = tree.nodes.find(node => !node.group && node.name === 'WebProject');
+        return group && project && project.parent === group.id && !project.roots.length &&
+               Object.values(tree.chats).some(chat => chat.project === project.id && !chat.current) &&
+               data.includes('Echo: projectchat');
       });
     } finally {
       db.close();
@@ -174,18 +187,18 @@ async function check(browser) {
   await send('recovered');
 
   // Verify tool discovery sends the required headers and a 307 never forwards the body.
-  await click(110, 730);
-  await click(535, 510);
+  await click(306, 714);
+  await click(350, 675);
   await click(490, 378);
   await page.keyboard.type(new URL('/mcp', url).href);
   await page.waitForTimeout(250);
   const probe = async y => {
     const request = page.waitForRequest(r => r.url().endsWith('/mcp'), {timeout: 8000});
-    await click(634, y);
+    await click(710, y);
     await request;
     await page.waitForTimeout(450);
   };
-  await probe(505);
+  await probe(522);
   redirect = true;
   await probe(568);
   assert.deepEqual(requests, Array(2).fill(['/mcp', 'tools/list', 'tools/list']));

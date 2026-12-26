@@ -147,10 +147,10 @@ View ApplyWorkbenchStyles(View content) {
   chips.label_style.font = Font::System(12.0F).WithWeight(FontWeight::Medium);
   chips.normal.corner_radii = small;
   chips.normal.background = Color::Transparent();
-  chips.normal.border = Border{.color = theme.colors.outline, .width = 1.0F};
+  chips.normal.border = Border{theme.colors.outline, 1.0F};
   chips.selected.corner_radii = small;
   chips.selected.background = theme.colors.primary_container;
-  chips.selected.border = Border{.color = WithAlpha(theme.colors.primary, 0.32F), .width = 1.0F};
+  chips.selected.border = Border{WithAlpha(theme.colors.primary, 0.32F), 1.0F};
   chips.selected.foreground = theme.colors.on_primary_container;
   chips.disabled.corner_radii = small;
   chips.disabled_selected.corner_radii = small;
@@ -203,7 +203,7 @@ View DialogFrame(DialogSize size, std::vector<View> fields, View actions) {
       Frame{.width = width, .max_width = width},
       CrossAlign(CrossAxisAlignment::Stretch),
       Background(theme.colors.surface),
-      Border{.color = theme.colors.outline, .width = 1.0F},
+      Border{theme.colors.outline, 1.0F},
       CornerRadius(theme.shapes.large),
       ClipChildren()
   );
@@ -227,7 +227,7 @@ View SectionCard(std::vector<View> children, float padding, float spacing) {
       Spacing(spacing),
       CrossAlign(CrossAxisAlignment::Stretch),
       Background(theme.colors.surface_container_low),
-      Border{.color = theme.colors.outline, .width = 1.0F},
+      Border{theme.colors.outline, 1.0F},
       CornerRadius(theme.shapes.medium)
   );
 }
@@ -285,7 +285,7 @@ View StatusBannerView(BannerTone tone, View content, std::string key) {
       Padding(EdgeInsets::Symmetric(10.0F, 6.0F)),
       CrossAlign(CrossAxisAlignment::Center),
       Background(bg),
-      Border{.color = WithAlpha(accent, 0.25F), .width = 1.0F},
+      Border{WithAlpha(accent, 0.25F), 1.0F},
       CornerRadius(theme.shapes.small)
   );
   if (!key.empty()) banner = std::move(banner).Key(std::move(key));
@@ -387,7 +387,7 @@ View NavRow(ImageResource resource, StringVariant label, std::function<void()> o
       Padding(EdgeInsets::Symmetric(8.0F, 6.0F)),
       CrossAlign(CrossAxisAlignment::Center),
       Background(active ? theme.colors.surface_container_high : Color::Transparent()),
-      Border{.color = active ? theme.colors.outline : Color::Transparent(), .width = 1.0F},
+      Border{active ? theme.colors.outline : Color::Transparent(), 1.0F},
       CornerRadius(theme.shapes.small),
       SurfaceHover(theme, theme.shapes.small),
       Enabled{enabled}
@@ -410,7 +410,7 @@ View SegmentBar(std::vector<SegmentOption> options, bool enabled, bool expand) {
     }.With(
         Padding(EdgeInsets::Symmetric(9.0F, 4.0F)),
         Background(opt.selected ? theme.colors.surface : Color::Transparent()),
-        Border{.color = opt.selected ? theme.colors.outline : Color::Transparent(), .width = 1.0F},
+        Border{opt.selected ? theme.colors.outline : Color::Transparent(), 1.0F},
         CornerRadius(theme.shapes.extra_small),
         SurfaceHover(theme, theme.shapes.extra_small),
         Enabled{enabled}
@@ -424,7 +424,7 @@ View SegmentBar(std::vector<SegmentOption> options, bool enabled, bool expand) {
       Padding(2.0F),
       CrossAlign(CrossAxisAlignment::Center),
       Background(theme.colors.surface_container),
-      Border{.color = theme.colors.outline, .width = 1.0F},
+      Border{theme.colors.outline, 1.0F},
       CornerRadius(theme.shapes.small)
   );
 }
@@ -485,7 +485,7 @@ View CheckPopupContent(PopupHandle popup, std::shared_ptr<LayerId> layer,
       Spacing(2.0F),
       CrossAlign(CrossAxisAlignment::Stretch),
       Background(theme.colors.surface),
-      Border{.color = theme.colors.outline, .width = 1.0F},
+      Border{theme.colors.outline, 1.0F},
       CornerRadius(theme.shapes.medium)
   );
 }
@@ -524,7 +524,7 @@ View SecondaryButton(StringVariant label, std::function<void()> on_click,
       Padding(EdgeInsets::Symmetric(10.0F, 5.0F)),
       Frame{.min_height = 28.0F},
       Background(theme.colors.surface_container_low),
-      Border{.color = theme.colors.outline, .width = 1.0F},
+      Border{theme.colors.outline, 1.0F},
       CornerRadius(theme.shapes.small),
       SurfaceHover(theme, theme.shapes.small),
       Enabled{enabled}
@@ -550,7 +550,7 @@ View CompactPillButton(StringVariant label, std::function<void()> on_click,
       Padding(EdgeInsets::Symmetric(8.0F, 4.0F)),
       Frame{.min_height = 26.0F},
       Background(active ? theme.colors.primary_container : theme.colors.surface),
-      Border{.color = active ? WithAlpha(theme.colors.primary, 0.35F) : theme.colors.outline, .width = 1.0F},
+      Border{active ? WithAlpha(theme.colors.primary, 0.35F) : theme.colors.outline, 1.0F},
       CornerRadius(theme.shapes.small),
       SurfaceHover(theme, theme.shapes.small),
       Enabled{enabled}

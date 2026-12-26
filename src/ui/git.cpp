@@ -171,7 +171,7 @@ View ChatContextBar() {
     }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets::Symmetric(6.0F, 3.0F)),
            Background(current ? theme.colors.surface_container_high : theme.colors.surface_container),
-           Border{.color = current ? theme.colors.outline : Color::Transparent(), .width = 1.0F},
+           Border{current ? theme.colors.outline : Color::Transparent(), 1.0F},
            CornerRadius(theme.shapes.small), Tooltip(entry.path),
            SurfaceHover(theme, theme.shapes.small))
         .OnClick(std::move(switch_root)).Key("folder-chip-" + entry.id));
@@ -208,7 +208,7 @@ View ChatContextBar() {
     }.With(anchor, Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets::Symmetric(6.0F, 3.0F)),
            Background(theme.colors.surface_container),
-           Border{.color = theme.colors.outline, .width = 1.0F},
+           Border{theme.colors.outline, 1.0F},
            CornerRadius(theme.shapes.small), SurfaceHover(theme, theme.shapes.small))
         .OnClick(std::move(open_menu)).Key("git-branch-chip");
     chips.push_back(std::move(chip));

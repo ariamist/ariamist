@@ -188,7 +188,7 @@ View CommandSuggestionMenu() {
       }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center),
              Padding(EdgeInsets::Symmetric(10.0F, 6.0F)),
              Background(theme.colors.surface_container),
-             Border{.color = theme.colors.outline, .width = 1.0F},
+             Border{theme.colors.outline, 1.0F},
              CornerRadius(theme.shapes.small),
              SurfaceHover(theme, theme.shapes.small))
         .OnClick([state, workspace, session, command] {
@@ -223,7 +223,7 @@ View ComposerHeader() {
     }.With(Spacing(6.0F), Padding(EdgeInsets::Symmetric(10.0F, 4.0F)),
            CrossAlign(CrossAxisAlignment::Center),
            Background(theme.colors.surface_container),
-           Border{.color = theme.colors.outline, .width = 1.0F},
+           Border{theme.colors.outline, 1.0F},
            CornerRadius(theme.shapes.small)).Key("slash-command-error"));
   }
   if (auto menu = CommandSuggestionMenu()) parts.push_back(std::move(menu));

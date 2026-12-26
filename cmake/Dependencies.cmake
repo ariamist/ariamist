@@ -92,6 +92,13 @@ function(ariamist_adapt_agentkit)
                            agentkit-edge-scrollbar.patch)
         ariamist_patch(AgentKit "${root}" "${name}")
     endforeach ()
+    # Lib-Markdown now paints inline code via HuxerUI text spans.
+    get_target_property(markdown HuxerUI::Markdown SOURCE_DIR)
+    file(STRINGS "${markdown}/include/huxerui/markdown.h" native_background
+         REGEX "TextSpanBackground inline_code_background")
+    if (native_background)
+        ariamist_patch(AgentKit "${root}" agentkit-span-background.patch)
+    endif ()
 endfunction()
 
 function(ariamist_adapt_webview)
