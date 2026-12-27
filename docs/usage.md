@@ -52,11 +52,17 @@ Ariamist writes local diagnostics to `%LOCALAPPDATA%\ariamist\logs` on Windows a
 
 Hover over the ring in the main composer to see estimated input tokens for the latest model request. When a model supplies a budget, the ring uses the remaining input capacity after output reserves as its scale. When the limit is unknown, the tooltip labels the 131,072-token reference scale. This display does not change the model limit or trigger compaction.
 
+Turn on **Settings → General → Task notifications** to receive a local alert when a task completes successfully while Ariamist is in the background. This is off by default. Grant notification access when prompted. Alerts contain only the app name and a completion message. Canceled and failed tasks are silent.
+
+The app or browser tab must still be running. Mobile systems may suspend background work. Linux requires a desktop notification service on the session bus. Web requires a secure origin and browser support for page notifications. No push server is involved.
+
 Right-click the desktop tray icon to show Ariamist, start a new chat or quit. On Windows and macOS, the menu follows the app's light or dark appearance. Windows uses the system menu in high contrast mode. On Linux, the desktop panel draws the menu using its own theme.
 
 To get a different answer after a reply finishes, send a follow-up with the changes you want. **Retry** is available for eligible failed requests.
 
 In **Settings → General → Follow-up send mode**, choose **Send now** to add instructions to a running task or **Queue** to wait for it to finish. This preference applies to both main and side chats. You can still send an individual queued message early or withdraw it.
+
+A single queued message reserves an empty space for the handle to keep the text aligned. When two or more messages are waiting, drag the six-dot handle on the left onto another message. The highlighted row marks the new position. Release outside the queue to cancel. You can also click or tap the handle and choose **Move up** or **Move down**. Moving a message keeps its attachments and original model selection. The running task continues unchanged.
 
 In **Settings → Terminal** on desktop, choose the shell for agent commands. The menu shows shell names. Ariamist saves the full executable path.
 
@@ -70,9 +76,19 @@ In a native build, select text in a message and choose **Quote** or **Side chat*
 
 Native builds use `ariamist.sqlite3` in the application data directory. AgentKit owns its session records. The host stores model versions, credential references, the last session, model preferences and appearance separately. An existing version-zero database is backed up before migration. Startup errors expose **Retry** and never silently create a replacement history. Web uses a browser-local profile in IndexedDB and retains API keys only in page memory. Re-enter the key after reloading. Keep sensitive text out of prompts, filenames and endpoint URLs.
 
-**Settings** saves the theme, language (system, English or Chinese) and global model. The model selector on the composer changes the model used by this conversation; choose **Use default** to follow the global model. The active run keeps its original model and version.
+**Settings** saves the theme, language and default model. An ordinary conversation takes its model ID from the default the first time it opens. Changing the global default leaves existing conversations on their own selections. Preset conversations retain their configured model. Active runs keep their original model revision.
 
-Choose **Add model**, optionally pick a **Provider preset** to fill defaults, then confirm or edit the protocol, base URL, model name and API key. **Test connection** sends a short `Reply with OK.` prompt to the configured endpoint without chat history. A provider can charge for this request. The model dialog starts with a **Provider preset** selector. Choosing a built-in preset fills its wire protocol, Chat dialect and default base URL **as initial defaults only** — the **API protocol**, **Chat dialect** (for Chat Completions) and **Base URL** controls always remain visible and editable afterwards, so a preset never locks an outdated URL or endpoint choice. Choose **Custom** in the preset list to stop auto-filling and edit protocol, dialect and base URL freely without changing the current field values. The **API protocol** control covers the **five wire protocols**: OpenAI Chat Completions (`chat-completions`), OpenAI Responses (`responses`), Anthropic Messages (`messages`), Gemini GenerateContent (`generate-content`) and Gemini Interactions (`interactions`). The **Chat dialect** selector (`OpenAI`, `DeepSeek`, `GLM`, `Gemini` or `Compatible`) only adjusts request conventions such as the `thinking` switch and reasoning-effort fields on the shared `/chat/completions` endpoint; DeepSeek and GLM therefore have dialects on top of Chat Completions rather than separate wire protocols.
+Open the model selector beside the composer to choose a provider and then a model. **Show flat list** puts all models in a single list and adds provider labels for duplicate IDs. **Group by provider** restores submenus. The app remembers the layout across restarts.
+
+### Model providers
+
+In **Settings → Model providers**, choose **Add provider**. Pick a preset or choose **Custom**, check the protocol, base URL and Chat dialect, then enter one API key for the account. Use the eye button to show or hide the key. Give the account a name to identify it in model menus. Accounts with the same address stay separate. Each existing credential becomes a separate provider on upgrade.
+
+Enter comma-separated model IDs or choose **Fetch models**, filter the results and check multiple IDs. **Use selection** fills the list. **Save** applies the complete list to the provider. **Test connection** sends a short `Reply with OK.` prompt to the first listed model without chat history. This can incur a charge.
+
+**Fetch models** tries the base URL with `/models` and common `/v1/models` paths. A pasted endpoint such as `/v1/chat/completions` is normalized to its API base. **Check balance** tries known provider paths and common balance endpoints on demand. It understands numeric balances, currency buckets and credits minus usage. A missing or incompatible API leaves the balance unknown. Limits, units and account scope depend on the provider.
+
+In **Custom API settings**, override either URL with an absolute path or a full URL on the same origin. Use HTTPS or loopback HTTP without credentials, query parameters or fragments. Requests use the selected protocol's authentication and do not follow redirects. Balance requests default to GET. To send POST with an empty JSON object, specify a balance URL and enable POST. A dotted field such as `data.remaining` or `wallets.0.balance` can select a numeric result. These requests send no conversation content.
 
 Built-in provider presets (all endpoints and model names remain editable before saving):
 
@@ -88,13 +104,23 @@ Built-in provider presets (all endpoints and model names remain editable before 
 | OpenRouter / SiliconFlow / xAI / Mistral / Groq | `chat-completions` | `compatible` | `https://openrouter.ai/api/v1`, `https://api.siliconflow.cn/v1`, `https://api.x.ai/v1`, `https://api.mistral.ai/v1` or `https://api.groq.com/openai/v1` |
 | Ollama (Local) | `chat-completions` | `compatible` | `http://127.0.0.1:11434/v1` (loopback HTTP allowed; enter any non-empty placeholder API key) |
 
-When reopening an existing model, an exact match on protocol, provider tag and base URL selects its provider preset; any other combination opens as **Custom** with its saved values intact. Changing the wire protocol resets the image-input toggle.
+When reopening an existing provider, an exact match on protocol, provider tag and base URL selects its provider preset; any other combination opens as **Custom** with its saved values intact. Changing the wire protocol resets the image-input toggle.
 
-Use **…** to edit or disable a saved model. Edits publish new revisions. To delete a model and its credentials, switch the global and session defaults away from it, finish or cancel outstanding work, disable the model and confirm deletion. This removes all revisions, including those needed to retry old requests.
+Use the gear on a provider to edit its settings and model IDs together. Rotating a key keeps the provider ID and publishes new model revisions. Changing the connection requires re-entering the key. Before removing IDs or deleting a provider, change affected global and session selections, check agent presets and resolve outstanding work. Removal deletes all revisions for the removed IDs, including those needed to retry old requests. Credentials shared by remaining revisions stay available.
+
+### Token limits
+
+In **Add provider** or **Edit provider**, set **Context window** to the combined input and output capacity and **Max output** to the maximum generated tokens per request. Use positive whole token counts, for example 65536 and 4096. Leave either field blank to keep its adapter default. With both values set, the input budget reserves the requested output space, so the output must be smaller than the window.
+
+The context meter and automatic compaction use the saved budget. Ariamist sends the output limit with each model request, including connection tests. The provider may enforce a smaller limit. Editing only these values or reasoning effort can reuse the saved credential. Changes create a new model revision for subsequent requests.
 
 ### Reasoning effort
 
-Each saved model revision has a **Reasoning effort** setting in **Add model**, **… → Edit** and the composer's model selector: **Default (provider)**, **Off / Minimal**, **Low**, **Medium** or **High**. These reasoning-effort labels stay in English in every UI language. The label and levels always appear in English, regardless of the interface language. Non-default effort appears as a badge on the model's row in **Settings → Models** and beside the composer selector. **Test connection** uses the selected effort, so you can check that the endpoint accepts it before saving. Local echo and environment-variable models do not send an effort field.
+The control beside the model selector sets **Reasoning effort** for the selected model. To update all models in a provider together, use **Edit provider**. If the models have different settings, **Keep individual values** preserves them.
+
+**Fetch models** reads per-model level lists such as `supported_reasoning_efforts`, `reasoning_efforts` or `capabilities.effort` with individual support flags. Applying the selection and saving the provider stores the levels locally. The shared selector offers the intersection of explicitly reported lists. If no levels are advertised, the fallback choices are **Default (provider)**, **Off / Minimal**, **Low**, **Medium** and **High**. Default omits the field.
+
+Use **Custom…** to enter an API value such as `xhigh` or `max` (up to 48 ASCII letters, digits, underscores or hyphens). Availability depends on the model and protocol. The Gemini GenerateContent adapter uppercases level names. **Test connection** uses the selected effort. Local echo and environment models do not send an effort field.
 
 Saving an effort change publishes a new model revision, following the same rules as endpoint or image-capability edits. Changing it from the composer reuses the saved credential reference without asking for the API key again. New turns that resolve the model use the latest selected revision; active or already queued runs, retries and historical runs keep their pinned model version and therefore its original effort. Both SQLite profiles and browser profiles store the setting per revision. Deleting a model also deletes its stored effort values. Default omits effort and thinking fields from the request body.
 
@@ -108,7 +134,7 @@ Saving an effort change publishes a new model revision, following the same rules
 | Gemini GenerateContent | `generationConfig.thinkingConfig.thinkingLevel: "MINIMAL"` | `thinkingLevel` = `"LOW"`, `"MEDIUM"` or `"HIGH"` |
 | Gemini Interactions | `generation_config.thinking_level: "minimal"` | `generation_config.thinking_level` = `"low"`, `"medium"` or `"high"` |
 
-Supported levels depend on the specific model. Examples: GLM-5.3/5.4 reject disabling thinking; Gemini models differ on whether `MINIMAL` is available; non-reasoning models may reject effort fields entirely. When a model rejects a chosen effort, Ariamist reports the request failure normally and never silently substitutes another model or effort level. Choose **Default (provider)** to omit the fields for endpoints that reject them.
+If the model rejects a chosen effort, select **Default (provider)** to omit the effort and thinking fields.
 
 The OS vault stores API keys on supported systems. If saving fails, the app warns you and retains the key in memory until exit. After restarting, enter the key again on the chat screen. After an authentication failure, **Update key** applies to the failed revision for this process. Choose **Retry** explicitly to send the request again. On native targets, conversation text and endpoint metadata live in ordinary SQLite, so keep credentials out of prompts and URLs.
 
@@ -124,7 +150,7 @@ Open **+ → Agent activity** or use the entry in the context panel to see task 
 
 ## Agent presets
 
-Open **Settings → Models → Agent presets** on a native build. Set the name, instructions, default model, folder permissions, permitted delegates and per-task model and tool limits. Use a saved model with tool support for folder access or delegation. Restart to register new versions. Choose **Start chat**, or open a folder chat first and choose **Start in current folder** to create an independent conversation. Grant folder access separately in each chat. Select the agent name by the composer to inspect parent and child runs, approvals, usage and completion status.
+Open **Settings → Model providers → Agent presets** on a native build. Set the name, instructions, default model, folder permissions, permitted delegates and per-task model and tool limits. Use a saved model with tool support for folder access or delegation. Restart to register new versions. Choose **Start chat**, or open a folder chat first and choose **Start in current folder** to create an independent conversation. Grant folder access separately in each chat. Select the agent name by the composer to inspect parent and child runs, approvals, usage and completion status.
 
 Existing chats and delegate links keep their original preset version. The current model revision is resolved for new work. A model referenced by a preset cannot be deleted. Only one level of delegation is allowed, with up to two concurrent children. Delegates use the same model ID and a subset of the parent’s tools. Custom agents can read, search and optionally propose file creation, edits and reverts. They cannot use commands, skills or MCP. Folder permissions expire at exit. Reject pending edits from an earlier launch and request a fresh preview.
 
@@ -135,6 +161,8 @@ Create a recipient agent with **Allow text requests between chats** enabled. Cre
 In the receiving chat, open **Collaboration** to check the source and deadline. **Accept** runs the recipient agent’s default model with the shared text and the recipient chat’s own history. Use **Review reply** to edit and confirm the response or decline. Only confirmed text returns to the original request. The sender can check the status and request ID under **Collaboration**. Both conversations and held requests use the local profile. Stopping the sender’s wait does not cancel independent work that the recipient already accepted.
 
 ## Projects and folders
+
+Linux uses the desktop FileChooser portal. On Wayland, Ariamist exports a temporary window handle to associate the chooser with the requesting window when the compositor supports it. X11 uses the native window ID. Selecting a folder still requires the usual workspace permission checks.
 
 Hover anywhere on a sidebar row to reveal its actions, or use Tab to focus a button. Buttons stay visible on Android, iOS and narrow Web screens.
 
@@ -174,7 +202,7 @@ Click the title-bar logo to play a one-second transparent animation. The bundled
 
 Choose **New chat in folder** in the sidebar. Selecting a folder creates a separate chat and stores its location in the local profile. To share files, choose a saved Chat Completions model that supports function calls, select **Allow access**, then verify the model version, endpoint and directory. The connection test checks text streaming only. Echo, environment models, other protocols and side chats have no file tools.
 
-Only grant access to folders without secrets. During a grant the model can request multiple files by relative path without further prompts. Each file must be regular UTF-8 text of at most 64 KiB. Hidden paths, symbolic links, files with multiple hard links and mount crossings are rejected. The adapters have different system requirements.
+Only grant access to folders without secrets. During a grant the model can request multiple files by relative path without further prompts. Each file must be regular UTF-8 text of at most 64 KiB. Symbolic links, files with multiple hard links and mount crossings are rejected. The adapters have different system requirements.
 
 - Linux requires `openat2` and filesystem support for `statx` birth times.
 - macOS checks each component from the selected directory using `openat` and refuses files with extended attributes, special flags or ACLs for editing.
@@ -184,12 +212,16 @@ Linux has been tested end to end. Native Windows and macOS verification is pendi
 
 The model and the chat activity list use `read`, `search`, `create` and `edit`. Existing approval records and checkpoints keep their original internal IDs. Use `read` for a single file and `search` for a case-sensitive literal of up to 256 bytes. Search returns the first matching line number per file and stops after 512 directory entries, two seconds of traversal or 8 KiB of matches.
 
+By default, dotfiles are excluded. For a specific project file, the model can pass `include_hidden: true` to `read`, `create`, `edit` or `revert_edit`. Supported paths include `.gitignore`, `.editorconfig`, `.env.example`, and files under `.github/` and `.devcontainer/`. The [project dotfile list](../src/workspace/path.cpp) restricts this option. Private files such as `.env` and `.ssh/id_rsa`, Git internals, links and files with native hidden flags stay excluded. Search still skips hidden paths. Existing folder grants, project guidance and approval requirements apply.
+
+For authorized desktop work the model receives the OS and, when available, the shell interpreter in its instructions. Windows uses the system command processor by default and can run PowerShell, Bash or WSL according to the terminal selection. Linux and macOS default to `/bin/sh`. Use `create` and `edit` to write file contents. A change of shell invalidates a pending shell command.
+
 A Chat Completions response can request several tools. Ariamist matches streamed argument fragments by index, processes calls in order and returns a result for each call ID. Approving one command does not approve subsequent commands. If a stream fails after a command ran, inspect its output and the working tree before sending a follow-up. Automatic replay could repeat side effects.
 
 The following operations require separate approval by default. Review the target and proposed change or command. Use **Deny** to decline or the stop button to cancel a running turn.
 
-- Use `edit` to replace one or more unique text fragments in an existing user-owned writable file. Each side of each hunk is limited to 4 KiB and the resulting file to 64 KiB. **Draft rollback** inserts an editable request for the model. Send it and review the inverse change before approving. The original edit must belong to this conversation and the file must still match its recorded version.
-- Create a new UTF-8 file of at most 64 KiB with `create`. The parent directory must exist, hidden paths and links are rejected, and the path must not already exist.
+- Use `edit` to replace one or more unique text fragments in an existing user-owned writable file. Each side of each hunk and the resulting file are limited to 64 KiB each. **Draft rollback** inserts an editable request for the model. Send it and review the inverse change before approving. The original edit must belong to this conversation and the file must still match its recorded version.
+- Create a new UTF-8 file of at most 64 KiB with `create`. Supply the complete content and a new relative path using forward slashes. The parent directory must already exist. An existing file requires `read` and `edit`. Long approval previews show the total byte count and truncate only between UTF-8 characters.
 - Run a non-interactive shell command with `shell` in the selected authorized folder. Output and stderr are combined, truncated at 128 KiB, and the process group is killed on cancellation or after the approved timeout (default 30 seconds, maximum 300 seconds). The command runs under your account with your environment and is not sandboxed; review the exact command before approving.
 - Create one private directory directly under the root with `mkdir`, or count newlines in a validated file snapshot with `wc_lines`. Linux runs these fixed executables under `/usr/bin` without a shell, with a three-second timeout and at most 64 bytes of output. Windows and macOS create the directory and count newlines in process. The legacy `run_command` tool remains limited to these fixed operations.
 

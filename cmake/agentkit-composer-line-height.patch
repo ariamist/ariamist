@@ -1,0 +1,17 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -382,6 +382,13 @@
+   style.standard.minimum_height = 0.0F;
+   style.text_style = text;
+-  style.placeholder_style = {text.font, placeholder};
++  // Keep CJK and Latin on a common line box, including the empty draft.
++#if defined(_WIN32)
++  // Use one face for both scripts instead of switching DirectWrite fallback metrics.
++  style.text_style.font = text.font.WithFamily(FontFamily::Named("Microsoft YaHei UI"));
++#endif
++  style.text_style.line_height = LineHeight::Multiple(1.6F);
++  style.placeholder_style = style.text_style;
++  style.placeholder_style.foreground = placeholder;
+   style.padding = {};
+   return style;
+ }

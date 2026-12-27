@@ -349,7 +349,7 @@ View LinkedText(View fallback, const std::shared_ptr<Actions>& actions, const In
       .On<ViewEvents::ContextMenuRequested>([actions, links](Point p) {
         for (const auto& [rect, index] : links->fragments)
           if (rect.Contains(p)) return actions->Menu(p, links->items[index].target);
-      }).With(LinkGeometry{links}).Key("chat-linked-text");
+      }).With(LinkGeometry{links});
 }
 
 } // namespace
@@ -391,8 +391,11 @@ View ChatMedia(View body) {
     if (node) inlines.Collect(*node);
     std::vector<View> pictures;
     for (const auto& [path, alt] : inlines.images) {
+      // Keep the clickable image key local to its own parent, even when a URL repeats.
       if (auto target = actions->Resolve(path, true))
-        pictures.push_back(MarkdownPicture(actions, *target, alt));
+        pictures.push_back(Column {
+          MarkdownPicture(actions, *target, alt),
+        }.With(CrossAlign(CrossAxisAlignment::Stretch)));
     }
     if (pictures.size() == 1 && node && node->children.size() == 1 &&
         node->children.front().kind == markdown::NodeKind::Image) return std::move(pictures.front());

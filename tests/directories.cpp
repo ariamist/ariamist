@@ -45,9 +45,25 @@ void TestDirectories() {
   RequireDirectory(initial && initial->text == "原文\nsecond\n", "UTF-8 snapshot");
   auto search = files.search(*root, "second", {}, {});
   RequireDirectory(search && search->contains(path + ":2\n"), "UTF-8 search");
+  auto created_file = files.create(*root, "new.html", "<title>测试</title>", {});
+  RequireDirectory(created_file.Succeeded() && !files.create(*root, "new.html", "overwrite", {}).Succeeded() &&
+                   files.read(*root, "new.html", {}) == "<title>测试</title>", "exclusive create with Unicode content");
+  for (auto project : {".gitignore", ".env.example", ".github/workflows/build.yml", "app/.editorconfig"})
+    RequireDirectory(!ariamist::WorkspaceAccess::ValidPath(project) &&
+                     ariamist::WorkspaceAccess::ValidPath(project, true), "project dotfile opt-in");
+  for (auto bad : {".git/config", ".env", ".env.local", ".ssh/id_rsa", ".github/../secret", ".github/.env"})
+    RequireDirectory(!ariamist::WorkspaceAccess::ValidPath(bad, true), "private or escaping path accepted");
   for (auto bad : {"../outside", ".env", "a//b", "a\\b", "a\u202eb", "a\u2028b", "f\xff"})
     RequireDirectory(!ariamist::WorkspaceAccess::ValidPath(bad), "unexpected path accepted");
 #ifdef _WIN32
+  const auto shells = files.shells();
+  for (const auto& shell : shells) {
+    if (shell.label != "Windows PowerShell") continue;
+    auto output = files.command(*root, ariamist::CommandPlan{
+        .command = R"ps([Console]::Write('say "hello world"'))ps", .shell = true, .executable = shell.id}, {});
+    RequireDirectory(output.Succeeded() && output.Value().exit_code == 0 &&
+                     output.Value().output == R"(say "hello world")", "PowerShell quote handling");
+  }
   for (auto bad : {"c:/temp", "example:stream", "nul.txt", "COM1", "Lpt3.log", "child.", "child "})
     RequireDirectory(!ariamist::WorkspaceAccess::ValidPath(bad), "unexpected Windows alias accepted");
 #endif

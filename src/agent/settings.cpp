@@ -91,7 +91,10 @@ std::string AgentAppState::Describe(const kit::ModelProviderRef& ref) const {
     for (const auto& model : profile_->models) {
       if (model.ref == ref) {
         if (ref.id.value == "ariamist.echo") return model.endpoint.model;
-        return model.endpoint.model + " · v" + std::to_string(ref.version);
+        const auto info = ProviderInfo::Decode(Preference("provider/" + model.credential_ref));
+        const auto label = model.endpoint.model + " · v" + std::to_string(ref.version);
+        if (!info.name.empty()) return info.name + " / " + label;
+        return label;
       }
     }
   }
@@ -136,15 +139,15 @@ void AgentAppState::RefreshSelection() {
 }
 
 void AgentAppState::SelectModel(kit::ModelId id, bool for_session) {
-  if (!profile_ || (id.value.empty() && !for_session)) return;
-  if (!id.value.empty() && std::ranges::none_of(Models(), [&](const auto& m) { return m.ref.id == id; })) return;
+  if (!profile_ || id.value.empty()) return;
+  if (std::ranges::none_of(Models(), [&](const auto& m) { return m.ref.id == id; })) return;
   StoreSetting(for_session ? active->value : "default_model", id.value, for_session);
 }
 
 void AgentAppState::SetPreference(std::string key, std::string value) {
   if (key != "theme" && key != "appearance" && key != "language" && key != "sidebar" &&
       key != "right_sidebar" && key != "tray_enabled" && key != "send_mode" &&
-      key != "default_shell" &&
+      key != "default_shell" && key != "model_layout" && key != "task_notifications" &&
       key != "minimize_to_tray" && key != "close_action" && key != "connections") return;
   if (key == "default_shell" && folders_) folders_->SetShell(value);
   StoreSetting(std::move(key), std::move(value), false);
@@ -170,7 +173,7 @@ void AgentAppState::StoreSetting(std::string key, std::string value, bool sessio
         auto revoked = co_await self->mcp_->Revoke({}, disabled, false);
         if (!revoked.Succeeded()) self->error = revoked.Error();
       }
-      if (session || key == "default_model" || key.starts_with("disabled/")) self->RefreshSelection();
+      if (session || key.starts_with("disabled/")) self->RefreshSelection();
     } else self->error = saved.Error();
     self->FinishOperation();
   });
@@ -184,6 +187,10 @@ void AgentAppState::TestConnection(ModelVersion model, std::string key) {
   testing = true;
   probe_ = std::stop_source{};
   tasks_.Launch([self = shared_from_this(), model = std::move(model), key = std::move(key)]() mutable -> huxerui::Task<void> {
+    if (key.empty() && model.endpoint.base_url) {
+      auto saved = co_await self->ProviderKeyAsync(model.credential_ref, *model.endpoint.base_url);
+      if (saved.Succeeded()) key = std::move(saved).Value();
+    }
     auto report = co_await ProbeAsync(std::move(model), std::move(key), self->probe_.get_token());
     if (self->probe_.stop_requested()) self->notice = ModelNotice::Cancelled;
     else if (!report.Succeeded()) {
@@ -202,14 +209,55 @@ void AgentAppState::CancelTest() {
   if (testing) probe_.request_stop();
 }
 
+kit::Async<std::string> AgentAppState::ProviderKeyAsync(std::string credential, std::string base_url) {
+  using Result = kit::AgentResult<std::string>;
+  for (const auto& saved : Models(true)) {
+    if (!saved.ref.id.value.starts_with("user-") || saved.credential_ref != credential ||
+        saved.endpoint.base_url != base_url) continue;
+    if (auto it = temporary_keys_.find(credential); it != temporary_keys_.end()) co_return Result::Success(it->second);
+    if (!credential.starts_with("memory-") && options_.credentials.read && options_.available(HostCapability::Credentials))
+      co_return co_await options_.credentials.read(credential);
+  }
+  co_return Result::Failure({kit::ErrorCode::PermissionDenied, "Re-enter the provider API key."});
+}
+
 void AgentAppState::SaveModel(ModelVersion model, std::string key) {
+  std::vector<ModelVersion> models;
+  models.push_back(std::move(model));
+  SaveBindings(std::move(models), std::move(key), {});
+}
+
+std::vector<ProviderAccount> AgentAppState::Providers() const {
+  std::vector<ProviderAccount> result;
+  std::map<std::string, std::size_t> by_key;
+  for (const auto& model : Models(true)) {
+    if (!model.ref.id.value.starts_with("user-") || model.credential_ref.empty()) continue;
+    auto [it, added] = by_key.try_emplace(model.credential_ref, result.size());
+    if (added) {
+      auto info = ProviderInfo::Decode(Preference("provider/" + model.credential_ref));
+      if (info.id.empty()) info.id = model.credential_ref;
+      result.push_back({std::move(info), {}});
+    }
+    result[it->second].models.push_back(model);
+  }
+  return result;
+}
+
+void AgentAppState::SaveProvider(ProviderAccount account, std::string key) {
+  SaveBindings(std::move(account.models), std::move(key), account.info.Encode());
+}
+
+void AgentAppState::SaveBindings(std::vector<ModelVersion> models, std::string key, std::string options) {
   if (phase.Get() != Phase::Ready || busy || !profile_) return;
   error = std::nullopt;
   notice = ModelNotice::None;
   busy = true;
-  tasks_.Launch([self = shared_from_this(), model = std::move(model), key = std::move(key)]() mutable -> huxerui::Task<void> {
-    auto result = co_await self->PublishAsync(std::move(model), std::move(key));
+  tasks_.Launch([self = shared_from_this(), models = std::move(models), key = std::move(key),
+                 options = std::move(options)]() mutable -> huxerui::Task<void> {
+    auto result = co_await self->PublishAsync(std::move(models), std::move(key), std::move(options));
     if (!result.Succeeded()) self->error = result.Error();
+    else self->notice = self->profile_->models.back().credential_ref.starts_with("memory-")
+        ? ModelNotice::MemoryOnly : ModelNotice::Saved;
     self->FinishOperation();
   });
 }
@@ -221,69 +269,123 @@ void AgentAppState::SetReasoningEffort(ModelVersion model, std::string effort) {
   busy = true;
   model.reasoning_effort = std::move(effort);
   tasks_.Launch([self = shared_from_this(), model = std::move(model)]() mutable -> huxerui::Task<void> {
-    auto result = co_await self->PublishAsync(std::move(model), {}, true);
+    std::vector<ModelVersion> batch;
+    batch.push_back(std::move(model));
+    auto result = co_await self->PublishAsync(std::move(batch), {}, {});
     if (!result.Succeeded()) self->error = result.Error();
     self->FinishOperation();
   });
 }
 
-kit::Async<void> AgentAppState::PublishAsync(ModelVersion model, std::string key, bool preserve_credentials) {
+kit::Async<void> AgentAppState::PublishAsync(std::vector<ModelVersion> models, std::string key, std::string options) {
   using Result = kit::AgentResult<void>;
-  if (!preserve_credentials && key.empty())
+  if (models.empty()) co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Choose a model."});
+  // Settings submits the complete list. Runtime-only changes (e.g. effort) patch one binding.
+  const bool replace = !options.empty();
+  std::set<std::string> removed;
+  const auto source = models.front().credential_ref;
+  const auto endpoint = models.front().endpoint;
+  const auto current = Models(true);
+  const auto same = [&](const auto& other) {
+    return other.provider == endpoint.provider && other.protocol == endpoint.protocol && other.base_url == endpoint.base_url;
+  };
+  if (source.empty() && key.empty())
     co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Enter an API key."});
-  if (preserve_credentials && model.ref.id.value.empty())
-    co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Select a saved model before changing reasoning effort."});
-  if (model.ref.id.value.empty()) model.ref = {{"user-" + kit::NewCommandId().value}, 1};
-  else {
-    std::optional<ModelVersion> previous;
-    for (const auto& saved : Models()) {
-      if (saved.ref == model.ref && saved.ref.id.value.starts_with("user-")) previous = saved;
-    }
-    if (!previous) co_return Result::Failure({kit::ErrorCode::Conflict, "Reload this model before editing."});
-    if (preserve_credentials &&
-        (previous->endpoint.provider != model.endpoint.provider ||
-         previous->endpoint.protocol != model.endpoint.protocol || previous->endpoint.model != model.endpoint.model ||
-         previous->endpoint.base_url != model.endpoint.base_url || previous->image_input != model.image_input ||
-         previous->credential_ref != model.credential_ref))
-      co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Only reasoning effort can change without the API key."});
-    ++model.ref.version;
+  if (!source.empty()) {
+    auto found = std::ranges::find_if(current, [&](const auto& m) {
+      return m.ref.id.value.starts_with("user-") && m.credential_ref == source;
+    });
+    if (found == current.end()) co_return Result::Failure({kit::ErrorCode::Conflict, "Reload this provider."});
+    if (key.empty() && !same(found->endpoint))
+      co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Re-enter the key to change the provider connection."});
+    if (options.empty() && !key.empty()) options = Preference("provider/" + source);
   }
-  if (!preserve_credentials) model.credential_ref = "key-" + kit::NewCommandId().value;
-  auto provider = Configured(model);
-  if (!provider.Succeeded()) co_return Result::Failure(provider.Error());
-  if (!provider.Value().provider->Capabilities().tool_calls) {
-    for (const auto& [agent, preset] : presets_)
-      if (preset.model == model.ref.id && (!preset.delegates.empty() || preset.tools != PresetTools::None))
-        co_return Result::Failure({.code = kit::ErrorCode::InvalidArgument,
-            .message = "Agent needs a model with tool support.", .provider_code = "invalid_preset"});
+
+  if (replace) {
+    auto info = ProviderInfo::Decode(options);
+    // Keep the account identity independent of key rotation, including upgraded single-model profiles.
+    info.id = source.empty() ? "provider-" + kit::NewCommandId().value :
+        ProviderInfo::Decode(Preference("provider/" + source)).id;
+    if (info.id.empty()) info.id = source;
+    options = info.Encode();
+  }
+
+  // A replacement credential creates new revisions for the entire account. Existing runs keep their bindings.
+  std::set<std::string> names;
+  for (const auto& saved : current) {
+    if (source.empty() || saved.credential_ref != source) continue;
+    if (std::ranges::any_of(models, [&](const auto& m) { return m.ref == saved.ref; })) continue;
+    if (replace) removed.insert(saved.ref.id.value);
+    else if (key.empty()) names.insert(saved.endpoint.model);
+    else {
+      auto peer = saved;
+      peer.endpoint = endpoint;
+      peer.endpoint.model = saved.endpoint.model;
+      models.push_back(std::move(peer));
+    }
+  }
+  std::set<std::string> ids;
+  std::string credential = key.empty() ? source : "key-" + kit::NewCommandId().value;
+  for (auto& model : models) {
+    if (!same(model.endpoint) || model.credential_ref != source || !names.insert(model.endpoint.model).second)
+      co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Duplicate model or inconsistent provider."});
+    if (model.ref.id.value.empty()) model.ref = {{"user-" + kit::NewCommandId().value}, 1};
+    else {
+      if (!model.ref.id.value.starts_with("user-") || !ids.insert(model.ref.id.value).second ||
+          std::ranges::none_of(current, [&](const auto& m) { return m.ref == model.ref && m.credential_ref == source; }))
+        co_return Result::Failure({kit::ErrorCode::Conflict, "Reload this model before editing."});
+      ++model.ref.version;
+    }
+    model.credential_ref = credential;
+    auto provider = Configured(model);
+    if (!provider.Succeeded()) co_return Result::Failure(provider.Error());
+    if (!provider.Value().provider->Capabilities().tool_calls) {
+      for (const auto& [agent, preset] : presets_)
+        if (preset.model == model.ref.id && (!preset.delegates.empty() || preset.tools != PresetTools::None))
+          co_return Result::Failure({.code = kit::ErrorCode::InvalidArgument,
+              .message = "Agent needs a model with tool support.", .provider_code = "invalid_preset"});
+    }
   }
   bool secure = false;
-  if (!preserve_credentials) {
+  if (!key.empty()) {
     if (options_.credentials.save && options_.available(HostCapability::Credentials))
-      secure = co_await options_.credentials.save(model.credential_ref, key);
+      secure = co_await options_.credentials.save(credential, key);
     if (!secure) {
-      model.credential_ref = "memory-" + kit::NewCommandId().value;
-      provider = Configured(model);
-      if (!provider.Succeeded()) co_return Result::Failure(provider.Error());
+      credential = "memory-" + kit::NewCommandId().value;
+      for (auto& model : models) model.credential_ref = credential;
     }
   }
-  auto stored = co_await profile_->publish(model);
+  if (!removed.empty()) {
+    auto check = co_await CheckRemovalAsync(removed, credential);
+    if (!check.Succeeded()) {
+      if (secure && options_.credentials.erase) co_await options_.credentials.erase(credential);
+      co_return check;
+    }
+  }
+  auto stored = co_await profile_->publish_models(models, options, removed);
   if (!stored.Succeeded()) {
-    if (secure && options_.credentials.erase) co_await options_.credentials.erase(model.credential_ref);
+    if (secure && options_.credentials.erase) co_await options_.credentials.erase(credential);
     co_return stored;
   }
-  if (!preserve_credentials && !secure) temporary_keys_[model.credential_ref] = std::move(key);
-  const auto tools = provider.Value().provider->Capabilities().tool_calls;
-  auto registered = runtime_->RegisterModel(folders_->WithRules(std::move(provider).Value()));
-  if (!registered.Succeeded()) co_return registered;
-  folders_->RevokeModel(model.ref.id);
-  auto revoked = co_await mcp_->Revoke({}, model.ref.id, false);
-  if (!revoked.Succeeded()) error = revoked.Error();
-  folders_->SetModel(model.ref, tools);
-  profile_->models.push_back(std::move(model));
+  if (!removed.empty()) ForgetModels(removed, credential);
+  if (!key.empty() && !secure) temporary_keys_[credential] = std::move(key);
+  if (!options.empty()) profile_->settings["provider/" + credential] = std::move(options);
+  for (auto& model : models) {
+    auto provider = Configured(model);
+    if (!provider.Succeeded()) co_return Result::Failure(provider.Error());
+    const auto tools = provider.Value().provider->Capabilities().tool_calls;
+    auto registered = runtime_->RegisterModel(folders_->WithRules(std::move(provider).Value()));
+    if (!registered.Succeeded()) co_return registered;
+    folders_->RevokeModel(model.ref.id);
+    folders_->SetModel(model.ref, tools);
+    profile_->models.push_back(model);
+  }
   ++settings_revision;
   RefreshSelection();
-  if (!preserve_credentials) notice = secure ? ModelNotice::Saved : ModelNotice::MemoryOnly;
+  for (const auto& model : models) {
+    auto revoked = co_await mcp_->Revoke({}, model.ref.id, false);
+    if (!revoked.Succeeded()) error = revoked.Error();
+  }
   co_return Result::Success();
 }
 

@@ -111,6 +111,8 @@ Task<void> TestCatalog(std::string base, std::string token) {
     observation = co_await chat->ObserveAsync([](auto) {});
     host->SelectModel(host->Models().back().ref.id, false);
     co_await Ready(host);
+    host->SelectModel(host->Models().back().ref.id, true);
+    co_await Ready(host);
     Require(host->Folder() && !host->Folder()->granted && host->CanGrantMcp(), "No independent folder MCP grant");
     host->AddMcp({{host->active.Get(), *host->next->model}, {.address = base + "/alpha",
                   .bearer = token + "service"}, {"sample"}});
@@ -124,6 +126,8 @@ Task<void> TestCatalog(std::string base, std::string token) {
     host->SaveModel({{}, {"openai", "catalog", "chat-completions", base + "/v1"}, ""}, token);
     co_await Ready(host);
     host->SelectModel(host->Models().back().ref.id, false);
+    co_await Ready(host);
+    host->SelectModel(host->Models().back().ref.id, true);
     co_await Ready(host);
     Require(host->CanGrantMcp(), "No MCP grant for tool-capable model");
     for (const auto* name : {"alpha", "beta"}) {

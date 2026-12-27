@@ -58,7 +58,7 @@ int OpenBelow(int root, const std::string& path, bool directory = false) {
   struct stat base{};
   if (fstat(root, &base) != 0) return -1;
   if (path == "." && directory) return dup(root);
-  if (!WorkspaceAccess::ValidPath(path)) { errno = EINVAL; return -1; }
+  if (!WorkspaceAccess::ValidPath(path, true)) { errno = EINVAL; return -1; }
   int parent = root;
   for (std::size_t start = 0;;) {
     auto slash = path.find('/', start);

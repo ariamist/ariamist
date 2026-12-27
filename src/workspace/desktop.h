@@ -4,7 +4,7 @@
 #include "workspace/arguments.h"
 
 namespace ariamist::desktop {
-inline constexpr std::size_t limit = 64 * 1024;
+inline constexpr std::size_t limit = workspace::kTextLimit;
 std::optional<std::string> Preview(Directory directory, std::string path, std::stop_token stop);
 std::string Digest(std::string_view text);
 std::optional<Directory> InspectDirectory(std::string path);

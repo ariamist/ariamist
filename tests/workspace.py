@@ -32,7 +32,14 @@ calls["count"] = ("run_command", {"command": "wc_lines", "path": "docs/lines.txt
 calls["shell"] = ("shell", {"command": "printf shell-ok"})
 calls["shell-fail"] = ("shell", {"command": "printf shell-fail; exit 7"})
 calls["deny-shell"] = ("shell", {"command": "printf denied"})
-calls["create"] = ("create", {"path": "docs/created.txt", "content": "created\n"})
+# Put the first byte of a three-byte character at the old approval preview boundary.
+created_text = "a" * 4095 + "中" + "b" * (65536 - 4098)
+calls["create"] = ("create", {"path": "docs/created.txt", "content": created_text})
+edited_text = "界" * 21845 + "!"
+calls["big-edit"] = ("edit", {"path": "docs/created.txt", "old_text": created_text, "new_text": edited_text})
+calls["dot-read"] = ("read", {"path": ".env.example", "include_hidden": True})
+calls["dot-edit"] = ("edit", {"path": ".gitignore", "old_text": "temp/", "new_text": "build/", "include_hidden": True})
+calls["dot-create"] = ("create", {"path": ".github/workflows/build.yml", "content": "name: check\n", "include_hidden": True})
 calls["multi-hunk"] = ("edit", {"path": "docs/multi.txt", "edits": [
     {"old_text": "one", "new_text": "ONE"},
     {"old_text": "three", "new_text": "THREE"},
@@ -130,6 +137,14 @@ class Handler(BaseHTTPRequestHandler):
                 calls[prompt] = (alias, calls[prompt][1])
                 expected.append(alias)
             assert sorted(tools) == sorted(expected + ["agentkit_delegate"])
+            if prompt == "shell":
+                system = "\n".join(m["content"] for m in messages if m["role"] == "system")
+                assert "Workspace OS: Linux." in system and "Shell: /bin/sh -c" in system
+                functions = {item["function"]["name"]: item["function"] for item in body["tools"]}
+                assert "create/edit" in functions["shell"]["description"]
+                for name in ("read", "create", "edit"):
+                    assert functions[name]["parameters"]["properties"]["include_hidden"]["type"] == "boolean"
+                assert "include_hidden" not in functions["search"]["parameters"]["properties"]
             for message in messages:
                 for call in message.get("tool_calls", []):
                     assert call["function"]["name"] not in {"read_file", "search_files", "edit_file", "create_file"}
@@ -168,6 +183,8 @@ class Handler(BaseHTTPRequestHandler):
                     if prompt == "shell-fail":
                         shell = json.loads(messages[-1]["content"])
                         assert shell["exit_code"] == 7 and "shell-fail" in shell["output"]
+                    if prompt == "dot-read":
+                        assert json.loads(messages[-1]["content"])["text"] == "MODE=example"
                     if prompt == "approve":
                         calls["undo"][1]["call_id"] = json.loads(messages[-1]["content"])["call_id"]
                 response = event({"content": "OK"}) + event({}, "stop")
@@ -205,6 +222,9 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     (root / "link").symlink_to(temp)
     (root / "hard.txt").hardlink_to(outside)
     (root / ".env").write_text("hidden")
+    (root / ".env.example").write_text("MODE=example")
+    (root / ".gitignore").write_text("temp/")
+    (root / ".github/workflows").mkdir(parents=True)
     (root / "invalid").write_bytes(b"\xff")
     (root / "binary").write_bytes(b"abc\0")
     (root / "limit").write_bytes(b"a" * 65536)
@@ -227,7 +247,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
                 try:
                     deadline = time.monotonic() + 10
                     with closing(sqlite3.connect(profile)) as observer:
-                        while observer.execute("SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit'").fetchone() != (4,):
+                        while observer.execute("SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit'").fetchone() != (next_edit,):
                             if proc.poll() is not None or time.monotonic() > deadline:
                                 raise RuntimeError(f"Missed receipt, turns={turns}, errors={errors}")
                             time.sleep(0.01)
@@ -296,18 +316,21 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     run("folder", root)
     with sqlite3.connect(Path(temp, "test.sqlite3")) as db:
         assert db.execute("SELECT removed,inserted FROM ariamist_file_receipts WHERE operation='edit' ORDER BY rowid").fetchall() == [
-            ("green", "violet"), ("violet", "green"), ("one\ntwo\nthree", "ONE\ntwo\nTHREE")]
+            ("green", "violet"), ("violet", "green"), (created_text, edited_text), ("temp/", "build/"), ("one\ntwo\nthree", "ONE\ntwo\nTHREE")]
     assert (root / "docs/edit.txt").read_text() == "external"
-    assert (root / "docs/created.txt").read_text() == "created\n"
+    assert (root / "docs/created.txt").read_text() == edited_text
+    assert (root / ".gitignore").read_text() == "build/"
+    assert (root / ".github/workflows/build.yml").read_text() == "name: check\n"
     assert (root / "docs/multi.txt").read_text() == "ONE\ntwo\nTHREE\n"
     assert not list(root.rglob(".ariamist-*"))
     assert (root / "marker").is_dir() and not Path(temp, "marker").exists()
     # Hold the AgentKit commit after the host has durably recorded the replacement.
     with closing(sqlite3.connect(original)) as db, closing(sqlite3.connect(crash)) as copy:
         db.backup(copy)
-        copy.executescript("""
+        next_edit = 1 + copy.execute("SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit'").fetchone()[0]
+        copy.executescript(f"""
             CREATE TRIGGER pause_result BEFORE INSERT ON agentkit_store_commits
-            WHEN (SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit') = 4 BEGIN
+            WHEN (SELECT count(*) FROM ariamist_file_receipts WHERE operation='edit') = {next_edit} BEGIN
                 SELECT (WITH RECURSIVE delay(n) AS (
                     VALUES(0) UNION ALL SELECT n+1 FROM delay WHERE n<100000000
                 ) SELECT max(n) FROM delay);
@@ -339,7 +362,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     root.mkdir()
     run("moved", moved)
     with closing(sqlite3.connect(original)) as db:
-        assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (8,)
+        assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (11,)
     run("forgotten", moved)
     with closing(sqlite3.connect(original)) as db:
         assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (0,)
@@ -355,6 +378,8 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         ("make", False), ("make", True), ("count", False), ("count", True),
         ("shell", False), ("shell", True), ("shell", True), ("shell-fail", False), ("shell-fail", True),
         ("deny-shell", False), ("deny-shell", True), ("create", False), ("create", True),
+        ("big-edit", False), ("big-edit", True), ("dot-read", False), ("dot-read", True),
+        ("dot-edit", False), ("dot-edit", True), ("dot-create", False), ("dot-create", True),
         ("multi-hunk", False), ("multi-hunk", True), ("revoked", False), ("crash", False), ("unsupported", False)]
     server.shutdown()
     thread.join()

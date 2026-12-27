@@ -228,7 +228,9 @@ kit::Async<kit::PreparedChange> WorkspaceAccess::ReviewPlan(kit::ChangePrepareCo
   auto selected = grants_.at(session);
   selected.workspace = intent.workspace;
   if (selected.Alias().empty()) co_return Result::Failure(denied);
-  kit::ToolRequest request{tool.id, Json{Json::Object{{"folder", Json{selected.Alias()}}, {"path", Json{intent.path}}, {"call_id", Json{original.value}}}}};
+  kit::ToolRequest request{tool.id, Json{Json::Object{
+      {"folder", Json{selected.Alias()}}, {"include_hidden", Json{true}},
+      {"path", Json{intent.path}}, {"call_id", Json{original.value}}}}};
   co_return co_await tool.prepare(std::move(context.access), std::move(request));
 }
 

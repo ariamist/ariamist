@@ -78,6 +78,7 @@ kit::JsonSchema EditSchema() {
   properties.emplace("folder", Json{Json::Object{{"type", Json{std::string("string")}},
       {"description", Json{std::string("Authorized folder alias. Required for multiple roots except search across all.")}}}});
   properties.emplace("path", StringSchema());
+  AddHiddenOption(properties);
   properties.emplace("old_text", StringSchema());
   properties.emplace("new_text", StringSchema());
   Json::Object item_properties;
@@ -114,7 +115,8 @@ kit::ToolResourceResolver WorkspaceAccess::Resources() {
     const bool shell = invocation.tool.id.value == "shell";
     const bool create = invocation.tool.id.value == "create_file";
     auto root = self->Resolve(invocation.session, Field(invocation.arguments, "folder"));
-    if (invocation.tool.id.value == "agentkit/revert" || invocation.tool.id.value == "agentkit/rework-write") {
+    const bool review = invocation.tool.id.value == "agentkit/revert" || invocation.tool.id.value == "agentkit/rework-write";
+    if (review) {
       if (invocation.prepared_targets.size() != 1 || !self->HasGrant(invocation.session)) co_return Result::Failure(denied);
       const auto& target = invocation.prepared_targets.front().target.value;
       const auto slash = target.find('/');
@@ -132,19 +134,25 @@ kit::ToolResourceResolver WorkspaceAccess::Resources() {
       if (!self->process_ || !self->process_()) co_return Result::Failure(denied);
       co_return Result::Success({});
     }
-    if (!ValidPath(path) ||
-        (!create && !self->backend_.snapshot) ||
+    const bool file_tool = create || invocation.tool.id.value == "edit_file" || invocation.tool.id.value == "revert_edit";
+    if (!ValidPath(path, review || (file_tool && IncludeHidden(invocation.arguments))))
+      co_return Result::Failure({kit::ErrorCode::InvalidArgument,
+          "Use a relative path with / separators. Set include_hidden=true for project dotfiles. "
+          "Absolute paths, private dotfiles and traversal are excluded."});
+    if ((!create && !self->backend_.snapshot) ||
         (create && (!self->backend_.create || !self->backend_.absent)) ||
         root->anchor != invocation.workspace) co_return Result::Failure(denied);
     auto directory = self->directories_.at(root->workspace);
     auto stop = self->grants_.at(invocation.session).revocation.get_token();
-    const bool review = invocation.tool.id.value == "agentkit/revert" || invocation.tool.id.value == "agentkit/rework-write";
     if (invocation.phase == kit::ToolAccessPhase::Execute) {
       if (!(co_await self->CheckRules(invocation.session, invocation.run, *root, invocation.call.value, path, true, review)))
         co_return Result::Failure({kit::ErrorCode::Conflict, "Workspace rules changed. Request a fresh preview."});
     }
     if (create) {
-      if (!(co_await huxerui::RunWorker(self->backend_.absent, directory, path))) co_return Result::Failure(changed);
+      if (!(co_await huxerui::RunWorker(self->backend_.absent, directory, path)))
+        co_return Result::Failure({kit::ErrorCode::Conflict,
+            "Cannot create this path. Check that the parent directory exists and is accessible. "
+            "For an existing file use read and edit. Do not overwrite it with shell."});
       const auto mode = invocation.phase == kit::ToolAccessPhase::Prepare ? kit::ResourceAccessMode::Read :
                                                                           kit::ResourceAccessMode::Write;
       co_return Result::Success({{Target(root->workspace.value, path), std::nullopt, mode}});
@@ -176,9 +184,9 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
       .id = {revert ? "revert_edit" : "edit_file"}, .version = 1,
       .description = revert ? "Request approval to reverse a prior edit using its relative path and returned call_id."
           : "Request approval to replace one or more unique old_text fragments with new_text in an existing UTF-8 file. "
-            "Supply path and either old_text/new_text or an edits array of {old_text,new_text}. Each side of each hunk is at most 4096 bytes. "
+            "Supply path and either old_text/new_text or an edits array of {old_text,new_text}. Each hunk side and the resulting file may be up to 65536 UTF-8 bytes. "
             "On conflict, reread before proposing again.",
-      .input_schema = revert ? Fields({"path", "call_id"}) : EditSchema(),
+      .input_schema = revert ? Fields({"path", "call_id"}, true) : EditSchema(),
       .effect = kit::ToolEffect::WriteResource,
       .prepare = [self = shared_from_this(), revert, replacement = std::move(replacement)](kit::ToolPrepareContext context, kit::ToolRequest request)
           -> kit::Async<kit::PreparedChange> {
@@ -195,7 +203,7 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
           co_return Result::Failure({kit::ErrorCode::Conflict, "Workspace rules changed or unavailable. Request a fresh preview."});
         const auto id = Target(grant.workspace.value, path);
         const auto& current = context.readable.front().current;
-        if (!ValidPath(path) || !current || current->id != id || !self->Permitted(session, run, grant.nonce))
+        if (!ValidPath(path, IncludeHidden(request.arguments)) || !current || current->id != id || !self->Permitted(session, run, grant.nonce))
           co_return Result::Failure(denied);
         auto directory = self->directories_.at(grant.workspace);
         auto file = co_await huxerui::RunWorker(self->backend_.snapshot, directory, path, context.stop);
@@ -212,9 +220,9 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
           offset = original.offset;
           removed = original.inserted;
           inserted = replacement.value_or(original.removed);
-          if (removed.size() > 4096 || inserted.size() > 4096 || removed == inserted ||
+          if (removed.size() > kTextLimit || inserted.size() > kTextLimit || removed == inserted ||
               !Previewable(removed, true) || !Previewable(inserted, true) ||
-              file->text.size() - removed.size() + inserted.size() > 65536 ||
+              file->text.size() - removed.size() + inserted.size() > kTextLimit ||
               !self->Permitted(session, run, grant.nonce))
             co_return Result::Failure(denied);
           if (static_cast<std::size_t>(offset) > file->text.size() ||
@@ -231,9 +239,10 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
           std::vector<Span> spans;
           spans.reserve(hunks.size());
           for (const auto& hunk : hunks) {
-            if (hunk.old_text.size() > 4096 || hunk.new_text.size() > 4096 || hunk.old_text == hunk.new_text ||
-                !Previewable(hunk.old_text, true) || !Previewable(hunk.new_text, true))
-              co_return Result::Failure(denied);
+            if (hunk.old_text.size() > kTextLimit || hunk.new_text.size() > kTextLimit)
+              co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Each edit side must fit in 65536 UTF-8 bytes."});
+            if (hunk.old_text == hunk.new_text || !Previewable(hunk.old_text, true) || !Previewable(hunk.new_text, true))
+              co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Supply distinct, printable UTF-8 edit fragments."});
             const auto pos = file->text.find(hunk.old_text);
             if (pos == std::string::npos || file->text.find(hunk.old_text, pos + 1) != std::string::npos)
               co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Each old_text must match exactly once."});
@@ -247,7 +256,9 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
           const auto last = spans.back().offset + spans.back().length;
           auto next = file->text;
           for (auto it = spans.rbegin(); it != spans.rend(); ++it) next.replace(it->offset, it->length, it->text);
-          if (next.size() > 65536 || !self->Permitted(session, run, grant.nonce)) co_return Result::Failure(denied);
+          if (next.size() > kTextLimit)
+            co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Edited file would exceed 65536 UTF-8 bytes."});
+          if (!self->Permitted(session, run, grant.nonce)) co_return Result::Failure(denied);
           offset = static_cast<std::int64_t>(first);
           removed = file->text.substr(first, last - first);
           const auto tail = file->text.size() - last;
@@ -278,7 +289,8 @@ kit::ToolDefinition WorkspaceAccess::EditFile(bool revert, std::optional<std::st
         const auto resources = context.Resources();
         const bool review = call.tool.id.value == "agentkit/revert" || call.tool.id.value == "agentkit/rework-write";
         if (!self->Permitted(session, run, nonce) || context.CallId() != call.call ||
-            !ValidPath(path) || (!review && Field(call.request.arguments, "path") != path) || resources.size() != 1 ||
+            !ValidPath(path, review || IncludeHidden(call.request.arguments)) ||
+            (!review && Field(call.request.arguments, "path") != path) || resources.size() != 1 ||
             resources.front().mode != kit::ResourceAccessMode::Write || !resources.front().current ||
             call.change.targets.size() != 1 || call.change.targets.front().expected != resources.front().current)
           co_return Result::Failure(denied);
@@ -343,8 +355,8 @@ kit::ToolDefinition WorkspaceAccess::CreateFile() {
   return {
       .id = {"create_file"}, .version = 1,
       .description = "Request approval to create a new UTF-8 file under an authorized folder. "
-                     "The relative path must not exist and content is limited to 65536 bytes.",
-      .input_schema = Fields({"path", "content"}),
+                     "Supply path and full content (up to 65536 bytes). The parent must exist and the target must be new. Use edit for existing files.",
+      .input_schema = Fields({"path", "content"}, true),
       .effect = kit::ToolEffect::WriteResource,
       .prepare = [self = shared_from_this()](kit::ToolPrepareContext context, kit::ToolRequest request)
           -> kit::Async<kit::PreparedChange> {
@@ -359,15 +371,22 @@ kit::ToolDefinition WorkspaceAccess::CreateFile() {
         const auto path = Field(request.arguments, "path");
         const auto content = Field(request.arguments, "content");
         const auto resource = Target(grant.workspace.value, path);
-        if (!ValidPath(path) || content.size() > 65536 || !Previewable(content, true) ||
-            context.readable.front().current.has_value() || context.readable.front().resource.value != resource.value ||
+        if (content.size() > kTextLimit)
+          co_return Result::Failure({kit::ErrorCode::InvalidArgument, "New file exceeds 65536 UTF-8 bytes."});
+        if (!Previewable(content, true))
+          co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Supply UTF-8 content without unsafe control characters."});
+        if (!ValidPath(path, IncludeHidden(request.arguments)) || context.readable.front().current.has_value() ||
+            context.readable.front().resource.value != resource.value ||
             !self->Permitted(session, run, grant.nonce)) co_return Result::Failure(denied);
         if (!(co_await self->CheckRules(session, run, grant, context.call.value, path, false, self->pending_.contains(session))))
           co_return Result::Failure({kit::ErrorCode::Conflict, "Workspace rules changed or unavailable. Request a fresh preview."});
         auto directory = self->directories_.at(grant.workspace);
         if (!(co_await huxerui::RunWorker(self->backend_.absent, directory, path)) || !self->Permitted(session, run, grant.nonce))
           co_return Result::Failure(changed);
-        auto preview_content = content.size() > 4096 ? content.substr(0, 4096) + "\n…" : content;
+        auto end = std::min<std::size_t>(4096, content.size());
+        while (end > 0 && end < content.size() && (static_cast<unsigned char>(content[end]) & 0xc0) == 0x80) --end;
+        auto preview_content = content.substr(0, end);
+        if (end < content.size()) preview_content += "\n… (" + std::to_string(content.size()) + " bytes total)";
         auto summary = grant.Alias() + " · new\n" + directory.path + "/" + path + "\n" + Hunk(preview_content, "+ ");
         Json plan{Json::Object{{"session", Json{session.value}}, {"run", Json{run.value}}, {"grant", Json{grant.nonce}},
             {"folder", Json{grant.Alias()}}, {"path", Json{path}}, {"content", Json{content}}}};
@@ -384,7 +403,8 @@ kit::ToolDefinition WorkspaceAccess::CreateFile() {
         const auto path = Field(plan, "path");
         const auto content = Field(plan, "content");
         const auto resources = context.Resources();
-        if (!self->Permitted(session, run, nonce) || context.CallId() != call.call || !ValidPath(path) ||
+        if (!self->Permitted(session, run, nonce) || context.CallId() != call.call ||
+            !ValidPath(path, IncludeHidden(call.request.arguments)) ||
             Field(call.request.arguments, "path") != path || Field(call.request.arguments, "content") != content ||
             resources.size() != 1 || resources.front().mode != kit::ResourceAccessMode::Write ||
             resources.front().current.has_value()) co_return Result::Failure(denied);

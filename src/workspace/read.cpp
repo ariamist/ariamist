@@ -14,13 +14,17 @@ kit::ToolDefinition WorkspaceAccess::ReadFile(bool search) {
   return {
       .id = {search ? "search_files" : "read_file"}, .version = 1,
       .description = search ? "Search authorized UTF-8 files for a literal single-line query (up to 256 bytes). Returns relative paths and first matching line numbers."
-                            : "Read one UTF-8 file (64 KiB maximum). Supply a workspace-relative path. Hidden files and links are excluded.",
-      .input_schema = Fields({key}), .effect = kit::ToolEffect::Read, .concurrency = kit::ToolConcurrency::ReadOnly,
+                            : "Read one UTF-8 file (64 KiB maximum). Supply a workspace-relative path. Use include_hidden for project dotfiles. Links are excluded.",
+      .input_schema = Fields({key}, !search), .effect = kit::ToolEffect::Read, .concurrency = kit::ToolConcurrency::ReadOnly,
       .prepare = [self = shared_from_this(), search, key](kit::ToolPrepareContext context, kit::ToolRequest request)
           -> kit::Async<kit::PreparedChange> {
         using Result = kit::AgentResult<kit::PreparedChange>;
         auto path = Field(request.arguments, key);
-        if ((search ? path.empty() || path.size() > 256 || !Previewable(path) : !ValidPath(path)) || !context.actor.session || !context.actor.run ||
+        if (!search && !ValidPath(path, IncludeHidden(request.arguments)))
+          co_return Result::Failure({kit::ErrorCode::InvalidArgument,
+              "Use a relative file path with / separators. Project dotfiles require include_hidden=true."});
+        if ((search && (path.empty() || path.size() > 256 || !Previewable(path))) ||
+            !context.actor.session || !context.actor.run ||
             !self->grants_.contains(*context.actor.session)) co_return Result::Failure(denied);
         const auto& grant = self->grants_.at(*context.actor.session);
         const auto alias = Field(request.arguments, "folder");
@@ -45,7 +49,7 @@ kit::ToolDefinition WorkspaceAccess::ReadFile(bool search) {
         const auto nonce = Field(plan, "grant");
         const auto path = Field(plan, key);
         auto permitted = [&] { return self->Permitted(session, run, nonce); };
-        if (!permitted() || (!search && !ValidPath(path)) || Field(call.request.arguments, key) != path)
+        if (!permitted() || (!search && !ValidPath(path, IncludeHidden(call.request.arguments))) || Field(call.request.arguments, key) != path)
           co_return Result::Failure(denied);
         const auto grant = self->grants_.at(session);
         const auto alias = Field(plan, "folder");

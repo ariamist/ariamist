@@ -37,6 +37,8 @@ Task<void> TestImages(std::string base, std::string token) {
     co_await Ready(host);
     host->SelectModel(host->Models().back().ref.id, false);
     co_await Ready(host);
+    host->SelectModel(host->Models().back().ref.id, true);
+    co_await Ready(host);
     Require(host->CanUseImages(), "No image input for opted-in model");
     State<kit::AgentChatDraftSources> draft{kit::AgentChatDraftSources{}};
     auto importer = ariamist::ImageImporter(host, draft);
@@ -85,7 +87,7 @@ Task<void> TestImages(std::string base, std::string token) {
     preview.actor.session = host->active.Get();
     auto leaked = co_await callbacks.open(preview);
     Require(!leaked.Succeeded(), "Side chat image opened in parent chat");
-    host->SelectModel({}, true);
+    host->SelectModel({host->Preference("default_model")}, true);
     co_await Ready(host);
     auto removed = entry->id;
     draft = kit::AgentChatDraftSources{};

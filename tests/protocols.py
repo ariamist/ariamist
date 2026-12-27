@@ -83,6 +83,17 @@ def check_effort_body(protocol, provider, mode, body):
         if protocol == "interactions":
             assert "thinking_level" not in body.get("generation_config", {})
         return
+    if mode not in ("effort-summary", "effort-schema"):
+        if protocol == "generate-content":
+            assert body["generationConfig"]["maxOutputTokens"] == 2048
+        elif protocol == "interactions":
+            assert body["generation_config"]["max_output_tokens"] == 2048
+        elif protocol == "responses":
+            assert body["max_output_tokens"] == 2048
+        elif protocol == "chat-completions" and provider == "openai":
+            assert body["max_completion_tokens"] == 2048
+        else:
+            assert body["max_tokens"] == 2048
     level = mode[len("effort-"):]
     if mode == "effort-summary":
         assert protocol == "responses" and body["reasoning"] == {"summary": "auto", "effort": "medium"}
@@ -110,7 +121,7 @@ def check_effort_body(protocol, provider, mode, body):
         assert body["reasoning"]["effort"] == level
         assert body["include"] == ["reasoning.encrypted_content"]
     elif protocol == "generate-content":
-        mapped = {"none": "MINIMAL", "low": "LOW", "medium": "MEDIUM", "high": "HIGH"}[level]
+        mapped = {"none": "MINIMAL", "minimal": "MINIMAL", "low": "LOW", "medium": "MEDIUM", "high": "HIGH"}[level]
         assert body["generationConfig"]["thinkingConfig"]["thinkingLevel"] == mapped
         assert body["generationConfig"]["candidateCount"] == 1
     elif protocol == "interactions":
@@ -146,7 +157,38 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(3)
                 return
 
+    def payload(self, data):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode())
+
+    def do_GET(self):
+        if self.path == "/custom-models":
+            if self.headers.get("x-api-key") == token and self.headers.get("anthropic-version"):
+                return self.payload({"models": [{"name": "models/manual"}]})
+        elif self.headers.get("Authorization") == "Bearer " + token:
+            if self.path == "/catalog/v1/models":
+                return self.payload({"data": [
+                    {"id": "beta", "capabilities": {"effort": {"max": {"supported": True}, "high": {"supported": False}}}},
+                    {"id": "alpha", "supported_reasoning_efforts": [
+                        {"reasoning_effort": "low"}, "xhigh", "xhigh", "bad effort", token]},
+                    {"id": "alpha"}, {"id": token}]})
+            if self.path == "/user/balance":
+                return self.payload({"balance_infos": [{"total_balance": "10.50", "currency": "CNY"}]})
+            if self.path == "/redirect":
+                self.send_response(302)
+                self.send_header("Location", "/catalog/v1/models")
+                self.end_headers()
+                return
+        self.send_error(404)
+
     def do_POST(self):
+        if self.path == "/custom-balance":
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if data == {} and self.headers.get("Authorization") == "Bearer " + token:
+                return self.payload({"wallet": [{"left": 12.25}]})
+            return self.send_error(400)
         if self.path == "/workspace/chat/completions":
             self.workspace_turn()
             return
@@ -220,10 +262,20 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
             raise RuntimeError(f"{mode} client={result.returncode}, requests={len(received)}, errors={errors}, turns={turns}")
 
     run()
-    assert len(received) == 73, len(received)
+    assert len(received) == 77, len(received)
     assert ("chat-completions", "openai", "invalid") not in received
     db = Path(temp, "bindings.sqlite3")
     missing = Path(temp, "missing.sqlite3")
+    providers = Path(temp, "providers.sqlite3")
+    result = subprocess.run([sys.argv[1], "provider-ui", str(Path(temp, "provider-ui.sqlite3"))],
+                            env=env, capture_output=True, timeout=30)
+    assert token.encode() not in result.stdout + result.stderr
+    assert result.returncode == 0, result.stderr[-500:]
+    run("provider", providers)
+    assert token.encode() not in providers.read_bytes()
+    with sqlite3.connect(providers) as conn:
+        assert conn.execute("SELECT count(*) FROM ariamist_models WHERE model_id LIKE 'user-%'").fetchone() == (0,)
+        assert not conn.execute("SELECT key FROM ariamist_settings WHERE key LIKE 'provider/%'").fetchall()
     run("publish", db)
     assert turns == [("B", "first"), ("B", "second"), ("A", "third"), ("B", "hold")], turns
     with sqlite3.connect(db) as original, sqlite3.connect(missing) as copy:

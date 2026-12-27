@@ -8,7 +8,7 @@ if (CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "D
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
 endif ()
 
-project(ariamist VERSION 0.1.9 LANGUAGES NONE)
+project(ariamist VERSION 0.1.10 LANGUAGES NONE)
 
 option(ARIAMIST_BUILD_TESTS "Build offline host tests" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/HuxerUIProject.cmake")
@@ -283,7 +283,7 @@ endif ()
 if (EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         get_target_property(ARIAMIST_AGENTKIT_ROOT HuxerUI::AgentKit SOURCE_DIR)
-        target_sources(ariamist PRIVATE platform/web/profile.cpp)
+        target_sources(ariamist PRIVATE platform/web/profile.cpp platform/web/notifications.cpp)
         target_include_directories(ariamist PRIVATE "${ARIAMIST_AGENTKIT_ROOT}/support" platform/web)
         target_include_directories(ariamist_core PRIVATE "${ARIAMIST_AGENTKIT_ROOT}/support" platform/web)
         target_compile_definitions(ariamist PRIVATE ARIAMIST_WEB_STORAGE=1)
@@ -322,7 +322,7 @@ if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_compile_definitions(ariamist_tests PRIVATE ARIAMIST_PROCESS_TESTS=1)
         target_sources(ariamist_tests PRIVATE tests/protocols.cpp tests/bindings.cpp tests/mcp.cpp tests/catalog.cpp tests/images.cpp tests/presets.cpp tests/exchange.cpp
-                tests/workspace.cpp tests/review.cpp platform/linux/mcp.cpp
+                tests/workspace.cpp tests/review.cpp platform/linux/mcp.cpp platform/linux/notifications.cpp
                 tests/web_profile.cpp platform/web/profile.cpp)
         target_include_directories(ariamist_tests PRIVATE platform/web)
     endif ()
@@ -358,6 +358,9 @@ if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         target_compile_definitions(ariamist_tests PRIVATE ARIAMIST_HAS_VAULT=1)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
         if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME ariamist.notifications COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/notifications.py" $<TARGET_FILE:ariamist_tests>)
+            set_tests_properties(ariamist.notifications PROPERTIES TIMEOUT 40 SKIP_RETURN_CODE 77)
             add_test(NAME ariamist.release_manifest COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/release.py" $<TARGET_FILE:ariamist_release>)
             set_tests_properties(ariamist.release_manifest PROPERTIES TIMEOUT 45)
@@ -393,7 +396,7 @@ if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     target_compile_definitions(ariamist_tests PRIVATE
             ARIAMIST_TEST_THUMBNAIL="${CMAKE_CURRENT_SOURCE_DIR}/resources/images/ariamist.png"
             ARIAMIST_RESOURCES="$<TARGET_PROPERTY:ariamist,HUXERUI_RESOURCE_PACKAGE>")
-    foreach (scenario IN ITEMS echo chat-media retry stream cancel compact-stop commands failure shutdown capabilities switch pagination delete-dialog sidebar-swipe)
+    foreach (scenario IN ITEMS echo chat-media retry stream cancel queue-reorder queue-touch compact-stop commands failure shutdown capabilities switch pagination delete-dialog sidebar-swipe)
         add_test(NAME ariamist.${scenario} COMMAND ariamist_tests ${scenario})
         set_tests_properties(ariamist.${scenario} PROPERTIES TIMEOUT 30
                 ENVIRONMENT "ARIAMIST_API_KEY=;ARIAMIST_MODEL=;ARIAMIST_BASE_URL=")

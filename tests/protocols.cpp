@@ -1,3 +1,4 @@
+#include "config/discovery.h"
 #include "config/providers.h"
 #include "updates/updates.h"
 
@@ -187,7 +188,9 @@ Task<void> TestReasoningEfforts(const std::string& base, const std::string& toke
       {"zhipu", "chat-completions", "none"}, {"zhipu", "chat-completions", "medium"},
       {"zhipu", "chat-completions", "high"},
       {"google", "chat-completions", "medium"},
-      {"compatible", "chat-completions", "low"},
+      {"compatible", "chat-completions", "low"}, {"compatible", "chat-completions", "turbo"},
+      {"openai", "responses", "xhigh"}, {"anthropic", "messages", "max"},
+      {"google", "generate-content", "minimal"},
       {"anthropic", "messages", "none"}, {"anthropic", "messages", "low"},
       {"anthropic", "messages", "medium"}, {"anthropic", "messages", "high"},
       {"openai", "responses", "none"}, {"openai", "responses", "low"}, {"openai", "responses", "high"},
@@ -201,6 +204,8 @@ Task<void> TestReasoningEfforts(const std::string& base, const std::string& toke
     std::string path = std::string(item.protocol) + "/" + item.provider + "/" + mode;
     ariamist::ModelVersion model{{}, {item.provider, "fixture-model", item.protocol, base + "/" + path}, ""};
     model.reasoning_effort = item.effort;
+    model.context_window = 32768;
+    model.max_output_tokens = 2048;
     auto response = co_await ariamist::ProbeAsync(model, token, {});
     if (!response.Succeeded() || response.Value().chunks != 2) {
       throw std::runtime_error("Reasoning effort probe failed for " + path);
@@ -222,14 +227,56 @@ Task<void> TestReasoningEfforts(const std::string& base, const std::string& toke
     throw std::runtime_error("Messages format and effort did not compose");
 
   ariamist::ModelVersion invalid{{}, {"openai", "fixture-model", "chat-completions", base + "/openai/invalid"}, ""};
-  invalid.reasoning_effort = "maximum";
+  invalid.ref = {{"ariamist.limits"}, 1};
+  invalid.context_window = 65536;
+  invalid.max_output_tokens = 4096;
+  auto limited = ariamist::BuildProvider(invalid, token_source);
+  if (!limited.Succeeded() || limited.Value().context_limits.context_window != 65536 ||
+      limited.Value().context_limits.max_input_tokens != 61440 || limited.Value().context_limits.max_output_tokens != 4096)
+    throw std::runtime_error("Model limits did not reach the runtime");
+  invalid.max_output_tokens = invalid.context_window;
+  if (ariamist::BuildProvider(invalid, token_source).Succeeded())
+    throw std::runtime_error("Accepted a context window without room for input");
+  invalid.max_output_tokens = 0;
+  invalid.reasoning_effort = "bad effort";
   auto rejected = co_await ariamist::ProbeAsync(invalid, token, {});
   if (rejected.Succeeded() || rejected.Error().code != kit::ErrorCode::InvalidArgument)
     throw std::runtime_error("Probe accepted an invalid reasoning effort");
   auto factory = kit::MakeChatCompletionsModel({.ref = {{"ariamist.effort-invalid"}, 1}, .model = "fixture-model",
-      .base_url = base + "/invalid", .bearer_token = token_source, .reasoning_effort = "maximum"});
+      .base_url = base + "/invalid", .bearer_token = token_source, .reasoning_effort = "bad effort"});
   if (factory.Succeeded() || factory.Error().code != kit::ErrorCode::InvalidArgument)
     throw std::runtime_error("Factory accepted an invalid reasoning effort");
+}
+
+Task<void> TestDiscovery(const std::string& base, const std::string& token) {
+  ariamist::ProviderQuery query{base + "/catalog/chat/completions", "chat-completions"};
+  auto result = co_await ariamist::InspectProvider(query, token);
+  if (result.models != std::vector<std::string>{"alpha", "beta"}) throw std::runtime_error("Model discovery");
+  if (result.efforts.at("alpha") != std::vector<std::string>{"low", "xhigh"} ||
+      result.efforts.at("beta") != std::vector<std::string>{"max"})
+    throw std::runtime_error("Missing or invalid reasoning levels");
+  ariamist::ProviderInfo saved;
+  saved.efforts = result.efforts;
+  if (ariamist::ProviderInfo::Decode(saved.Encode()).efforts != saved.efforts)
+    throw std::runtime_error("Model efforts lost in provider settings");
+  query.info.models_url = "https://other.invalid/models";
+  if (!ariamist::ProviderUrls(query).empty()) throw std::runtime_error("Cross-origin discovery allowed");
+  query.info.models_url = "/redirect";
+  result = co_await ariamist::InspectProvider(query, token);
+  if (!result.models.empty()) throw std::runtime_error("Discovery followed redirect");
+  query.info.models_url = base + "/custom-models";
+  query.protocol = "messages";
+  result = co_await ariamist::InspectProvider(query, token);
+  if (result.models != std::vector<std::string>{"manual"}) throw std::runtime_error("Custom model discovery");
+  query.protocol = "chat-completions";
+  query.balance = true;
+  result = co_await ariamist::InspectProvider(query, token);
+  if (result.balance != "10.5 CNY") throw std::runtime_error("Balance discovery");
+  query.info.balance_url = "/custom-balance";
+  query.info.post = true;
+  query.info.balance_field = "wallet.0.left";
+  result = co_await ariamist::InspectProvider(query, token);
+  if (result.balance != "12.25") throw std::runtime_error("Custom balance request");
 }
 
 Task<void> TestProtocols() {
@@ -271,14 +318,21 @@ Task<void> TestProtocols() {
       }
     }
   }
+  co_await TestDiscovery(base, token);
   co_await TestReasoningEfforts(base, token);
   status = 0;
 }
 
-Task<void> RunSuites(WindowHandle window) {
+Task<void> RunSuites(WindowHandle window, std::shared_ptr<FilePicker> picker) {
   try {
     if (live_probe) co_await ProbeEnvironment();
-    else co_await TestProtocols();
+    else if (const auto* mode = std::getenv("ARIAMIST_TEST_MODE"); mode && std::string_view(mode) == "picker") {
+      co_await Delay(std::chrono::milliseconds(700));
+      if (!picker || !picker->CanOpenDirectories()) throw std::runtime_error("Directory picker unavailable");
+      auto directory = co_await picker->OpenDirectoryAsync();
+      if (!directory || directory->Type() != FileType::Directory) throw std::runtime_error("No folder selected");
+      status = 0;
+    } else co_await TestProtocols();
   } catch (const std::exception& e) {
     std::cerr << (live_probe ? "Live probe failed" : e.what()) << '\n';
   }
@@ -288,8 +342,9 @@ Task<void> RunSuites(WindowHandle window) {
 [[huxerui::composable]]
 View ProtocolRunner() {
   auto window = UseWindow();
-  Lifecycle([window] {
-    UseApplicationTaskScope().Launch(RunSuites(window));
+  auto picker = UseService<FilePicker>();
+  Lifecycle([window, picker] {
+    UseApplicationTaskScope().Launch(RunSuites(window, picker));
   });
   return Text(live_probe ? "Testing model connection" : "Testing local streaming protocols");
 }

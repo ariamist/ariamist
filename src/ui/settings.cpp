@@ -1,6 +1,10 @@
 #include <app_resources.h>
 #include <algorithm>
+#include <charconv>
+#include <map>
 #include "ui/design.h"
+#include "ui/notifications.h"
+#include "ui/provider.h"
 #include "ui/workspace.h"
 
 #if ARIAMIST_USE_MODULES
@@ -156,21 +160,39 @@ struct EffortChoice {
   std::string label;
 };
 
-// Reasoning effort names stay in their original English form in every locale.
-const EffortChoice reasoning_efforts[] = {
-    {"", "Default (provider)"},
-    {"none", "Off / Minimal"},
-    {"low", "Low"},
-    {"medium", "Medium"},
-    {"high", "High"},
-};
-
 std::string EffortText(const std::string& effort) {
+  if (effort.empty()) return "Default (provider)";
   if (effort == "none") return "Off / Minimal";
   if (effort == "low") return "Low";
   if (effort == "medium") return "Medium";
   if (effort == "high") return "High";
-  return "Default (provider)";
+  return effort;
+}
+
+// The provider editor sets a shared value. Only offer advertised levels common to the selected models.
+std::vector<EffortChoice> EffortChoices(const ModelEfforts& catalog, const std::vector<std::string>& ids,
+                                        const std::string& current) {
+  std::optional<std::vector<std::string>> levels;
+  for (const auto& id : ids) {
+    auto entry = catalog.find(id);
+    if (entry == catalog.end()) continue;
+    if (!levels) levels = entry->second;
+    else std::erase_if(*levels, [&](const auto& value) {
+      return std::ranges::find(entry->second, value) == entry->second.end();
+    });
+  }
+  if (!levels) levels = std::vector<std::string>{"none", "low", "medium", "high"};
+  if (!current.empty() && std::ranges::find(*levels, current) == levels->end()) levels->push_back(current);
+  std::vector<EffortChoice> choices{{"", EffortText("")}};
+  for (const auto& level : *levels) choices.push_back({level, EffortText(level)});
+  return choices;
+}
+
+std::string ProviderLabel(const ProviderInfo& info, const std::string& base) {
+  if (!info.name.empty()) return info.name;
+  for (const auto& preset : provider_presets)
+    if (!preset.custom && base == preset.base_url) return std::string(preset.label);
+  return base;
 }
 
 } // namespace
@@ -182,8 +204,25 @@ View SettingsPanel(std::vector<View> fields, View actions) {
 
 namespace {
 
+std::optional<std::uint32_t> TokenLimit(std::string_view text) {
+  if (text.empty()) return 0;
+  std::uint32_t value = 0;
+  const auto end = text.data() + text.size();
+  const auto result = std::from_chars(text.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end || !value) return {};
+  return value;
+}
+
 [[huxerui::composable]]
-View ModelDialog(DialogContext dialog, ModelVersion input) {
+View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
+  const auto& models = account_data.models;
+  const bool adding = models.empty();
+  const ModelVersion input = adding ? ModelVersion{} : models.front();
+  std::string initial_names;
+  for (const auto& model : models) {
+    if (!initial_names.empty()) initial_names += ", ";
+    initial_names += model.endpoint.model;
+  }
   auto state = UseService<AgentAppState>();
   constexpr int custom_index = static_cast<int>(std::size(provider_presets)) - 1;
   int initial_provider = 0;
@@ -204,10 +243,12 @@ View ModelDialog(DialogContext dialog, ModelVersion input) {
   auto selected_dialect = UseState(ChatDialectIndex(input.endpoint.protocol == "chat-completions"
       ? input.endpoint.provider : provider_presets[initial_provider].provider));
   auto images = UseState(input.image_input);
-  auto effort = UseState(input.reasoning_effort);
-  std::size_t effort_index = 0;
-  for (std::size_t i = 0; i < std::size(reasoning_efforts); ++i)
-    if (reasoning_efforts[i].value == effort.Get()) effort_index = i;
+  const bool mixed = std::ranges::any_of(models, [&](const auto& m) {
+    return m.reasoning_effort != input.reasoning_effort;
+  });
+  auto effort = UseState(mixed ? std::string("@mixed") : input.reasoning_effort);
+  auto custom = UseState(TextEditingValue{});
+  auto catalog = UseState(EffortCatalog{input.endpoint.base_url.value_or(""), account_data.info.efforts});
 
   const auto& wire = wire_protocols[selected_protocol.Get()];
   const std::string protocol(wire.id);
@@ -215,10 +256,45 @@ View ModelDialog(DialogContext dialog, ModelVersion input) {
   if (protocol == "chat-completions") provider_tag = std::string(chat_dialects[selected_dialect.Get()].provider);
   const bool supports_images = protocol == "chat-completions" || protocol == "generate-content" ||
                                protocol == "interactions";
-  auto name = UseState(TextEditingValue::FromText(input.endpoint.model));
+  auto name = UseState(TextEditingValue::FromText(initial_names));
   auto url = UseState(TextEditingValue::FromText(input.endpoint.base_url.value_or(std::string(wire.default_url))));
   auto token = UseState(TextEditingValue{});
-
+  auto context = UseState(TextEditingValue::FromText(input.context_window ? std::to_string(input.context_window) : ""));
+  auto output = UseState(TextEditingValue::FromText(input.max_output_tokens ? std::to_string(input.max_output_tokens) : ""));
+  const auto window = TokenLimit(context->text);
+  const auto cap = TokenLimit(output->text);
+  const bool limits_valid = window && cap && (!*window || *cap < *window);
+  const auto base = ProviderBase(url->text);
+  const bool reuse = !input.credential_ref.empty() && input.endpoint.provider == provider_tag &&
+      input.endpoint.protocol == protocol && input.endpoint.base_url == base;
+  const auto& saved = account_data.info;
+  auto account = UseState(TextEditingValue::FromText(saved.name));
+  auto list_url = UseState(TextEditingValue::FromText(saved.models_url));
+  auto balance_url = UseState(TextEditingValue::FromText(saved.balance_url));
+  auto balance_field = UseState(TextEditingValue::FromText(saved.balance_field));
+  auto post = UseState(saved.post);
+  auto advanced = UseState(false);
+  ProviderInfo info{account->text, list_url->text, balance_url->text, balance_field->text, post.Get(), saved.id};
+  ProviderQuery query{base, protocol, info};
+  const bool urls_valid = !ProviderUrls(query).empty() && !ProviderUrls({base, protocol, info, true}).empty() &&
+                          (!post.Get() || !balance_url->text.empty());
+  const auto names = SplitModels(name->text);
+  if (catalog->base == base) {
+    for (const auto& id : names)
+      if (auto it = catalog->models.find(id); it != catalog->models.end()) info.efforts.emplace(*it);
+  }
+  const bool editing_custom = effort.Get() == "@custom";
+  const bool keep = effort.Get() == "@mixed";
+  const auto value = editing_custom ? custom->text : keep ? std::string{} : effort.Get();
+  auto choices = EffortChoices(info.efforts, names, mixed ? "" : input.reasoning_effort);
+  if (mixed) choices.push_back({"@mixed", UseString(app::strings::effort_mixed)});
+  choices.push_back({"@custom", UseString(app::strings::effort_custom)});
+  auto selected = std::ranges::find(choices, effort.Get(), &EffortChoice::value);
+  if (selected == choices.end()) {
+    choices.insert(choices.end() - 1, {effort.Get(), EffortText(effort.Get())});
+    selected = choices.end() - 2;
+  }
+  const auto effort_index = static_cast<std::size_t>(selected - choices.begin());
   View dialect_field;
   if (protocol == "chat-completions") {
     dialect_field = Column {
@@ -233,18 +309,30 @@ View ModelDialog(DialogContext dialog, ModelVersion input) {
   }
 
   auto saving = UseState(false);
+  const bool valid = !state->busy && (!editing_custom || ValidEffort(value)) && limits_valid && urls_valid && (reuse || !token->text.empty()) &&
+                     !names.empty();
   auto submit = [=](bool test) {
-    ModelVersion model{input.ref, {provider_tag, name->text, protocol, url->text}, "",
-                       supports_images && images.Get(), effort.Get()};
+    if (!valid) return;
+    std::vector<ModelVersion> batch;
+    for (const auto& id : names) {
+      auto found = std::ranges::find_if(models, [&](const auto& m) { return m.endpoint.model == id; });
+      ModelVersion model = found == models.end() ? ModelVersion{} : *found;
+      model.endpoint = {provider_tag, id, protocol, base};
+      model.credential_ref = input.credential_ref;
+      model.image_input = supports_images && images.Get();
+      if (!keep) model.reasoning_effort = value;
+      model.context_window = *window;
+      model.max_output_tokens = *cap;
+      batch.push_back(std::move(model));
+    }
     if (test) {
-      state->TestConnection(std::move(model), token->text);
+      state->TestConnection(std::move(batch.front()), token->text);
       return;
     }
     saving = true;
-    state->SaveModel(std::move(model), token->text);
+    state->SaveProvider({info, std::move(batch)}, token->text);
     token = TextEditingValue{};
   };
-  const bool valid = !state->busy && !token->text.empty() && !name->text.empty() && !url->text.empty();
   Lifecycle([state] { return [state] { state->CancelTest(); }; });
   Lifecycle([dialog, saving, busy = state->busy.Get(), notice = state->notice.Get(), failed = state->error->has_value()] {
     if (!saving.Get() || busy) return;
@@ -257,7 +345,7 @@ View ModelDialog(DialogContext dialog, ModelVersion input) {
   }, saving.Get(), state->busy.Get(), state->notice.Get(), state->error->has_value());
 
   return DialogFrame(DialogSize::Standard, {
-    DialogHeader(input.ref.id.value.empty() ? app::strings::add_model : app::strings::edit_model),
+    DialogHeader(adding ? app::strings::provider_new : app::strings::provider_edit),
     Column {
       Text(app::strings::model_provider, TextRole::Label)
           .With(Foreground(UseTheme().colors.on_surface_variant)),
@@ -292,19 +380,54 @@ View ModelDialog(DialogContext dialog, ModelVersion input) {
     TextField(url).Variant(TextFieldVariant::Outlined).Label(app::strings::base_url)
         .Placeholder(StringVariant(wire.default_url))
         .OnChanged([url](const TextEditingValue& value) { url = value; }).Key("model-url"),
-    TextField(name).Variant(TextFieldVariant::Outlined).Label(app::strings::model)
+    TextField(name).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_ids)
+        .Placeholder(app::strings::provider_models_hint)
         .OnChanged([name](const TextEditingValue& value) { name = value; }).Key("model-name"),
     Column {
-      Text("Reasoning effort", TextRole::Label)
+      Text(app::strings::effort_title, TextRole::Label)
           .With(Foreground(UseTheme().colors.on_surface_variant)),
-      Select(reasoning_efforts, effort_index, [](const EffortChoice& item) {
-        return Text(item.label).Key(std::string("effort-") + (item.value.empty() ? "default" : item.value));
-      }).OnChanged([effort](std::size_t index) {
-        effort = reasoning_efforts[index].value;
+      Select(choices, effort_index, [](const EffortChoice& item) {
+        return Text(item.label).Key(item.value.empty() ? "effort/@default" : "effort-" + item.value);
+      }).OnChanged([effort, choices](std::size_t index) {
+        effort = choices.at(index).value;
       }).Key("model-reasoning-effort"),
+      editing_custom ? TextField(custom).Variant(TextFieldVariant::Outlined).Label(app::strings::effort_edit)
+          .Placeholder("xhigh").OnChanged([custom](const TextEditingValue& text) { custom = text; })
+          .Key("provider-custom-effort") : View{},
+      editing_custom && !ValidEffort(value) ? Text(app::strings::effort_hint, TextRole::Label)
+          .With(Foreground(UseTheme().colors.on_surface_variant)) : View{},
     }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
-    TextField(token).Variant(TextFieldVariant::Outlined).Label(app::strings::api_key).Secure()
-        .OnChanged([token](const TextEditingValue& value) { token = value; }).Key("model-secret"),
+    ProviderSecret(token, reuse ? input.credential_ref : "", base, "model-secret"),
+    input.credential_ref.empty() ? View{} :
+        Text(app::strings::provider_shared, TextRole::Label).With(Foreground(UseTheme().colors.on_surface_variant)),
+    ProviderLookup(query, reuse ? input.credential_ref : "", token, name, catalog),
+    TextField(account).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_name)
+        .OnChanged([account](const TextEditingValue& value) { account = value; }).Key("provider-account"),
+    SecondaryButton(app::strings::provider_api, [advanced] { advanced = !advanced.Get(); }, true, "provider-api"),
+    advanced.Get() ? Column {
+      TextField(list_url).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_models_url)
+          .Placeholder(app::strings::provider_auto)
+          .OnChanged([list_url](const TextEditingValue& value) { list_url = value; }).Key("provider-models-url"),
+      TextField(balance_url).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_balance_url)
+          .Placeholder(app::strings::provider_auto)
+          .OnChanged([balance_url](const TextEditingValue& value) { balance_url = value; }).Key("provider-balance-url"),
+      SettingRow(app::strings::provider_post, Switch(post.Get()).OnChanged([post](bool on) { post = on; })
+          .Key("provider-balance-post")),
+      TextField(balance_field).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_balance_field)
+          .OnChanged([balance_field](const TextEditingValue& value) { balance_field = value; }).Key("provider-balance-field"),
+      Text(app::strings::provider_origin, TextRole::Label).With(Foreground(UseTheme().colors.on_surface_variant)),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch)) : View{},
+    urls_valid ? View{} : Text(app::strings::provider_invalid, TextRole::Label).With(Foreground(UseTheme().colors.error)),
+    Row {
+      TextField(context).Variant(TextFieldVariant::Outlined).Label(app::strings::model_context_window)
+          .OnChanged([context](const TextEditingValue& value) { context = value; })
+          .With(Grow()).Key("model-context-window"),
+      TextField(output).Variant(TextFieldVariant::Outlined).Label(app::strings::model_output_tokens)
+          .OnChanged([output](const TextEditingValue& value) { output = value; })
+          .With(Grow()).Key("model-max-output"),
+    }.With(Spacing(8.0F)),
+    Text(limits_valid ? app::strings::model_limits_hint : app::strings::model_limits_error, TextRole::Label)
+        .With(Foreground(limits_valid ? UseTheme().colors.on_surface_variant : UseTheme().colors.error)),
     supports_images ? SectionCard({
       SettingRow(app::strings::image_capability, Switch(images.Get()).OnChanged([images](bool on) {
         images = on;
@@ -321,51 +444,6 @@ View ModelDialog(DialogContext dialog, ModelVersion input) {
   }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 
-[[huxerui::composable]]
-View ModelRow(ModelVersion model) {
-  auto state = UseService<AgentAppState>();
-  auto dialogs = UseDialog();
-  auto menu = UseMenu();
-  auto anchor = UseViewHandle();
-  auto id = model.ref.id;
-  auto label = model.ref.id.value == "ariamist.echo" ? UseString(app::strings::local_echo) : state->Describe(model.ref);
-  const bool disabled = state->Disabled(id);
-  const bool active = state->Preference("default_model") == id.value;
-  const auto& theme = UseTheme();
-  return Row {
-    Row {
-      Text(disabled ? StringVariant::Format(app::strings::disabled_model, label) : StringVariant(label), TextRole::Label)
-          .LineLimit(1).Overflow(TextOverflow::Ellipsis)
-          .With(Grow(), Foreground(theme.colors.on_surface)),
-      model.reasoning_effort.empty() ? View{} : Badge(EffortText(model.reasoning_effort), BadgeTone::Neutral),
-      active ? Badge(app::strings::default_model, BadgeTone::Accent) : View{},
-    }.With(Grow(), Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center),
-           Padding(EdgeInsets::Symmetric(0.0F, 6.0F)), Enabled{!disabled && !state->busy})
-        .OnClick([state, id] { state->SelectModel(id, false); }),
-    id.value.starts_with("user-") ? Row {
-      Icon(app::images::ic_more, 13.0F, theme.colors.on_surface_variant),
-    }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
-           Frame{.width = 24.0F, .height = 24.0F}, CornerRadius(12.0F), CircleHover(theme))
-        .OnClick([=] {
-          std::vector<MenuEntry> items;
-          if (!disabled) items.emplace_back(MenuItem(app::strings::edit, [state, dialogs, model] {
-            state->notice = ModelNotice::None;
-            state->error = std::nullopt;
-            dialogs.Show([model](DialogContext context) { return ModelDialog(context, model); });
-          }));
-          items.emplace_back(MenuItem(disabled ? app::strings::enable : app::strings::disable, [state, id, disabled] {
-            state->SetModelEnabled(id, disabled);
-          }));
-          if (disabled) items.emplace_back(MenuItem(app::strings::delete_action, [dialogs, state, label, id] {
-            dialogs.Show(app::strings::delete_model, StringVariant::Format(app::strings::delete_model_reason, label), app::strings::delete_action,
-                         app::strings::cancel, [state, id] { state->DeleteModel(id); });
-          }));
-          menu.Show(anchor, std::move(items));
-        }).Key("model-actions-" + id.value) : View{},
-  }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
-         SurfaceHover(theme, theme.shapes.small));
-}
-
 } // namespace
 
 [[huxerui::composable]]
@@ -378,8 +456,6 @@ View CredentialPrompt(bool rejected) {
                                       state->Describe(model->ref))).OnClick([=] {
     dialog.Show([state, model, rejected](DialogContext context) {
       auto key = UseState(TextEditingValue{});
-      // Retire the input client only after HuxerUI finishes dispatching Enter.
-      auto tasks = UseTaskScope();
       auto apply = [=] {
         if (state->UseTemporaryKey(model->ref, key->text)) {
           key = TextEditingValue{};
@@ -390,9 +466,7 @@ View CredentialPrompt(bool rejected) {
         DialogHeader(state->Describe(model->ref), model->endpoint.base_url.value_or("")),
         StatusBanner(rejected ? BannerTone::Error : BannerTone::Warning,
                      rejected ? app::strings::rejected_key : app::strings::temporary_key),
-        TextField(key).Variant(TextFieldVariant::Outlined).Label(app::strings::api_key).Secure()
-            .OnChanged([key](const TextEditingValue& value) { key = value; })
-            .OnSubmitted([tasks, apply] { tasks.Post(apply); }).Key("restore-secret"),
+        ProviderSecret(key, {}, {}, "restore-secret", apply),
       }, Row {
         Spacer(),
         SecondaryButton(app::strings::cancel, [context] { context.Dismiss(); }),
@@ -447,6 +521,10 @@ View ChoiceText(const ChoiceItem& item) {
 View GeneralSection(bool show_header = true) {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
+  const auto notifications = UseApplication().LocalNotifications();
+  const auto tasks = UseTaskScope();
+  auto requesting = UseState(false);
+  auto denied = UseState(false);
   const auto theme_pref = state->Preference("theme");
   const auto appearance = state->Preference("appearance");
   const auto language = state->Preference("language");
@@ -505,6 +583,27 @@ View GeneralSection(bool show_header = true) {
                 state->SetPreference("send_mode", idx == 1 ? "queue" : "steer");
               }).With(Frame{.width = 176.0F}).Key("setting-send-mode"),
           app::strings::settings_send_mode_desc),
+      SettingRow(app::strings::settings_notifications,
+          Switch(state->Preference("task_notifications") == "on").OnChanged([=](bool on) {
+            denied = false;
+            if (!on) {
+              state->SetPreference("task_notifications", "off");
+              return;
+            }
+            requesting = true;
+            tasks.Launch([=]() -> Task<void> {
+              bool allowed = false;
+              try {
+                allowed = co_await EnableTaskNotifications(notifications);
+              } catch (const std::exception&) {
+                allowed = false;
+              }
+              requesting = false;
+              denied = !allowed;
+              if (allowed) state->SetPreference("task_notifications", "on");
+            });
+          }).With(Enabled{!requesting.Get() && !state->busy}).Key("setting-notifications"),
+          denied.Get() ? app::strings::settings_notifications_error : app::strings::settings_notifications_desc),
     }));
   items.push_back(SectionTitle(app::strings::settings_layout_section).With(Padding(EdgeInsets{.top = 12.0F})));
   items.push_back(SettingsList({
@@ -562,7 +661,65 @@ View ModelsSection(bool show_header = true) {
   auto dialogs = UseDialog();
   auto echo = UseString(app::strings::local_echo);
   std::vector<View> rows;
-  for (const auto& model : state->Models(true)) rows.push_back(ModelRow(model).Key(model.ref.id.value));
+  const auto available = state->Models();
+  const auto current = state->Preference("default_model");
+  std::size_t selected = 0;
+  for (std::size_t i = 0; i < available.size(); ++i)
+    if (available[i].ref.id.value == current) selected = i;
+  if (!available.empty()) {
+    rows.push_back(SettingRow(app::strings::default_model,
+        Select(available, selected, [state, echo](const ModelVersion& model) {
+          return Text(model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref))
+              .LineLimit(1).Overflow(TextOverflow::MiddleEllipsis).Key("default/" + model.ref.id.value);
+        }).OnChanged([state, available](std::size_t index) {
+          state->SelectModel(available.at(index).ref.id, false);
+        }).Key("provider-default")));
+  }
+  for (const auto& provider : state->Providers()) {
+    const auto& models = provider.models;
+    const auto& first = models.front();
+    const auto& credential = first.credential_ref;
+    const auto& info = provider.info;
+    const auto base = first.endpoint.base_url.value_or("");
+    const auto label = ProviderLabel(info, base);
+    const auto& theme = UseTheme();
+    auto edit = [dialogs, state, provider] {
+      state->notice = ModelNotice::None;
+      state->error = std::nullopt;
+      dialogs.Show([provider](DialogContext context) { return ProviderDialog(context, provider); });
+    };
+    auto remove = [dialogs, state, id = info.id, label] {
+      dialogs.Show(app::strings::delete_provider, StringVariant::Format(app::strings::delete_provider_reason, label),
+                   app::strings::delete_action, app::strings::cancel, [state, id] {
+        state->DeleteProvider(id);
+      });
+    };
+    std::string ids;
+    for (const auto& model : models) {
+      if (!ids.empty()) ids += ", ";
+      ids += model.endpoint.model;
+    }
+    rows.push_back(Column {
+      Row {
+        Text(label, TextRole::Title).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+        Badge(std::to_string(models.size()), BadgeTone::Neutral),
+        ActionIcon(app::images::ic_settings, app::strings::provider_edit, edit, false,
+                   !state->busy && !state->Disabled(first.ref.id), "provider-edit", 30.0F),
+        ActionIcon(app::images::ic_trash, app::strings::delete_provider, remove, false, !state->busy, "provider-delete", 30.0F),
+      }.With(CrossAlign(CrossAxisAlignment::Center), Spacing(6.0F)),
+      label == base ? View{} : Text(base, TextRole::Label).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis)
+          .With(Foreground(theme.colors.on_surface_variant)),
+      Text(ids, TextRole::Label).LineLimit(2).Overflow(TextOverflow::Ellipsis),
+      // Old single-model accounts can be disabled in profiles created before provider settings.
+      models.size() == 1 && state->Disabled(first.ref.id) ?
+          SecondaryButton(app::strings::enable, [state, model = first.ref.id] {
+            state->SetModelEnabled(model, true);
+          }, !state->busy, "provider-enable") : View{},
+      BalanceButton({base, first.endpoint.protocol, info, true}, credential)
+          .Key("balance/" + credential + "/" + info.balance_url + "/" + info.balance_field + (info.post ? "/POST" : "/GET")),
+    }.With(Spacing(5.0F), Padding(EdgeInsets{.top = 12.0F}), CrossAlign(CrossAxisAlignment::Stretch))
+        .Key("provider-group/" + info.id));
+  }
   if (rows.empty()) {
     rows.push_back(Text(state->next->model && state->next->model->id.value == "ariamist.echo" ?
         echo : state->model_label.Get(), TextRole::Label));
@@ -572,7 +729,7 @@ View ModelsSection(bool show_header = true) {
         [dialogs] { dialogs.Show(PresetsDialog); }, true, "settings-presets"));
   }
   return Column {
-    show_header ? DialogHeader(app::strings::default_model) : View{},
+    show_header ? DialogHeader(app::strings::settings_models) : View{},
     state->error->has_value() ? StatusBanner(BannerTone::Error, HostError(state->error->value())) : View{},
     SettingsList(std::move(rows)),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
@@ -819,10 +976,10 @@ View SettingsPage() {
   select.trigger_shadow.reset();
   select.corner_radii = CornerRadii{8.0F};
   select.minimum_height = 36.0F;
-  auto edit = [dialogs, state](ModelVersion model) {
+  auto edit = [dialogs, state] {
     state->notice = ModelNotice::None;
     state->error = std::nullopt;
-    dialogs.Show([model](DialogContext context) { return ModelDialog(context, model); });
+    dialogs.Show([](DialogContext context) { return ProviderDialog(context, {}); });
   };
   View compact_nav;
   if (compact) {
@@ -862,7 +1019,7 @@ View SettingsPage() {
           .Overflow(TextOverflow::Ellipsis)
           .With(Grow(), Foreground(theme.colors.on_surface)),
       section == kModels && !state->Models().empty()
-          ? SecondaryButton(app::strings::add_model, [edit] { edit({}); }, true, "add-model")
+          ? SecondaryButton(app::strings::provider_new, edit, true, "add-model")
           : View{},
     }.With(
         Frame{.height = kHeaderHeight},
@@ -893,10 +1050,10 @@ View SettingsPage() {
 View SettingsDialog(DialogContext dialog) {
   auto state = UseService<AgentAppState>();
   auto dialogs = UseDialog();
-  auto edit = [dialogs, state](ModelVersion model) {
+  auto edit = [dialogs, state] {
     state->notice = ModelNotice::None;
     state->error = std::nullopt;
-    dialogs.Show([model](DialogContext context) { return ModelDialog(context, model); });
+    dialogs.Show([](DialogContext context) { return ProviderDialog(context, {}); });
   };
   return DialogFrame(DialogSize::Wide, {
     GeneralSection(),
@@ -904,19 +1061,114 @@ View SettingsDialog(DialogContext dialog) {
     McpSection(),
     AboutSection(),
   }, Row {
-    state->Models().empty() ? View{} : SecondaryButton(app::strings::add_model, [edit] { edit({}); }),
+    state->Models().empty() ? View{} : SecondaryButton(app::strings::provider_new, edit),
     Spacer(),
     Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }),
   }.With(CrossAlign(CrossAxisAlignment::Center)));
 }
+
+namespace {
+
+[[huxerui::composable]]
+View CustomEffort(DialogContext dialog, ModelVersion model) {
+  auto state = UseService<AgentAppState>();
+  auto field = UseState(TextEditingValue::FromText(model.reasoning_effort));
+  auto apply = [state, model, dialog, field] {
+    if (state->busy || !ValidEffort(field->text)) return;
+    state->SetReasoningEffort(model, field->text);
+    dialog.Dismiss();
+  };
+  return DialogFrame(DialogSize::Compact, {
+    DialogHeader(app::strings::effort_edit, model.endpoint.model),
+    TextField(field).Variant(TextFieldVariant::Outlined).Placeholder("xhigh")
+        .OnChanged([field](const TextEditingValue& value) { field = value; })
+        .OnSubmitted(apply).Key("custom-effort"),
+    Text(app::strings::effort_hint, TextRole::Label).With(Foreground(UseTheme().colors.on_surface_variant)),
+  }, Row {
+    Spacer(),
+    SecondaryButton(app::strings::cancel, [dialog] { dialog.Dismiss(); }),
+    Button(app::strings::save).OnClick(apply).With(Enabled{!state->busy && ValidEffort(field->text)})
+        .Key("apply-effort"),
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+}
+
+[[huxerui::composable]]
+View EffortPicker(ModelVersion model) {
+  auto state = UseService<AgentAppState>();
+  auto anchor = UseViewHandle();
+  auto menu = UseMenu();
+  auto dialogs = UseDialog();
+  const auto label = model.reasoning_effort.empty() ? UseString(app::strings::effort_title)
+                                                   : EffortText(model.reasoning_effort);
+  return CompactPillButton(label, [=] {
+    auto info = ProviderInfo::Decode(state->Preference("provider/" + model.credential_ref));
+    auto choices = EffortChoices(info.efforts, {model.endpoint.model}, model.reasoning_effort);
+    std::vector<MenuEntry> entries;
+    for (const auto& choice : choices) {
+      entries.emplace_back(MenuItem(choice.label, [state, model, effort = choice.value] {
+        state->SetReasoningEffort(model, effort);
+      }).Checked(model.reasoning_effort == choice.value));
+    }
+    entries.emplace_back(MenuSection{});
+    entries.emplace_back(MenuItem(app::strings::effort_custom, [dialogs, model] {
+      dialogs.Show([model](DialogContext dialog) { return CustomEffort(dialog, model); });
+    }));
+    menu.Show(anchor, std::move(entries), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
+  }, app::images::ic_chevron_down, false, !state->busy, "effort-picker").With(anchor);
+}
+
+std::vector<MenuEntry> ModelMenu(const std::shared_ptr<AgentAppState>& state, const std::string& echo) {
+  const bool grouped = state->Preference("model_layout") != "flat";
+  std::vector<MenuEntry> entries;
+  entries.emplace_back(MenuItem(grouped ? app::strings::models_flat : app::strings::models_group, [state, grouped] {
+    state->SetPreference("model_layout", grouped ? "flat" : "grouped");
+  }));
+  entries.emplace_back(MenuSection{});
+  auto item = [state](const ModelVersion& model, const std::string& label) {
+    return MenuItem(label, [state, id = model.ref.id] { state->SelectModel(id, true); })
+        .Checked(state->next->model == model.ref);
+  };
+  auto providers = state->Providers();
+  std::map<std::string, int> counts;
+  std::map<std::string, int> model_counts;
+  for (const auto& provider : providers) {
+    ++counts[ProviderLabel(provider.info, provider.models.front().endpoint.base_url.value_or(""))];
+    for (const auto& model : provider.models) ++model_counts[model.endpoint.model];
+  }
+  std::vector<std::pair<std::string, MenuEntry>> flat;
+  for (auto& provider : providers) {
+    std::string label = ProviderLabel(provider.info, provider.models.front().endpoint.base_url.value_or(""));
+    if (counts[label] > 1) {
+      const auto& id = provider.info.id;
+      label += " · " + id.substr(id.size() > 6 ? id.size() - 6 : 0);
+    }
+    std::vector<MenuEntry> children;
+    std::ranges::sort(provider.models, {}, [](const auto& m) { return m.endpoint.model; });
+    for (const auto& model : provider.models) {
+      if (state->Disabled(model.ref.id)) continue;
+      const auto& name = model.endpoint.model;
+      if (grouped) children.emplace_back(item(model, name));
+      else flat.emplace_back(name, item(model, model_counts[name] > 1 ? name + " · " + label : name));
+    }
+    if (!children.empty()) entries.emplace_back(MenuItem(label, std::move(children)));
+  }
+  std::ranges::stable_sort(flat, {}, &std::pair<std::string, MenuEntry>::first);
+  for (auto& row : flat) entries.push_back(std::move(row.second));
+  for (const auto& model : state->Models()) {
+    if (!model.ref.id.value.starts_with("user-") || model.credential_ref.empty())
+      entries.emplace_back(item(model, model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref)));
+  }
+  return entries;
+}
+
+} // namespace
 
 [[huxerui::composable]]
 View ModelPicker(std::optional<kit::RunStartBinding>) {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto anchor = UseViewHandle();
-  auto popup = UsePopup();
-  auto open = UseState(false);
+  auto menu = UseMenu();
   const auto echo = UseString(app::strings::local_echo);
   const auto next = state->MissingSelection() ? UseString(app::strings::choose_model)
                     : state->next->model && state->next->model->id.value == "ariamist.echo" ? echo : state->model_label.Get();
@@ -936,46 +1188,11 @@ View ModelPicker(std::optional<kit::RunStartBinding>) {
       Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
     }.With(anchor, Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.min_height = 26.0F},
-           Background(open.Get() ? theme.colors.surface_container_low : Color::Transparent()),
-           CornerRadius(13.0F),
-           SurfaceHover(theme, 13.0F))
-        .OnClick([state, anchor, popup, open, echo, selected_model] {
-          std::vector<CheckPopupEntry> entries;
-          if (selected_model) {
-            entries.push_back({.kind = CheckPopupEntry::Kind::Header, .label = "Reasoning effort"});
-            for (const auto& choice : reasoning_efforts) {
-              entries.push_back({
-                  .label = choice.label,
-                  .checked = selected_model->reasoning_effort == choice.value,
-                  .on_click = [state, model = *selected_model, effort = choice.value] {
-                    state->SetReasoningEffort(std::move(model), effort);
-                  },
-                  .key = "effort-row-" + (choice.value.empty() ? std::string("default") : choice.value),
-              });
-            }
-            entries.push_back({.kind = CheckPopupEntry::Kind::Section});
-          }
-          entries.push_back({
-              .label = app::strings::use_default,
-              .checked = false,
-              .on_click = [state] { state->SelectModel({}, true); },
-              .key = "model-row-default",
-          });
-          for (const auto& model : state->Models()) {
-            entries.push_back({
-                .label = model.ref.id.value == "ariamist.echo" ? StringVariant(echo) : StringVariant(state->Describe(model.ref)),
-                .checked = state->next->model == model.ref,
-                .on_click = [state, id = model.ref.id] { state->SelectModel(id, true); },
-                .key = "model-row-" + model.ref.id.value,
-            });
-          }
-          open = true;
-          ShowCheckPopup(popup, anchor, std::move(entries),
-              {.placement = {AnchorSide::Above, AnchorAlignment::Start}, .gap = 6.0F},
-              [open] { open = false; });
+           CornerRadius(13.0F), SurfaceHover(theme, 13.0F), Enabled{!state->busy})
+        .OnClick([state, anchor, menu, echo] {
+          menu.Show(anchor, ModelMenu(state, echo), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
         }).Key("model-picker"),
-    selected_model && !selected_model->reasoning_effort.empty()
-        ? Badge(EffortText(selected_model->reasoning_effort)) : View{},
+    selected_model ? EffortPicker(*selected_model) : View{},
     !draft.skills->empty() ? Badge("skills/" + draft.skills->front().id.value, BadgeTone::Accent) : View{},
   }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center));
 }

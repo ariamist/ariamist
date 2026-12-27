@@ -1,0 +1,130 @@
+--- a/platform/linux/linux_adapter.cpp
++++ b/platform/linux/linux_adapter.cpp
+@@ -4,4 +4,7 @@
+ #include <gtk/gtk.h>
+ #include <pango/pangocairo.h>
++#ifdef GDK_WINDOWING_WAYLAND
++#include <gdk/wayland/gdkwayland.h>
++#endif
+ #ifdef GDK_WINDOWING_X11
+ #include <gdk/x11/gdkx.h>
+@@ -1533,5 +1536,16 @@
+
+   std::shared_ptr<FilePickerTransport> CreateFilePickerTransport() override {
+-    return CreateLinuxFilePickerTransport([this] { return X11WindowId(); });
++    return CreateLinuxFilePickerTransport([this] { return X11WindowId(); }, std::nullopt, [this] {
++#ifdef GDK_WINDOWING_WAYLAND
++      if (window_) {
++        auto* surface = gtk_native_get_surface(GTK_NATIVE(window_));
++        if (surface && GDK_IS_WAYLAND_TOPLEVEL(surface)) {
++          auto* handle = static_cast<const char*>(g_object_get_data(G_OBJECT(surface), "ariamist-portal-parent"));
++          if (handle) return std::string("wayland:") + handle;
++        }
++      }
++#endif
++      return std::string{};
++    });
+   }
+
+@@ -2201,5 +2215,33 @@
+   }
+
+-  static void WindowMapped(GtkWidget*, gpointer data) {
++#ifdef GDK_WINDOWING_WAYLAND
++  static void ReleasePortalParent(GdkToplevel* toplevel, const char* handle) {
++#if GTK_CHECK_VERSION(4, 12, 0)
++    gdk_wayland_toplevel_drop_exported_handle(toplevel, handle);
++#else
++    gdk_wayland_toplevel_unexport_handle(toplevel);
++#endif
++  }
++
++  // Export on map so the asynchronous compositor reply is ready before the first click.
++  // The callback owns no pointer to the C++ window and only publishes a live surface.
++  static void PortalParentReady(GdkToplevel* top, const char* handle, gpointer) {
++    if (!handle || !*handle) return;
++    auto* native = gtk_native_get_for_surface(GDK_SURFACE(top));
++    if (!native || !gtk_widget_get_mapped(GTK_WIDGET(native)) ||
++        g_object_get_data(G_OBJECT(top), "ariamist-portal-parent")) {
++      ReleasePortalParent(top, handle);
++      return;
++    }
++    g_object_set_data_full(G_OBJECT(top), "ariamist-portal-parent", g_strdup(handle), g_free);
++  }
++#endif
++
++  static void WindowMapped(GtkWidget* widget, gpointer data) {
++#ifdef GDK_WINDOWING_WAYLAND
++    auto* surface = gtk_native_get_surface(GTK_NATIVE(widget));
++    if (surface && GDK_IS_WAYLAND_TOPLEVEL(surface))
++      gdk_wayland_toplevel_export_handle(GDK_TOPLEVEL(surface), PortalParentReady, nullptr, nullptr);
++#endif
+     auto& self = *static_cast<LinuxUiWindow*>(data);
+     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+@@ -2214,5 +2256,15 @@
+   }
+
+-  static void WindowUnmapped(GtkWidget*, gpointer data) {
++  static void WindowUnmapped(GtkWidget* widget, gpointer data) {
++#ifdef GDK_WINDOWING_WAYLAND
++    auto* surface = gtk_native_get_surface(GTK_NATIVE(widget));
++    if (surface && GDK_IS_WAYLAND_TOPLEVEL(surface)) {
++      auto* handle = static_cast<char*>(g_object_steal_data(G_OBJECT(surface), "ariamist-portal-parent"));
++      if (handle) {
++        ReleasePortalParent(GDK_TOPLEVEL(surface), handle);
++        g_free(handle);
++      }
++    }
++#endif
+     auto& self = *static_cast<LinuxUiWindow*>(data);
+     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+--- a/platform/linux/linux_file_picker_internal.h
++++ b/platform/linux/linux_file_picker_internal.h
+@@ -18,5 +18,6 @@
+
+ std::shared_ptr<FilePickerTransport> CreateLinuxFilePickerTransport(
+-    std::function<unsigned long()> window_provider, std::optional<std::string> bus_address = std::nullopt
++    std::function<unsigned long()> window_provider, std::optional<std::string> bus_address = std::nullopt,
++    std::function<std::string()> wayland_parent = {}
+ );
+
+--- a/platform/linux/linux_file_picker.cpp
++++ b/platform/linux/linux_file_picker.cpp
+@@ -990,5 +990,5 @@
+ class LinuxFilePickerTransport final : public FilePickerTransport {
+ public:
+-  LinuxFilePickerTransport(std::shared_ptr<PortalConnection> portal, std::function<unsigned long()> window_provider)
++  LinuxFilePickerTransport(std::shared_ptr<PortalConnection> portal, std::function<std::string()> window_provider)
+       : portal_(std::move(portal)), window_provider_(std::move(window_provider)) {}
+   ~LinuxFilePickerTransport() override {
+@@ -1056,5 +1056,5 @@
+     }
+     try {
+-      return LinuxPortalParentWindow(window_provider_());
++      return window_provider_();
+     } catch (...) {
+       return {};
+@@ -1063,5 +1063,5 @@
+
+   std::shared_ptr<PortalConnection> portal_;
+-  std::function<unsigned long()> window_provider_;
++  std::function<std::string()> window_provider_;
+ };
+
+@@ -1095,9 +1095,14 @@
+
+ std::shared_ptr<FilePickerTransport>
+-CreateLinuxFilePickerTransport(std::function<unsigned long()> window_provider, std::optional<std::string> bus_address) {
++CreateLinuxFilePickerTransport(std::function<unsigned long()> window_provider, std::optional<std::string> bus_address,
++                               std::function<std::string()> wayland_parent) {
+   std::shared_ptr<PortalConnection> portal = PortalConnection::Create(std::move(bus_address));
+   if (!portal) {
+     return {};
+   }
+-  return std::make_shared<LinuxFilePickerTransport>(std::move(portal), std::move(window_provider));
++  return std::make_shared<LinuxFilePickerTransport>(std::move(portal),
++      [x11 = std::move(window_provider), wayland = std::move(wayland_parent)] {
++        auto parent = wayland ? wayland() : std::string{};
++        return parent.empty() && x11 ? LinuxPortalParentWindow(x11()) : parent;
++      });
+ }

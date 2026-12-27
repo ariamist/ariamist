@@ -25,6 +25,17 @@ kit::Async<void> AgentAppState::ObserveDirectoryAsync() {
       self->error = page.Error();
       return;
     }
+    // Directory snapshots also arrive on startup, navigation and metadata edits.
+    // Only a root run observed in progress may produce a completion.
+    for (const auto& row : page.Value()->sessions) {
+      if (row.active_run) {
+        self->running_sessions_.insert(row.id);
+      } else if (self->running_sessions_.erase(row.id) && row.run_state == kit::RunState::Succeeded &&
+                 !row.queued_inputs && self->phase.Get() == Phase::Ready && self->on_task_completed &&
+                 self->Preference("task_notifications") == "on") {
+        self->on_task_completed();
+      }
+    }
     if (self->directory_limit_ > 50 || self->refreshing_) {
       self->RefreshDirectory();
     } else {

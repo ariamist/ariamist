@@ -16,6 +16,27 @@ std::string ShortName(const std::string& id) {
   return id;
 }
 
+#if ARIAMIST_DESKTOP
+std::string ShellHint(std::string_view executable) {
+  auto base = std::string(executable.substr(executable.find_last_of("/\\") + 1));
+#ifdef _WIN32
+  for (char& c : base) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+  if (base == "powershell.exe" || base == "pwsh.exe")
+    return base + " (PowerShell -Command). Use single quotes for literals and double quotes for interpolation. "
+                  "Bash heredocs are unavailable.";
+  if (base == "bash.exe") return "bash.exe -c (Bash syntax).";
+  if (base == "wsl.exe") return "WSL sh -c (POSIX syntax).";
+  return "cmd.exe /d /s /c (Command Prompt syntax). Use double quotes for paths with spaces.";
+#else
+  if (base.empty()) return "/bin/sh -c (POSIX syntax).";
+  // Do not copy a user-controlled executable path into the system prompt.
+  for (const auto name : {"sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "nu"})
+    if (base == name) return base + " -c. Use " + base + " quoting rules.";
+  return "user-selected shell with -c.";
+#endif
+}
+#endif
+
 class ToolNameStream final : public kit::ModelTurnStream {
 public:
   explicit ToolNameStream(std::unique_ptr<kit::ModelTurnStream> stream) : stream_(std::move(stream)) {}
@@ -108,7 +129,7 @@ WorkspaceAccess::Targets WorkspaceAccess::ParseTargets(const SessionId& session,
       if (explicit_path && slash != std::string::npos) continue;
       for (const auto& [label, id] : grant.roots) if (id.value == alias) name = label;
     }
-    if (!name.empty() && ValidPath(token)) paths.emplace(name, token);
+    if (!name.empty() && ValidPath(token, explicit_path)) paths.emplace(name, token);
     if (paths.size() > 32) break;
   }
   return paths;
@@ -140,7 +161,7 @@ huxerui::Task<WorkspaceAccess::RuleSet> WorkspaceAccess::Rules(SessionId session
   for (const auto& [alias, target] : targets) {
     if (!result.valid) break;
     auto grant = Resolve(session, alias);
-    if (!grant || grant->model != model || !backend_.snapshot || !backend_.absent || !ValidPath(target)) {
+    if (!grant || grant->model != model || !backend_.snapshot || !backend_.absent || !ValidPath(target, true)) {
       result.valid = false;
       break;
     }
@@ -201,6 +222,22 @@ huxerui::Task<bool> WorkspaceAccess::Inject(kit::ModelTurnRequest& request) {
   if (HasGrant(session) && grants_.at(session).model == request.provider && Supports(request.provider)) {
     const auto& grant = grants_.at(session);
     if (!paths.empty()) reading_.try_emplace(request.run, grant.nonce);
+#if ARIAMIST_DESKTOP
+#ifdef _WIN32
+    request.instructions += "\nWorkspace OS: Windows.";
+#elif defined(__APPLE__)
+    request.instructions += "\nWorkspace OS: macOS.";
+#else
+    request.instructions += "\nWorkspace OS: Linux.";
+#endif
+    for (auto& spec : request.tools) {
+      if (spec.tool.catalog || spec.tool.id.value != "shell") continue;
+      const auto hint = ShellHint(shell_);
+      spec.description += " Interpreter: " + hint;
+      request.instructions += "\nShell: " + hint + " Write file contents with create or edit. "
+          "Do not use shell redirects, echo or heredocs for file writes or to work around a denied tool.";
+    }
+#endif
     request.instructions += "\nUse the folder parameter for local tools. Authorized aliases:";
     for (const auto& [alias, _] : grant.roots) request.instructions += " " + alias;
   }
@@ -214,7 +251,7 @@ huxerui::Task<bool> WorkspaceAccess::Inject(kit::ModelTurnRequest& request) {
 
 huxerui::Task<bool> WorkspaceAccess::CheckRules(SessionId session, Run run, Grant grant, std::string call, std::string path,
                                               bool execute, bool review) {
-  if (!Permitted(session, run, grant.nonce) || !ValidPath(path)) co_return false;
+  if (!Permitted(session, run, grant.nonce) || !ValidPath(path, true)) co_return false;
   Targets paths;
   paths.emplace(grant.Alias(), path);
   if (!review) turns_[run].pending.insert(paths.begin(), paths.end());

@@ -1018,6 +1018,7 @@ View SideChatPanel() {
   const auto& theme = UseTheme();
   auto epoch = UseState(0);
   auto chat = UseState(std::shared_ptr<kit::Conversation>{});
+  auto side_options = UseState(kit::UserRunOptions{});
   auto failed = UseState(false);
   auto draft = UseState(TextEditingValue{});
   const auto model_key = state->next->model ? state->next->model->id.value : std::string{};
@@ -1053,6 +1054,11 @@ View SideChatPanel() {
     }.With(Padding(12.0F), Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch));
   } else if (auto current = chat.Get()) {
     kit::AgentChatOptions options{.composer = {.draft = draft}};
+    options.composer.run_controls = kit::AgentChatRunControls{
+        .next = side_options,
+        .describe = [state](const kit::RunStartBinding& binding) { return state->Describe(binding.model); },
+    };
+    EnableQueueReordering(*options.composer.run_controls, current);
     options.selection = kit::AgentChatTextSelection::Binding{std::shared_ptr<const kit::AgentChatTextSelection>{}};
     body = Column {
       ProvideEnvironment(

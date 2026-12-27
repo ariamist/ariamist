@@ -1,6 +1,9 @@
 package org.ariamist.app;
 
 import android.app.Application;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.os.Build;
 import android.content.Context;
 import android.util.Log;
 
@@ -10,6 +13,18 @@ import java.io.FileReader;
 import java.io.IOException;
 
 public final class MainApplication extends Application {
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) {
+                manager.createNotificationChannel(new NotificationChannel(
+                        "ariamist_tasks", getString(R.string.task_channel), NotificationManager.IMPORTANCE_DEFAULT));
+            }
+        }
+    }
+
     @Override
     protected void attachBaseContext(Context base) {
         super.attachBaseContext(base);

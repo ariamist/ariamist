@@ -91,15 +91,23 @@ function(ariamist_adapt_agentkit)
         ariamist_patch(AgentKit "${root}" agentkit-gcc14-headers.patch)
     endif ()
     foreach (name IN ITEMS agentkit-huxer-design.patch agentkit-retry.patch agentkit-optional-catalog.patch
-                           agentkit-side-attachments.patch agentkit-reasoning-effort.patch
+                           agentkit-side-attachments.patch agentkit-custom-effort.patch
                            agentkit-composer-hooks.patch agentkit-context-compaction.patch
                            agentkit-send-stop-icon.patch agentkit-message-alignment.patch
                            agentkit-message-actions.patch agentkit-queue-steer.patch
                            agentkit-edge-scrollbar.patch agentkit-earlier-history.patch
                            agentkit-host-delegation.patch agentkit-host-input.patch
-                           agentkit-tool-failure.patch agentkit-composer-surface.patch
-                           agentkit-no-regenerate.patch agentkit-context-meter.patch agentkit-chat-media.patch)
-        ariamist_patch(AgentKit "${root}" "${name}")
+                           agentkit-tool-failure.patch agentkit-composer-radius.patch
+                           agentkit-composer-line-height.patch agentkit-no-regenerate.patch agentkit-context-meter.patch agentkit-chat-media.patch
+                           agentkit-output-tokens.patch agentkit-queue-reorder.patch)
+        # These follow-up patches change lines produced by the base patch. Check the final state first.
+        if (name STREQUAL "agentkit-custom-effort.patch")
+            ariamist_patch(AgentKit "${root}" "${name}" agentkit-reasoning-effort.patch)
+        elseif (name STREQUAL "agentkit-composer-radius.patch")
+            ariamist_patch(AgentKit "${root}" "${name}" agentkit-composer-surface.patch)
+        else ()
+            ariamist_patch(AgentKit "${root}" "${name}")
+        endif ()
     endforeach ()
     # Lib-Markdown now paints inline code via HuxerUI text spans.
     get_target_property(markdown HuxerUI::Markdown SOURCE_DIR)
@@ -132,6 +140,9 @@ function(ariamist_patch library root name)
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch}"
             WORKING_DIRECTORY "${root}" RESULT_VARIABLE needs_patch ERROR_QUIET)
     if (needs_patch)
+        if (ARGC GREATER 3)
+            ariamist_patch("${library}" "${root}" "${ARGV3}")
+        endif ()
         execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${patch}" WORKING_DIRECTORY "${root}"
                 COMMAND_ERROR_IS_FATAL ANY)
         file(APPEND "${ARIAMIST_REPORT}" "${library} patch ${name}\n")

@@ -1,0 +1,21 @@
+--- a/src/model_provider.cpp
++++ b/src/model_provider.cpp
+@@ -360,3 +360,5 @@
+ bool ValidReasoningEffort(const std::string& effort) {
+-  return effort.empty() || effort == "none" || effort == "low" || effort == "medium" || effort == "high";
++  // Compatible endpoints may expose additional symbolic levels through their model catalog.
++  return effort.size() <= 48 &&
++         effort.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string::npos;
+ }
+--- a/src/gemini_generate_content.cpp
++++ b/src/gemini_generate_content.cpp
+@@ -162,5 +162,6 @@
+   if (!options.reasoning_effort.empty()) {
+-    const auto& effort = options.reasoning_effort;
+-    body["generationConfig"]["thinkingConfig"]["thinkingLevel"] =
+-        effort == "none" ? "MINIMAL" : effort == "low" ? "LOW" : effort == "medium" ? "MEDIUM" : "HIGH";
++    auto level = options.reasoning_effort == "none" ? std::string("minimal") : options.reasoning_effort;
++    for (char& ch : level)
++      if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
++    body["generationConfig"]["thinkingConfig"]["thinkingLevel"] = level;
+   }

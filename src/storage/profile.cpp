@@ -50,6 +50,12 @@ db::Result<ModelVersion> DecodeModel(const db::RowView& row) {
   auto effort = row.Get<std::string>(8);
   if (!effort) return effort.Error();
   model.reasoning_effort = *effort;
+  auto window = row.Get<std::int64_t>(9);
+  auto output = row.Get<std::int64_t>(10);
+  if (!window || !output || *window < 0 || *window > UINT32_MAX || *output < 0 || *output > UINT32_MAX)
+    return db::Error(db::ErrorCode::Decode, "Invalid model token limits");
+  model.context_window = static_cast<std::uint32_t>(*window);
+  model.max_output_tokens = static_cast<std::uint32_t>(*output);
   return model;
 }
 
@@ -58,7 +64,9 @@ db::Result<std::vector<ModelVersion>> Register(db::Transaction& txn, const Model
       "SELECT m.model_id,m.version,m.provider,m.protocol,m.name,m.base_url,m.credential_ref,"
       " EXISTS(SELECT 1 FROM ariamist_image_models i WHERE i.model_id=m.model_id AND i.version=m.version),"
       " COALESCE((SELECT r.effort FROM ariamist_model_reasoning r WHERE r.model_id=m.model_id AND r.version=m.version), '')"
-      " FROM ariamist_models m ORDER BY m.model_id,m.version",
+      ", COALESCE(l.context_window,0), COALESCE(l.max_output_tokens,0)"
+      " FROM ariamist_models m LEFT JOIN ariamist_model_limits l ON l.model_id=m.model_id AND l.version=m.version"
+      " ORDER BY m.model_id,m.version",
       DecodeModel);
   if (!models) return models.Error();
   const auto& endpoint = current.endpoint;
@@ -191,42 +199,55 @@ kit::Async<Attachment> LoadImage(db::Database database, std::string id) {
   co_return kit::AgentResult<Attachment>::Success(std::move(rows->front()));
 }
 
-kit::Async<void> Publish(db::Database database, ModelVersion model) {
-  auto saved = co_await database.TransactionAsync([&model](db::Transaction& txn) -> db::Result<void> {
-    auto revision = static_cast<std::int64_t>(model.ref.version);
-    auto inserted = txn.Execute(
-        "INSERT INTO ariamist_models(model_id,version,provider,protocol,name,base_url,credential_ref) VALUES(?,?,?,?,?,?,?)",
-        model.ref.id.value, revision, model.endpoint.provider, model.endpoint.protocol, model.endpoint.model,
-        model.endpoint.base_url.value_or(""), model.credential_ref);
-    if (!inserted) return inserted.Error();
-    if (model.image_input) {
-      auto flag = txn.Execute("INSERT INTO ariamist_image_models(model_id,version) VALUES(?,?)", model.ref.id.value, revision);
-      if (!flag) return flag.Error();
+kit::Async<void> Publish(db::Database database, std::vector<ModelVersion> batch, std::string options,
+                         std::set<std::string> removed) {
+  auto saved = co_await database.TransactionAsync([&](db::Transaction& txn) -> db::Result<void> {
+    for (const auto& id : removed) {
+      auto limits = txn.Execute("DELETE FROM ariamist_model_limits WHERE model_id=?", id);
+      if (!limits) return limits.Error();
+      auto flags = txn.Execute("DELETE FROM ariamist_image_models WHERE model_id=?", id);
+      if (!flags) return flags.Error();
+      auto effort = txn.Execute("DELETE FROM ariamist_model_reasoning WHERE model_id=?", id);
+      if (!effort) return effort.Error();
+      auto providers = txn.Execute(
+          "DELETE FROM ariamist_settings WHERE key IN (SELECT 'provider/' || credential_ref FROM ariamist_models WHERE model_id=?)"
+          " AND key NOT IN (SELECT 'provider/' || credential_ref FROM ariamist_models WHERE model_id<>?)", id, id);
+      if (!providers) return providers.Error();
+      auto rows = txn.Execute("DELETE FROM ariamist_models WHERE model_id=?", id);
+      if (!rows) return rows.Error();
+      auto prefs = txn.Execute("DELETE FROM ariamist_preferences WHERE model_id=?", id);
+      if (!prefs) return prefs.Error();
+      auto disabled = txn.Execute("DELETE FROM ariamist_settings WHERE key=?", "disabled/" + id);
+      if (!disabled) return disabled.Error();
     }
-    auto effort = txn.Execute("INSERT INTO ariamist_model_reasoning(model_id,version,effort) VALUES(?,?,?)",
-                              model.ref.id.value, revision, model.reasoning_effort);
-    if (!effort) return effort.Error();
+    for (const auto& model : batch) {
+      auto revision = static_cast<std::int64_t>(model.ref.version);
+      auto inserted = txn.Execute(
+          "INSERT INTO ariamist_models(model_id,version,provider,protocol,name,base_url,credential_ref) VALUES(?,?,?,?,?,?,?)",
+          model.ref.id.value, revision, model.endpoint.provider, model.endpoint.protocol, model.endpoint.model,
+          model.endpoint.base_url.value_or(""), model.credential_ref);
+      if (!inserted) return inserted.Error();
+      if (model.context_window || model.max_output_tokens) {
+        auto limits = txn.Execute("INSERT INTO ariamist_model_limits VALUES(?,?,?,?)", model.ref.id.value, revision,
+            static_cast<std::int64_t>(model.context_window), static_cast<std::int64_t>(model.max_output_tokens));
+        if (!limits) return limits.Error();
+      }
+      if (model.image_input) {
+        auto flag = txn.Execute("INSERT INTO ariamist_image_models(model_id,version) VALUES(?,?)", model.ref.id.value, revision);
+        if (!flag) return flag.Error();
+      }
+      auto effort = txn.Execute("INSERT INTO ariamist_model_reasoning(model_id,version,effort) VALUES(?,?,?)",
+                                model.ref.id.value, revision, model.reasoning_effort);
+      if (!effort) return effort.Error();
+    }
+    if (!options.empty() && !batch.empty()) {
+      auto stored = txn.Execute("INSERT INTO ariamist_settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                "provider/" + batch.front().credential_ref, options);
+      if (!stored) return stored.Error();
+    }
     return {};
   });
   if (!saved) co_return agentkit_host::storage::StoreError<void>(saved.Error());
-  co_return kit::AgentResult<void>::Success();
-}
-
-kit::Async<void> RemoveModel(db::Database database, std::string id) {
-  auto removed = co_await database.TransactionAsync([&id](db::Transaction& txn) -> db::Result<void> {
-    auto flags = txn.Execute("DELETE FROM ariamist_image_models WHERE model_id=?", id);
-    if (!flags) return flags.Error();
-    auto effort = txn.Execute("DELETE FROM ariamist_model_reasoning WHERE model_id=?", id);
-    if (!effort) return effort.Error();
-    auto rows = txn.Execute("DELETE FROM ariamist_models WHERE model_id=?", id);
-    if (!rows) return rows.Error();
-    auto prefs = txn.Execute("DELETE FROM ariamist_preferences WHERE model_id=?", id);
-    if (!prefs) return prefs.Error();
-    auto disabled = txn.Execute("DELETE FROM ariamist_settings WHERE key=?", "disabled/" + id);
-    if (!disabled) return disabled.Error();
-    return {};
-  });
-  if (!removed) co_return agentkit_host::storage::StoreError<void>(removed.Error());
   co_return kit::AgentResult<void>::Success();
 }
 
@@ -270,6 +291,10 @@ kit::Async<std::shared_ptr<Profile>> Initialize(const db::Database& database, co
       "CREATE TABLE IF NOT EXISTS ariamist_image_models(model_id TEXT NOT NULL, version INTEGER NOT NULL,"
       "PRIMARY KEY(model_id, version))");
   if (!features) co_return agentkit_host::storage::StoreError<std::shared_ptr<Profile>>(features.Error());
+  auto limits_table = co_await database.ExecuteAsync(
+      "CREATE TABLE IF NOT EXISTS ariamist_model_limits(model_id TEXT NOT NULL, version INTEGER NOT NULL,"
+      "context_window INTEGER NOT NULL, max_output_tokens INTEGER NOT NULL, PRIMARY KEY(model_id, version))");
+  if (!limits_table) co_return agentkit_host::storage::StoreError<std::shared_ptr<Profile>>(limits_table.Error());
   auto effort_table = co_await database.ExecuteAsync(
       "CREATE TABLE IF NOT EXISTS ariamist_model_reasoning(model_id TEXT NOT NULL, version INTEGER NOT NULL,"
       "effort TEXT NOT NULL, PRIMARY KEY(model_id, version))");
@@ -319,8 +344,10 @@ kit::Async<std::shared_ptr<Profile>> Initialize(const db::Database& database, co
   profile->insert = [database](std::string key, std::string value) {
     return Insert(database, std::move(key), std::move(value));
   };
-  profile->publish = [database](ModelVersion model) { return Publish(database, std::move(model)); };
-  profile->remove_model = [database](std::string id) { return RemoveModel(database, std::move(id)); };
+  profile->publish_models = [database](std::vector<ModelVersion> batch, std::string options,
+                         std::set<std::string> removed) {
+    return Publish(database, std::move(batch), std::move(options), std::move(removed));
+  };
   profile->close = [database] { return Close(database); };
   co_return OpenResult::Success(std::move(profile));
 }

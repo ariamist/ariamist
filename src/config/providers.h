@@ -10,6 +10,9 @@ struct ModelVersion {
   std::string credential_ref;
   bool image_input = false;
   std::string reasoning_effort;
+  // Zero leaves the corresponding provider default in effect.
+  std::uint32_t context_window = 0;
+  std::uint32_t max_output_tokens = 0;
 };
 
 using TokenSource = std::function<huxerui::agentkit::Async<std::string>()>;

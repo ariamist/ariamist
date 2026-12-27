@@ -1,5 +1,6 @@
 #include "workspace/access.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -37,12 +38,20 @@ Task<void> TestPolicy(std::string path) {
   access->Bind(id, *directory);
   access->SetModel(model, true);
   access->SetProcessCapability([] { return true; });
-  access->SetJournal({
+  ariamist::FileJournal journal{
     [](ariamist::FileReceipt) -> kit::Async<void> { throw std::runtime_error("unexpected journal write"); },
     [](std::string) -> kit::Async<std::optional<ariamist::FileReceipt>> {
       throw std::runtime_error("unexpected journal read");
     }
-  });
+  };
+  access->SetJournal(journal);
+  auto create_only = ariamist::DesktopDirectories();
+  create_only.replace = {};
+  ariamist::WorkspaceAccess writer(std::move(create_only), [] { return true; });
+  writer.SetJournal(journal);
+  const auto tools = writer.Tools();
+  RequirePolicy(std::ranges::find(tools, kit::ToolId{"create_file"}) != tools.end() &&
+                std::ranges::find(tools, kit::ToolId{"edit_file"}) == tools.end(), "creation requires replacement support");
   auto policy = access->Policy();
   using enum kit::Capability;
   using enum kit::AccessDecision;

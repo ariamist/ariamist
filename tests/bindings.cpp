@@ -1,3 +1,4 @@
+#include "config/discovery.h"
 #include "agent/runtime.h"
 
 #include <huxerui/app.h>
@@ -132,7 +133,60 @@ Task<void> TestBindings(std::string mode, const std::string& base, const std::st
   });
   auto view = chat->Snapshot();
   if (mode == "restart" || mode == "missing") Require(host->next->model->version == 2, "Lost model preference on restart");
-  if (mode == "auth") {
+  if (mode == "provider") {
+    ariamist::ProviderInfo info{.name = "Local", .models_url = "/models"};
+    std::vector<ariamist::ModelVersion> batch;
+    for (std::string id : {"one", "two"})
+      batch.push_back({{}, {"openai", id, "chat-completions", base}, {}});
+    host->SaveProvider({info, batch}, token);
+    co_await Ready(host);
+    auto members = [host] {
+      auto all = host->Models(true);
+      std::erase_if(all, [](const auto& m) { return !m.ref.id.value.starts_with("user-"); });
+      return all;
+    };
+    batch = members();
+    Require(batch.size() == 2 && batch[0].credential_ref == batch[1].credential_ref, "Provider split");
+    const auto key = batch.front().credential_ref;
+    const auto account = ariamist::ProviderInfo::Decode(host->Preference("provider/" + key));
+    Require(!account.id.empty() && account.name == info.name && host->Providers().size() == 1 &&
+            host->Providers().front().models.size() == 2, "Missing provider metadata");
+    auto saved = co_await host->ProviderKeyAsync(key, base);
+    Require(saved.Succeeded() && saved.Value() == token, "Cannot read shared key");
+    saved = co_await host->ProviderKeyAsync(key, base + "/changed");
+    Require(!saved.Succeeded(), "Key reused for another connection");
+    batch.pop_back();
+    batch.push_back({{}, {"openai", "three", "chat-completions", base}, key});
+    host->SaveProvider({info, batch}, {});
+    co_await Ready(host);
+    batch = members();
+    Require(erased == 0 && batch.size() == 2 && batch.back().credential_ref == key, "Bad provider edit");
+    for (auto& model : batch) {
+      model.ref = {};
+      model.endpoint.model += "-replacement";
+    }
+    host->SaveProvider({info, batch}, {});
+    co_await Ready(host);
+    batch = members();
+    Require(erased == 0 && batch.size() == 2 && batch.back().credential_ref == key, "Lost key replacing all IDs");
+    host->SelectModel(batch.front().ref.id, false);
+    co_await Ready(host);
+    host->DeleteProvider(account.id);
+    co_await Until([host] { return !host->busy; });
+    Require(host->error->has_value() && erased == 0 && members().size() == 2, "Removed default provider");
+    host->SelectModel({"ariamist.echo"}, false);
+    co_await Ready(host);
+    host->SaveProvider({info, batch}, token);
+    co_await Ready(host);
+    batch = members();
+    const auto rotated = batch.front().credential_ref;
+    Require(rotated != key && batch.back().credential_ref == rotated &&
+            ariamist::ProviderInfo::Decode(host->Preference("provider/" + rotated)).id == account.id,
+            "Rotation changed provider identity");
+    host->DeleteProvider(account.id);
+    co_await Ready(host);
+    Require(erased == 2 && members().empty(), "Provider versions not removed");
+  } else if (mode == "auth") {
     auto normal = host->next->model;
     for (const auto& model : host->Models()) if (model.endpoint.model == "C") host->SelectModel(model.ref.id, true);
     co_await Ready(host);
@@ -174,7 +228,7 @@ Task<void> TestBindings(std::string mode, const std::string& base, const std::st
             view->queue.back().user_start->model.version == 1, "Queued item did not retain v1");
     co_await Send(host, "fresh");
     auto id = host->next->model->id;
-    host->SelectModel({}, true);
+    host->SelectModel({host->Preference("default_model")}, true);
     co_await Ready(host);
     host->SetModelEnabled(id, false);
     co_await Ready(host);

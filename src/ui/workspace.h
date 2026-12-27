@@ -152,6 +152,8 @@ huxerui::View RightSidebarBody();
 huxerui::View TerminalPanel();
 huxerui::View BrowserPanel(std::string initial = "about:blank");
 huxerui::View FilesPanel(std::string initial = {});
+void EnableQueueReordering(huxerui::agentkit::AgentChatRunControls& controls,
+                           std::shared_ptr<huxerui::agentkit::Conversation> conversation);
 huxerui::View ChatMedia(huxerui::View body);
 std::optional<huxerui::View> ChatImageBlock(const huxerui::agentkit::Message& message,
     const huxerui::agentkit::ContentBlock& block, std::shared_ptr<huxerui::agentkit::Conversation> chat);

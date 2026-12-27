@@ -207,7 +207,8 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
       .id = {"shell"}, .version = 1,
       .description = "Request approval to run one non-interactive shell command in an authorized folder. "
                      "Stdout and stderr are combined, truncated at 128 KiB, and the command is killed after timeout_ms "
-                     "(default 30000, maximum 300000). Do not use for interactive programs or secrets.",
+                     "(default 30000, maximum 300000). Do not use for interactive programs or secrets. "
+                     "Use create/edit for file contents. Do not write files with echo, redirection or heredocs.",
       .input_schema = ShellSchema(), .effect = kit::ToolEffect::ExternalSubmit,
       .prepare = [self = shared_from_this()](kit::ToolPrepareContext context, kit::ToolRequest request)
           -> kit::Async<kit::PreparedChange> {
@@ -226,7 +227,7 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
                        (self->shell_.empty() ? std::string{} : " · " + self->shell_) + "\n$ " + command +
                        "\nTimeout: " + std::to_string(timeout / 1000) + "s";
         Json plan{Json::Object{{"session", Json{context.actor.session->value}}, {"run", Json{context.actor.run->value}},
-            {"grant", Json{grant.nonce}}, {"folder", Json{grant.Alias()}}, {"command", Json{command}},
+            {"grant", Json{grant.nonce}}, {"folder", Json{grant.Alias()}}, {"command", Json{command}}, {"shell", Json{self->shell_}},
             {"timeout_ms", Json{std::int64_t{timeout}}}}};
         co_return Result::Success({.preview = {.title = "Ariamist · Run command", .summary = std::move(summary)},
             .execution_data = std::move(plan), .undo_support = kit::UndoSupport::None});
@@ -243,6 +244,9 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
         if (!self->process_ || !self->process_() || !self->Permitted(session, run, nonce) ||
             context.CallId() != call.call || Field(call.request.arguments, "command") != command ||
             IntField(call.request.arguments, "timeout_ms", 30000) != timeout) co_return Result::Failure(denied);
+        const auto executable = Field(plan, "shell");
+        if (executable != self->shell_)
+          co_return Result::Failure({kit::ErrorCode::Conflict, "The selected shell changed. Request a new preview."});
         auto selected = self->Resolve(session, Field(plan, "folder"));
         if (!selected) co_return Result::Failure(denied);
         const auto grant = *selected;
@@ -252,7 +256,7 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
           co_return Result::Failure(denied);
         auto directory = self->directories_.at(grant.workspace);
         CommandPlan approved{command, "", "", true, std::chrono::milliseconds{timeout}, grant.revocation.get_token(),
-                             self->shell_};
+                             executable};
         auto result = co_await huxerui::RunWorker(self->backend_.command, directory, approved, context.StopToken());
         if (!result.Succeeded()) {
           if (result.Error().code == kit::ErrorCode::ResultUnknown)

@@ -296,8 +296,22 @@ kit::Async<AgentAppState::Chat> AgentAppState::OpenAsync(kit::SessionId session)
   if (phase.Get() != Phase::Closing && !pending_open_) {
     folder_unavailable = false;
     auto snapshot = opened.Value()->Snapshot();
+    const bool preset = snapshot && registered_presets_.contains(snapshot->summary.agent.id);
+    // Bind the ID only once. Later revisions of that model remain usable without following a new global default.
+    if (profile_ && !preset) {
+      auto pref = profile_->preferences.find(session.value);
+      if (pref == profile_->preferences.end() || pref->second.empty()) {
+        const auto initial = Preference("default_model");
+        if (!initial.empty()) {
+          auto saved = co_await profile_->set(session.value, initial, true);
+          if (!saved.Succeeded()) co_return kit::AgentResult<Chat>::Failure(saved.Error());
+          profile_->preferences[session.value] = initial;
+          if (phase.Get() == Phase::Closing || pending_open_) co_return opened;
+        }
+      }
+    }
     current_preset_.reset();
-    if (snapshot && registered_presets_.contains(snapshot->summary.agent.id)) current_preset_ = snapshot->summary.agent.id;
+    if (preset) current_preset_ = snapshot->summary.agent.id;
     active = session;
     RefreshSelection();
   }

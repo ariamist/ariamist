@@ -1,5 +1,6 @@
 #include <app_resources.h>
 #include "ui/design.h"
+#include "workspace/arguments.h"
 #include "ui/workspace.h"
 
 #if ARIAMIST_USE_MODULES
@@ -146,7 +147,7 @@ View EditDetails(Chat chat, Sources sources, ReviewRoute route, std::shared_ptr<
       Spacer(),
       SecondaryButton(app::strings::cancel, [editing] { editing = false; }, !sending.Get()),
       Button(app::strings::review_request).OnClick([prepare] { prepare(true); })
-          .With(Enabled{!sending.Get() && text->text != item->inserted && text->text.size() <= 4096})
+          .With(Enabled{!sending.Get() && text->text != item->inserted && text->text.size() <= workspace::kTextLimit})
           .Key("review-prepare"),
     }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center));
   } else if (item->latest) {

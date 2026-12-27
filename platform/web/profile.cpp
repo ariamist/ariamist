@@ -27,13 +27,16 @@ Json Encode(const ModelVersion& model) {
   return Json{{"id", model.ref.id.value}, {"version", model.ref.version}, {"provider", model.endpoint.provider},
       {"model", model.endpoint.model}, {"protocol", model.endpoint.protocol},
       {"url", model.endpoint.base_url.value_or("")}, {"credential", model.credential_ref}, {"images", model.image_input},
-      {"effort", model.reasoning_effort}};
+      {"effort", model.reasoning_effort}, {"context_window", model.context_window},
+      {"max_output_tokens", model.max_output_tokens}};
 }
 
 ModelVersion Decode(const Json& entry) {
   ModelVersion model{{{entry.at("id").get<std::string>()}, entry.at("version").get<Revision>()},
       {entry.at("provider"), entry.at("model"), entry.at("protocol")}, entry.at("credential"), entry.at("images")};
   model.reasoning_effort = entry.value("effort", std::string{});
+  model.context_window = entry.value("context_window", 0U);
+  model.max_output_tokens = entry.value("max_output_tokens", 0U);
   if (entry.at("url") != "") model.endpoint.base_url = entry.at("url").get<std::string>();
   if (model.ref.id.value.empty() || !model.ref.version ||
       (!model.credential_ref.empty() && !model.credential_ref.starts_with("memory-")))
@@ -209,22 +212,28 @@ kit::Async<std::shared_ptr<Profile>> OpenWebProfileAsync(huxerui::File file, Mod
   profile->remember = [set = profile->set](kit::SessionId session) {
     return set("last_session", std::move(session.value), false);
   };
-  profile->publish = [db](ModelVersion model) {
-    return db->Update([model = std::move(model)](Json& state) {
-      if (!model.credential_ref.empty() && !model.credential_ref.starts_with("memory-")) return false;
-      for (const auto& row : state.at("models"))
-        if (row.at("id") == model.ref.id.value && row.at("version") == model.ref.version) return false;
-      state["models"].push_back(Encode(model));
-      return true;
-    });
-  };
-  profile->remove_model = [db](std::string id) {
-    return db->Update([id = std::move(id)](Json& state) {
-      auto& models = state["models"].get_ref<Json::array_t&>();
-      std::erase_if(models, [&](const Json& row) { return row.at("id") == id; });
-      auto& prefs = state["preferences"].get_ref<Json::object_t&>();
-      std::erase_if(prefs, [&](const auto& row) { return row.second == id; });
-      state["settings"].erase("disabled/" + id);
+  profile->publish_models = [db](std::vector<ModelVersion> batch, std::string options,
+                                 std::set<std::string> removed) {
+    return db->Update([batch = std::move(batch), options = std::move(options), removed = std::move(removed)](Json& state) {
+      for (const auto& id : removed) {
+        auto& models = state["models"].get_ref<Json::array_t&>();
+        for (const auto& row : models) {
+          if (row.at("id") == id && std::ranges::none_of(models, [&](const Json& other) {
+                return other.at("id") != id && other.at("credential") == row.at("credential");
+              })) state["settings"].erase("provider/" + row.at("credential").get<std::string>());
+        }
+        std::erase_if(models, [&](const Json& row) { return row.at("id") == id; });
+        auto& prefs = state["preferences"].get_ref<Json::object_t&>();
+        std::erase_if(prefs, [&](const auto& row) { return row.second == id; });
+        state["settings"].erase("disabled/" + id);
+      }
+      for (const auto& model : batch) {
+        if (!model.credential_ref.empty() && !model.credential_ref.starts_with("memory-")) return false;
+        for (const auto& row : state.at("models"))
+          if (row.at("id") == model.ref.id.value && row.at("version") == model.ref.version) return false;
+        state["models"].push_back(Encode(model));
+      }
+      if (!options.empty() && !batch.empty()) state["settings"]["provider/" + batch.front().credential_ref] = options;
       return true;
     });
   };

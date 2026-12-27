@@ -193,7 +193,7 @@ struct Path {
   }
 
   bool Target(const Directory& root, const std::string& relative) {
-    if (!WorkspaceAccess::ValidPath(relative) || !Root(root.path) || id != root.identity) return false;
+    if (!WorkspaceAccess::ValidPath(relative, true) || !Root(root.path) || id != root.identity) return false;
     auto slash = relative.rfind('/');
     if (slash != std::string::npos && !Descend(relative.substr(0, slash))) return false;
     Append(relative.substr(slash + 1));
@@ -306,16 +306,35 @@ std::wstring FindOnPath(const wchar_t* exe) {
   return std::wstring(buffer, length);
 }
 
+// PowerShell and bash receive one argv entry after -Command/-c. Double
+// backslashes before a literal quote and before the closing delimiter.
+std::wstring QuoteCommandArgument(std::wstring_view command) {
+  std::wstring result = L"\"";
+  std::size_t slashes = 0;
+  for (wchar_t c : command) {
+    if (c == L'\\') {
+      ++slashes;
+      continue;
+    }
+    result.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+    slashes = 0;
+    result += c;
+  }
+  result.append(slashes * 2, L'\\');
+  result += L'"';
+  return result;
+}
+
 std::wstring BuildShellCommandLine(const std::wstring& shell, const std::wstring& wide_command) {
   const auto base = ShellBasenameLower(shell);
   if (base == L"pwsh.exe" || base == L"powershell.exe") {
-    return L"\"" + shell + L"\" -NoLogo -NoProfile -NonInteractive -Command \"" + wide_command + L"\"";
+    return L"\"" + shell + L"\" -NoLogo -NoProfile -NonInteractive -Command " + QuoteCommandArgument(wide_command);
   }
   if (base == L"bash.exe") {
-    return L"\"" + shell + L"\" -c \"" + wide_command + L"\"";
+    return L"\"" + shell + L"\" -c " + QuoteCommandArgument(wide_command);
   }
   if (base == L"wsl.exe") {
-    return L"\"" + shell + L"\" -- sh -c \"" + wide_command + L"\"";
+    return L"\"" + shell + L"\" -- sh -c " + QuoteCommandArgument(wide_command);
   }
   return L"\"" + shell + L"\" /d /s /c \"" + wide_command + L"\"";
 }

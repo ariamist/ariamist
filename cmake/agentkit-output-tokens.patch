@@ -1,0 +1,62 @@
+--- a/include/huxerui/agentkit/providers.h
++++ b/include/huxerui/agentkit/providers.h
+@@ -52,4 +52,6 @@
+   /// API base URL. The factory appends /chat/completions.
+   std::string base_url;
++  /// Optional per-turn token cap. Zero keeps the endpoint default.
++  std::uint32_t max_output_tokens = 0;
+   /// Wire conventions for the selected endpoint.
+   ChatCompletionsDialect dialect = ChatCompletionsDialect::OpenAI;
+@@ -120,4 +122,6 @@
+   /// API base URL. The factory appends /responses.
+   std::string base_url;
++  /// Optional per-turn token cap. Zero keeps the endpoint default.
++  std::uint32_t max_output_tokens = 0;
+   /// Optional asynchronous credential source used for the HTTP Authorization header.
+   std::function<Async<std::string>()> bearer_token;
+@@ -239,4 +243,6 @@
+   /// API base URL. The factory appends the model's streamGenerateContent route.
+   std::string base_url;
++  /// Optional per-turn token cap. Zero keeps the endpoint default.
++  std::uint32_t max_output_tokens = 0;
+   /// Optional asynchronous credential source used for the provider's API-key header.
+   std::function<Async<std::string>()> api_key;
+@@ -280,4 +286,6 @@
+   /// API base URL. The factory appends /interactions.
+   std::string base_url;
++  /// Optional per-turn token cap. Zero keeps the endpoint default.
++  std::uint32_t max_output_tokens = 0;
+   /// Optional asynchronous credential source used for the provider's API-key header.
+   std::function<Async<std::string>()> api_key;
+--- a/src/chat_provider.cpp
++++ b/src/chat_provider.cpp
+@@ -216,4 +216,5 @@
+         {"schema", ToWireJson(request.output_schema->document)}, {"strict", true}}}};
+   }
++  if (options.max_output_tokens) body[options.dialect == ChatCompletionsDialect::OpenAI ? "max_completion_tokens" : "max_tokens"] = options.max_output_tokens;
+   return body;
+ }
+--- a/src/responses_provider.cpp
++++ b/src/responses_provider.cpp
+@@ -202,4 +202,5 @@
+   }
+   if (!instructions.empty()) body["instructions"] = std::move(instructions);
++  if (options.max_output_tokens) body["max_output_tokens"] = options.max_output_tokens;
+   return body;
+ }
+--- a/src/gemini_generate_content.cpp
++++ b/src/gemini_generate_content.cpp
+@@ -185,4 +185,5 @@
+     if (request.output_schema) body["toolConfig"] = {{"functionCallingConfig", {{"mode", "VALIDATED"}}}};
+   }
++  if (options.max_output_tokens) body["generationConfig"]["maxOutputTokens"] = options.max_output_tokens;
+   return body;
+ }
+--- a/src/gemini_interactions.cpp
++++ b/src/gemini_interactions.cpp
+@@ -212,4 +212,5 @@
+     body["tools"] = std::move(declarations);
+   }
++  if (options.max_output_tokens) body["generation_config"]["max_output_tokens"] = options.max_output_tokens;
+   return body;
+ }

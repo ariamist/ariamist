@@ -173,11 +173,13 @@ std::vector<kit::ToolId> WorkspaceAccess::Tools() const {
   std::vector<kit::ToolId> tools{kRead};
   if (backend_.search) tools.push_back(kSearch);
   if (backend_.command && process_ && process_()) tools.push_back(kShell);
-  if (backend_.snapshot && backend_.replace && journal_.save && journal_.find) {
-    tools.push_back(kEdit);
-    tools.push_back(kRevert);
+  if (backend_.snapshot && journal_.save && journal_.find) {
+    if (backend_.replace) {
+      tools.push_back(kEdit);
+      tools.push_back(kRevert);
+    }
     if (backend_.create && backend_.absent) tools.push_back(kCreate);
-    if (backend_.command && backend_.absent && process_ && process_()) tools.push_back(kCommand);
+    if (backend_.replace && backend_.command && backend_.absent && process_ && process_()) tools.push_back(kCommand);
   }
   return tools;
 }

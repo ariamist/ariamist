@@ -1,0 +1,9 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -532,5 +532,5 @@
+   focused_border.alpha = 0.36F;
+   return Column(std::move(items)).With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch),
+-      Padding(bubbles ? 11.0F : 8.0F), CornerRadius(bubbles ? 14.0F : 11.0F),
++      Padding(bubbles ? 11.0F : 8.0F), CornerRadius(bubbles ? 20.0F : 18.0F),
+       Background(colors.surface_container),
+       Border{drop_active ? colors.primary : focused.Get() ? focused_border : colors.outline,

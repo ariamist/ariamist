@@ -1,4 +1,5 @@
 #include "config/providers.h"
+#include "config/discovery.h"
 
 #include <huxerui/agentkit/providers.h>
 
@@ -36,7 +37,7 @@ Credentials SystemCredentials() {
 #endif
 }
 
-kit::AgentResult<kit::ModelRegistration> BuildProvider(const ModelVersion& model, TokenSource token) {
+static kit::AgentResult<kit::ModelRegistration> MakeProvider(const ModelVersion& model, TokenSource token) {
   using Result = kit::AgentResult<kit::ModelRegistration>;
   const auto& endpoint = model.endpoint;
   const auto url = endpoint.base_url.value_or("");
@@ -45,23 +46,27 @@ kit::AgentResult<kit::ModelRegistration> BuildProvider(const ModelVersion& model
   if (model.image_input && endpoint.protocol != "chat-completions" && endpoint.protocol != "generate-content" &&
       endpoint.protocol != "interactions")
     return Result::Failure({kit::ErrorCode::Unsupported, "This adapter does not support image input."});
-  if (!model.reasoning_effort.empty() && model.reasoning_effort != "none" &&
-      model.reasoning_effort != "low" && model.reasoning_effort != "medium" && model.reasoning_effort != "high")
+  if (!model.reasoning_effort.empty() && !ValidEffort(model.reasoning_effort))
     return Result::Failure({kit::ErrorCode::InvalidArgument, "Unsupported reasoning effort."});
   if (endpoint.protocol == "messages")
     return kit::MakeMessagesModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
-        .api_key = std::move(token), .tool_calls = false, .multi_tool_calls = false,
+        .api_key = std::move(token),
+        .max_output_tokens = model.max_output_tokens ? model.max_output_tokens : 8192,
+        .tool_calls = false, .multi_tool_calls = false,
         .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol == "responses")
     return kit::MakeResponsesModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
+        .max_output_tokens = model.max_output_tokens,
         .bearer_token = std::move(token), .tool_calls = false, .multi_tool_calls = false,
         .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol == "generate-content")
     return kit::MakeGeminiGenerateContentModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
+        .max_output_tokens = model.max_output_tokens,
         .api_key = std::move(token), .tool_calls = false, .multi_tool_calls = false, .image_input = model.image_input,
         .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol == "interactions")
     return kit::MakeGeminiInteractionsModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
+        .max_output_tokens = model.max_output_tokens,
         .api_key = std::move(token), .tool_calls = false, .multi_tool_calls = false, .image_input = model.image_input,
         .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol != "chat-completions")
@@ -74,9 +79,25 @@ kit::AgentResult<kit::ModelRegistration> BuildProvider(const ModelVersion& model
   else if (endpoint.provider == "zhipu") dialect = Dialect::GlmCompatible;
   // Compatible endpoints may stream multiple indexed calls in one response.
   // AgentKit still schedules them serially and authorizes each call separately.
-  return kit::MakeChatCompletionsModel({.ref = model.ref, .model = endpoint.model, .base_url = url, .dialect = dialect,
+  return kit::MakeChatCompletionsModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
+      .max_output_tokens = model.max_output_tokens, .dialect = dialect,
       .bearer_token = std::move(token), .tool_calls = true, .multi_tool_calls = true, .image_input = model.image_input,
       .reasoning_effort = model.reasoning_effort});
+}
+
+kit::AgentResult<kit::ModelRegistration> BuildProvider(const ModelVersion& model, TokenSource token) {
+  if (model.context_window && model.max_output_tokens >= model.context_window)
+    return kit::AgentResult<kit::ModelRegistration>::Failure(
+        {kit::ErrorCode::InvalidArgument, "Maximum output must be smaller than the context window."});
+  auto result = MakeProvider(model, std::move(token));
+  if (result.Succeeded()) {
+    auto& limits = result.Value().context_limits;
+    if (model.context_window) limits.context_window = model.context_window;
+    if (model.max_output_tokens) limits.max_output_tokens = model.max_output_tokens;
+    if (model.context_window && model.max_output_tokens)
+      limits.max_input_tokens = model.context_window - model.max_output_tokens;
+  }
+  return result;
 }
 
 } // namespace ariamist

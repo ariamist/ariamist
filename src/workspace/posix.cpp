@@ -70,7 +70,7 @@ std::optional<FileSnapshot> Snapshot(int fd, std::stop_token stop, const Preview
 
 static std::optional<FileSnapshot> ReadSnapshot(Directory directory, std::string path, std::stop_token stop,
                                                 const PreviewFormat* preview) {
-  if (!WorkspaceAccess::ValidPath(path) || stop.stop_requested()) return {};
+  if (!WorkspaceAccess::ValidPath(path, true) || stop.stop_requested()) return {};
   Descriptor root(OpenRoot(directory.path));
   if (IdentifyRoot(directory.path, root.value) != directory) return {};
   Descriptor file(OpenBelow(root.value, path));
@@ -134,7 +134,7 @@ kit::AgentResult<std::string> Create(Directory directory, std::string path, std:
   using Result = kit::AgentResult<std::string>;
   const auto denied = kit::AgentError{kit::ErrorCode::PermissionDenied, "File cannot be created safely."};
   const auto conflict = kit::AgentError{kit::ErrorCode::Conflict, "Target already exists."};
-  if (stop.stop_requested() || !WorkspaceAccess::ValidPath(path) || text.size() > limit || !workspace::ValidText(text))
+  if (stop.stop_requested() || !WorkspaceAccess::ValidPath(path, true) || text.size() > limit || !workspace::ValidText(text))
     return Result::Failure(denied);
   Descriptor root(OpenRoot(directory.path));
   if (IdentifyRoot(directory.path, root.value) != directory) return Result::Failure(denied);
@@ -175,7 +175,7 @@ kit::AgentResult<std::string> Replace(Directory directory, Replacement patch, st
   const auto cancelled = [&] { return stop.stop_requested() || patch.revoked.stop_requested(); };
   const auto denied = kit::AgentError{kit::ErrorCode::PermissionDenied, "File cannot be safely replaced."};
   const auto conflict = kit::AgentError{kit::ErrorCode::Conflict, "File changed. Request a fresh preview."};
-  if (cancelled() || !WorkspaceAccess::ValidPath(patch.path) || patch.text.size() > limit ||
+  if (cancelled() || !WorkspaceAccess::ValidPath(patch.path, true) || patch.text.size() > limit ||
       !workspace::ValidText(patch.text)) return Result::Failure(denied);
   Descriptor root(OpenRoot(directory.path));
   if (IdentifyRoot(directory.path, root.value) != directory) return Result::Failure(denied);
@@ -227,7 +227,7 @@ kit::AgentResult<std::string> Replace(Directory directory, Replacement patch, st
 }
 
 bool Absent(Directory directory, std::string name) {
-  if (!WorkspaceAccess::ValidPath(name)) return false;
+  if (!WorkspaceAccess::ValidPath(name, true)) return false;
   Descriptor root(OpenRoot(directory.path));
   struct stat info{};
   if (IdentifyRoot(directory.path, root.value) != directory) return false;

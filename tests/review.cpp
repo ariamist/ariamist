@@ -103,6 +103,8 @@ Task<void> TestReview(Host host, std::string mode, std::string base, std::string
     co_await Ready(host);
     host->SelectModel(host->Models().back().ref.id, false);
     co_await Ready(host);
+    host->SelectModel(host->Models().back().ref.id, true);
+    co_await Ready(host);
     host->OpenFolder(path);
     co_await Ready(host);
   }

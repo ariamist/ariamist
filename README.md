@@ -8,7 +8,7 @@ Ariamist 是一款跨平台 AI 助手，使用 C++23、[HuxerUI](https://github.
 
 ### 能力概览
 
-- **多模型与推理控制**：模型设置提供「供应商预设」目录，内置 OpenAI、DeepSeek、GLM（国内/国际）、Anthropic Claude、Google Gemini（原生/OpenAI 兼容）、Kimi（国内/国际）、OpenRouter、SiliconFlow、xAI、Mistral、Groq、本地 Ollama 等预设，选中即填充协议、Chat 方言和默认接口地址；预设只负责首次填充，协议、方言和接口地址之后都可随时修改，也可选「自定义」自由组合 5 个独立线路协议（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini GenerateContent、Gemini Interactions）与任意端点。按模型版本独立设置推理强度与图片输入，提供连接测试、限流重试和系统钥匙串凭据管理，内置免密钥本地 Echo。
+- **多模型与推理控制**：模型设置提供「供应商预设」目录，内置 OpenAI、DeepSeek、GLM（国内/国际）、Anthropic Claude、Google Gemini（原生/OpenAI 兼容）、Kimi（国内/国际）、OpenRouter、SiliconFlow、xAI、Mistral、Groq、本地 Ollama 等预设，选中即填充协议、Chat 方言和默认接口地址；预设只负责首次填充，协议、方言和接口地址之后都可随时修改，也可选「自定义」自由组合 5 个独立线路协议（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini GenerateContent、Gemini Interactions）与任意端点。同一供应商下的模型共用一份密钥。支持获取模型列表、查询余额和自定义查询接口，可设置推理强度与图片输入。
 - **受审批的工作区工具**：逐目录、逐会话、逐模型授权。支持 `read`、`search`、`create`、`edit`、`revert_edit`、`run_command`（`mkdir`、`wc_lines`）和 `shell`。修改与命令默认逐次预览审批，命令有输出与超时上限，取消时终止进程组，并保存本地执行回执与版本历史，可本地提议修订或回滚。
 - **多智能体与跨会话协作**：普通聊天可按需调用无工具的分析助手和审阅助手，在「＋ → 智能体任务」查看任务与结果。自定义角色可设置指令、默认模型、目录权限和限额。单层委派最多 2 个并发子任务；跨会话文本请求需明确收发授权、审阅回复和 1–10 分钟时限，不自动共享历史或权限。
 - **工作台工具面板**：右侧标签页包含旁聊（划词追问）、上下文、本地终端、内嵌浏览器和文件浏览预览；支持图片附件、语音输入（平台可用时）、Git 分支显示与本地切换。
@@ -29,7 +29,7 @@ huxerui build linux
 huxerui run linux
 ```
 
-首次启动默认使用**本地回声**，无需密钥。发送一句话即可验证收发。要使用 AI 模型，打开 **设置 → 添加模型**，连接兼容 OpenAI Chat Completions 的服务。
+首次启动默认使用**本地回声**，无需密钥。发送一句话即可验证收发。要使用 AI 模型，打开 **设置 → 模型供应商 → 添加供应商**，填写接口地址和 API Key。可手填多个模型 ID 或获取列表后勾选，再选择默认模型。
 
 [使用指南](docs/usage.md) · [构建与测试](docs/build.md) · [平台支持](docs/release-matrix.md) · [桌面更新](docs/updates.md) · [开发计划](docs/development-plan.md)
 
@@ -39,7 +39,7 @@ Ariamist is a cross-platform AI assistant built with C++23, [HuxerUI](https://gi
 
 ### Capabilities
 
-- **Models and reasoning**: a provider preset picker with presets for OpenAI, DeepSeek, GLM (CN/global), Anthropic Claude, Google Gemini (native/OpenAI-compatible), Kimi (CN/global), OpenRouter, SiliconFlow, xAI, Mistral, Groq and local Ollama — picking a preset fills in its protocol, Chat dialect and base URL as defaults only. Protocol, dialect and base URL stay editable afterwards, and Custom lets you freely combine the five wire protocols (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini GenerateContent, Gemini Interactions) with any base URL. Per-revision reasoning effort and image toggle, connection tests, rate-limit retries, OS keyring credentials and a key-free local Echo model.
+- **Models and reasoning**: a provider preset picker with presets for OpenAI, DeepSeek, GLM (CN/global), Anthropic Claude, Google Gemini (native/OpenAI-compatible), Kimi (CN/global), OpenRouter, SiliconFlow, xAI, Mistral, Groq and local Ollama — picking a preset fills in its protocol, Chat dialect and base URL as defaults only. Protocol, dialect and base URL stay editable afterwards, and Custom lets you freely combine the five wire protocols (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini GenerateContent, Gemini Interactions) with any base URL. Each provider uses one key for multiple model IDs. Fetch models, check the balance, customize the lookup endpoints or adjust reasoning and image input.
 - **Approval-gated workspace tools**: per-folder, per-chat and per-model grants for `read`, `search`, `create`, `edit`, `revert_edit`, `run_command` (`mkdir`, `wc_lines`) and `shell`. By default, you approve each edit and command. Commands have time and output limits. Cancellation stops the process group. You can review receipts and file history locally and propose a rollback.
 - **Multi-agent delegation and collaboration**: ordinary chats can delegate to tool-free Analyst and Reviewer subagents. Open **+ → Agent activity** for tasks and results. Custom roles support instructions, model, folder permissions and limits; one-level delegation with up to two concurrent children; cross-chat text requests with an allowlist, reviewed replies and 1–10 minute deadlines that never share history or permissions automatically.
 - **Workbench panels**: tabbed right dock with side chat (selection follow-ups), context, local terminal, embedded browser and file browser/preview; image attachments, voice input (where available) and Git branch display/local branch switching.
@@ -60,6 +60,6 @@ huxerui build linux
 huxerui run linux
 ```
 
-Send a message to **Echo (local)** to test the app without a key. To start an AI conversation, open **Settings → Add model** and connect an OpenAI-compatible Chat Completions service.
+Send a message to **Echo (local)** to test the app without a key. To start an AI conversation, open **Settings → Model providers → Add provider**. Enter the API base and key, type multiple model IDs or fetch and select them, then choose a default model.
 
 [User guide](docs/usage.md) · [Build and test](docs/build.md) · [Platform support (中文)](docs/release-matrix.md) · [Desktop updates](docs/updates.md) · [Roadmap (中文)](docs/development-plan.md)

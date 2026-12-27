@@ -1,0 +1,123 @@
+--- a/include/huxerui/agentkit/session.h
++++ b/include/huxerui/agentkit/session.h
+@@ -1675,4 +1675,8 @@
+   Async<Receipt<RunSteered>> SteerAsync(CommandId command, RunId expected, SendInput input);
+
++  /// Moves a pending input to another pending input's position within this principal's queue.
++  /// Both IDs must still be pending when the command is accepted.
++  Async<CommandReceipt> MoveQueuedInputAsync(CommandId command, QueueItemId item, QueueItemId target);
++
+   /// @brief Withdraws a queue item before it starts.
+   /// @param command Stable ID for withdrawal.
+--- a/src/runtime_internal.h
++++ b/src/runtime_internal.h
+@@ -79,4 +79,6 @@
+   RunId run;
+   QueueItemId queue_item;
++  // Queue commands with both IDs move an existing entry instead of submitting new input.
++  std::optional<QueueItemId> queue_target;
+   std::optional<SessionOptions> options;
+   std::optional<SendInput> input;
+@@ -1007,4 +1009,7 @@
+                                       CommandId command, RunId run);
+
++  static Async<CommandReceipt> MoveQueued(std::shared_ptr<RuntimeState> self, SessionId id, PrincipalId user,
++                                          CommandId command, QueueItemId item, QueueItemId target);
++
+   static Async<CommandReceipt> Withdraw(std::shared_ptr<RuntimeState> self, SessionId id, PrincipalId bound,
+                                         CommandId command, QueueItemId item);
+--- a/src/persistence.cpp
++++ b/src/persistence.cpp
+@@ -352,5 +352,5 @@
+ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ComparisonApprovalBinding, review, candidates)
+ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ToolReconciliation, call, outcome, artifacts, effects, reason)
+-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CommandInput, operation, session, run, queue_item, options, input, start,
++NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CommandInput, operation, session, run, queue_item, queue_target, options, input, start,
+     reply, metadata, transfer, expected, message, delivery, final_reply, work, fork, goal, workspace_choice, side_chat,
+     rendered_action, skill, rework, revert, adoption, comparison, reconciliation)
+--- a/src/session_commands.cpp
++++ b/src/session_commands.cpp
+@@ -912,4 +912,35 @@
+ }
+
++Async<CommandReceipt> RuntimeState::MoveQueued(std::shared_ptr<RuntimeState> self, SessionId id, PrincipalId user,
++                                              CommandId command, QueueItemId item, QueueItemId target) {
++  auto access = co_await self->WithSession(id, user, Capability::SubmitInput);
++  if (!access.Succeeded()) co_return AgentResult<CommandReceipt>::Failure(access.Error());
++  CommandInput key{.operation = Operation::Queue, .session = id, .queue_item = item, .queue_target = target};
++  if (auto prior = co_await Replay<std::monostate>(*self, user, command, key))
++    co_return co_await self->ReplayReceipt(std::move(*prior));
++  auto& session = self->sessions.at(id);
++  auto open = CheckOpen(session);
++  if (!open.Succeeded()) co_return AgentResult<CommandReceipt>::Failure(open.Error());
++  // ConsumeQueue may already be validating the head across a suspension.
++  if (session.consuming && !session.summary.active_run)
++    co_return Fail<CommandReceipt>(ErrorCode::Conflict, "Queue is starting a task");
++
++  std::vector<QueuedInput*> slots;
++  for (auto& entry : session.queue) {
++    if (entry.state == QueueItemState::Queued && entry.user_start && std::holds_alternative<SendInput>(entry.input) &&
++        session.queue_owners.at(entry.id) == user) slots.push_back(&entry);
++  }
++  auto from = std::ranges::find(slots, item, &QueuedInput::id);
++  auto to = std::ranges::find(slots, target, &QueuedInput::id);
++  if (from == slots.end() || to == slots.end())
++    co_return Fail<CommandReceipt>(ErrorCode::NotFound, "Queued input no longer available");
++  // Rotate only our pending slots. Other principals, collaboration and change plans stay in place.
++  const int step = from < to ? 1 : -1;
++  for (; from != to; from += step) std::swap(**from, **(from + step));
++  ++session.sequence;
++  self->Accept(user, command, std::move(key), session, std::monostate{});
++  co_return co_await self->SaveReceipt<std::monostate>(session, user, command);
++}
++
+ Async<CommandReceipt> RuntimeState::Withdraw(std::shared_ptr<RuntimeState> self, SessionId id, PrincipalId user,
+                                             CommandId command, QueueItemId item) {
+@@ -1172,4 +1203,8 @@
+ }
+
++Async<CommandReceipt> Conversation::MoveQueuedInputAsync(CommandId command, QueueItemId item, QueueItemId target) {
++  return RuntimeState::MoveQueued(state_, id_, principal_, std::move(command), std::move(item), std::move(target));
++}
++
+ Async<CommandReceipt> Conversation::WithdrawQueuedInputAsync(CommandId command, QueueItemId item) {
+   return RuntimeState::Withdraw(state_, id_, principal_, std::move(command), std::move(item));
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -200,4 +200,7 @@
+   /// Describes the binding captured by a pending or rejected queue item.
+   std::function<std::string(const RunStartBinding&)> describe;
++  /// Decorates each movable row with the current pending order, its index and a move command.
++  std::function<View(View, const std::vector<QueueItemId>&, std::size_t,
++                     std::function<void(QueueItemId, QueueItemId)>)> queue_row;
+ };
+
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -3525,4 +3525,12 @@
+   if (options.composer.run_controls && options.composer.run_controls->describe) {
+     std::vector<View> queue_rows;
++    const auto& decorate = options.composer.run_controls->queue_row;
++    std::vector<QueueItemId> pending;
++    if (decorate) {
++      for (const auto& item : current->queue)
++        if (item.state == QueueItemState::Queued && item.user_start && std::holds_alternative<SendInput>(item.input))
++          pending.push_back(item.id);
++    }
++    std::size_t index = 0;
+     for (const auto& item : current->queue) {
+       const auto* input = std::get_if<SendInput>(&item.input);
+@@ -3561,4 +3569,13 @@
+                       std::move(steer_btn), std::move(button)}.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)), Divider()}
+               .With(Padding(EdgeInsets::Symmetric(4.0F, 1.0F)))).Key(item.id.value));
++      if (!rejected && decorate) {
++        queue_rows.back() = decorate(std::move(queue_rows.back()), pending, index++,
++            [tasks, conversation, error](QueueItemId from, QueueItemId to) {
++              tasks.Launch([conversation, error, from, to]() -> Task<void> {
++                auto moved = co_await conversation->MoveQueuedInputAsync(NewCommandId(), from, to);
++                if (!moved.Succeeded()) error = moved.Error().message;
++              });
++            });
++      }
+     }
+     if (!queue_rows.empty()) notices.push_back(ScrollView(Column(std::move(queue_rows)).With(Spacing(5.0F)))

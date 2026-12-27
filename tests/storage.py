@@ -62,7 +62,9 @@ with tempfile.TemporaryDirectory() as directory:
                 "SELECT m.version,r.effort FROM ariamist_model_reasoning r "
                 "JOIN ariamist_models m ON m.model_id=r.model_id AND m.version=r.version "
                 "WHERE m.name IN ('model-a','model-b') ORDER BY m.version").fetchall()
-            assert pairs == [(1, "high"), (2, "low"), (3, "high")], pairs
+            limits = conn.execute("SELECT version,context_window,max_output_tokens FROM ariamist_model_limits ORDER BY version").fetchall()
+            assert limits == [(2, 65536, 4096), (3, 65536, 2048), (4, 65536, 2048)], limits
+            assert pairs == [(1, "high"), (2, "low"), (3, "low"), (4, "high")], pairs
     elif scenario == "rewind":
         logs = root / "logs"
         logs.mkdir()
@@ -139,7 +141,7 @@ with tempfile.TemporaryDirectory() as directory:
     elif scenario == "upgrade":
         session = run("write", db)
         # Recreate the phase-one profile before additive attachment and edit tables.
-        additions = ("ariamist_images", "ariamist_image_models", "ariamist_file_receipts", "ariamist_model_reasoning")
+        additions = ("ariamist_images", "ariamist_image_models", "ariamist_file_receipts", "ariamist_model_reasoning", "ariamist_model_limits")
         with closing(sqlite3.connect(db)) as conn, conn:
             for table in additions:
                 conn.execute(f"DROP TABLE {table}")

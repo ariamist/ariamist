@@ -5,6 +5,7 @@
 #include "workspace/receipt.h"
 #include <huxerui/agentkit/store.h>
 #include <huxerui/file.h>
+#include <set>
 
 namespace ariamist {
 
@@ -18,8 +19,12 @@ struct Profile {
   std::map<std::string, std::string> settings;
   std::map<std::string, std::string> preferences;
   std::function<huxerui::agentkit::Async<void>(std::string, std::string)> insert;
-  std::function<huxerui::agentkit::Async<void>(ModelVersion)> publish;
-  std::function<huxerui::agentkit::Async<void>(std::string)> remove_model;
+  std::function<huxerui::agentkit::Async<void>(std::vector<ModelVersion>, std::string, std::set<std::string>)> publish_models;
+  huxerui::agentkit::Async<void> publish(ModelVersion model) {
+    std::vector<ModelVersion> batch;
+    batch.push_back(std::move(model));
+    return publish_models(std::move(batch), {}, {});
+  }
   std::function<huxerui::agentkit::Async<void>(std::string, std::string, bool)> set;
   std::function<huxerui::agentkit::Async<void>(huxerui::agentkit::SessionId)> remember;
   std::function<huxerui::agentkit::Async<void>()> close;

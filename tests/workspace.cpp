@@ -1,5 +1,6 @@
 #include "agent/runtime.h"
 #include "workspace/access.h"
+#include "workspace/arguments.h"
 
 #include <huxerui/app.h>
 
@@ -163,6 +164,7 @@ Task<void> ReviewTool(Host host, std::string prompt, bool allow, kit::ToolCallSt
   });
   Require(pending.has_value(), "Missing approval for " + prompt);
   const auto& approval = std::get<kit::ToolApproval>(pending->body);
+  Require(ariamist::workspace::ValidText(approval.preview.summary), "Broken UTF-8 in " + prompt);
   if (!preview_contains.empty())
     Require(approval.preview.summary.contains(preview_contains), "Missing preview content for " + prompt);
   kit::InteractionReply reply{pending->id, pending->version,
@@ -283,6 +285,8 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
       host->SaveModel(model, token);
       co_await Ready(host);
       host->SelectModel(host->Models().back().ref.id, false);
+      co_await Ready(host);
+      host->SelectModel(host->Models().back().ref.id, true);
       co_await Ready(host);
       auto tree = host->Projects();
       auto group = tree.Add("", "Community", true);
@@ -410,6 +414,8 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     co_await Ready(host);
     host->SelectModel(host->Models().back().ref.id, false);
     co_await Ready(host);
+    host->SelectModel(host->Models().back().ref.id, true);
+    co_await Ready(host);
     auto original = host->active.Get();
     host->OpenFolder(path + "/not-found");
     co_await Ready(host);
@@ -465,6 +471,10 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     co_await ReviewTool(host, "shell-fail", true, kit::ToolCallState::Succeeded, "exit 7");
     co_await ReviewTool(host, "deny-shell", false, kit::ToolCallState::Denied, "printf denied");
     co_await ReviewTool(host, "create", true, kit::ToolCallState::Succeeded, "docs/created.txt");
+    co_await ReviewTool(host, "big-edit", true, kit::ToolCallState::Succeeded, "docs/created.txt");
+    co_await Send(host, "dot-read", true);
+    co_await ReviewTool(host, "dot-edit", true, kit::ToolCallState::Succeeded, ".gitignore");
+    co_await ReviewTool(host, "dot-create", true, kit::ToolCallState::Succeeded, ".github/workflows/build.yml");
     co_await ReviewTool(host, "multi-hunk", true, kit::ToolCallState::Succeeded, "line ");
     host->SetFolderRead(folder, false);
     co_await Ready(host);
@@ -477,7 +487,7 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     Require(!host->Folder()->supported, "Echo can access files");
     host->SetFolderRead(folder, true);
     Require(!host->busy && !host->Folder()->granted, "Stale model approval accepted");
-    host->SelectModel({}, true);
+    host->SelectModel({host->Preference("default_model")}, true);
     co_await Ready(host);
     host->SetFolderRead(host->Folder().value(), true);
     co_await Ready(host);
@@ -491,7 +501,7 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     Require(text && text->text == "Echo: local", "Echo lost the workspace prompt");
     host->SetFolderRead(*host->Folder(), false);
     co_await Ready(host);
-    host->SelectModel({}, true);
+    host->SelectModel({host->Preference("default_model")}, true);
     co_await Ready(host);
     Require(!host->Folder()->granted, "Old model grant survived revocation");
     host->SetFolderRead(*host->Folder(), true);
@@ -505,12 +515,16 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     Require(host->Folder()->granted, "Revision cannot request access");
     host->SelectModel({"ariamist.echo"}, false);
     co_await Ready(host);
+    host->SelectModel({"ariamist.echo"}, true);
+    co_await Ready(host);
     host->SetModelEnabled(folder.model.id, false);
     co_await Ready(host);
     Require(!host->Folder()->other_grant, "Disabled model retained authorization");
     host->SetModelEnabled(folder.model.id, true);
     co_await Ready(host);
     host->SelectModel(folder.model.id, false);
+    co_await Ready(host);
+    host->SelectModel(folder.model.id, true);
     co_await Ready(host);
     host->SetFolderRead(*host->Folder(), true);
     co_await Ready(host);

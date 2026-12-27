@@ -56,7 +56,7 @@
 -  }
    if (conclusion) {
      actions.push_back(ProvideEnvironment(action_style, Button(huxerui_agentkit::strings::ui_bring_back_conclusion)
-@@ -3443,9 +3418,26 @@
+@@ -3443,7 +3418,24 @@
        });
        auto title = input->text.empty() ? std::string("Attachment") : ShortPreview(input->text);
        if (!rejected) title = "Queued \xc2\xb7 " + title;
@@ -82,5 +82,3 @@
 -                      std::move(button)}.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)), Divider()}
 +                      std::move(steer_btn), std::move(button)}.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)), Divider()}
                .With(Padding(EdgeInsets::Symmetric(4.0F, 1.0F)))).Key(item.id.value));
-     }
-     if (!queue_rows.empty()) notices.push_back(ScrollView(Column(std::move(queue_rows)).With(Spacing(5.0F)))

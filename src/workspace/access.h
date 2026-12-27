@@ -155,7 +155,7 @@ public:
   std::vector<huxerui::agentkit::ToolId> Tools() const;
   void SetPreset(const huxerui::agentkit::AgentDefinition& preset) { presets_.emplace(preset.ref.id, preset); }
   static huxerui::agentkit::AgentId Assistant();
-  static bool ValidPath(std::string_view path);
+  static bool ValidPath(std::string_view path, bool include_hidden = false);
 
   static huxerui::agentkit::SkillSourceId SkillSourceId();
   huxerui::agentkit::Async<std::vector<huxerui::agentkit::SkillSummary>> ListAsync(

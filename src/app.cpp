@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cmath>
 #include "ui/design.h"
+#include "ui/notifications.h"
+#include "ui/provider.h"
 #include "ui/shell.h"
 #include "ui/workspace.h"
 
@@ -155,6 +157,21 @@ View AgentWorkspace() {
   using ariamist::Phase;
   const auto state = UseService<ariamist::AgentAppState>();
   Lifecycle([state] { state->Start(); });
+  const auto completed = UseString(app::strings::task_completed);
+  Lifecycle([state, window = UseWindow(), notifications = UseApplication().LocalNotifications(),
+             tasks = UseApplicationTaskScope(), completed] {
+    state->on_task_completed = [window, notifications, tasks, completed] {
+      if (window.LifecycleState() == WindowLifecycleState::Active) return;
+      tasks.Launch([notifications, completed]() -> Task<void> {
+        try {
+          co_await ariamist::ShowTaskNotification(notifications, completed);
+        } catch (const std::exception&) {
+          // A revoked permission or a stopped notification service must not fail the run.
+        }
+      });
+    };
+    return [state] { state->on_task_completed = {}; };
+  }, completed);
 
   const auto workspace = UseService<ariamist::Workspace>();
   const auto composer_focus = UseViewHandle();
@@ -236,35 +253,37 @@ View AgentWorkspace() {
       options.selection = kit::AgentChatTextSelection::Binding{std::shared_ptr<const kit::AgentChatTextSelection>{}};
     }
     const auto echo = UseString(app::strings::local_echo);
+    options.composer.run_controls = kit::AgentChatRunControls{
+        .next = state->next,
+        .describe = [state, echo](const kit::RunStartBinding& binding) {
+          return binding.model.id.value == "ariamist.echo" ? echo : state->Describe(binding.model);
+        },
+    };
+    ariamist::EnableQueueReordering(*options.composer.run_controls, conversation);
     if (!state->Models().empty()) {
-      options.composer.run_controls = kit::AgentChatRunControls{
-          .next = state->next,
-          .render = [state](const kit::SessionSummary& summary, std::optional<kit::RunStartBinding> running) -> View {
-            if (state->UsingPreset() && summary.workspace && summary.pending_interactions) {
-              auto folder = state->Folder();
-              if (!folder || !folder->granted)
-                return Column {
-                  Text(app::strings::agent_expired, TextRole::Label),
-                  ariamist::ModelPicker(running),
-                }.With(Spacing(6.0F));
-            }
-            if (summary.run_state == kit::RunState::Failed) {
-              return Column {
-                ariamist::RunFeedback(),
-                ariamist::ModelPicker(running),
-              }.With(Spacing(6.0F));
-            }
-            if (summary.workspace && !summary.active_run) {
-              return Column {
-                ariamist::ToolFeedback(),
-                ariamist::ModelPicker(running),
-              }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
-            }
-            return ariamist::ModelPicker(running);
-          },
-          .describe = [state, echo](const kit::RunStartBinding& binding) {
-            return binding.model.id.value == "ariamist.echo" ? echo : state->Describe(binding.model);
-          },
+      options.composer.run_controls->render = [state](const kit::SessionSummary& summary,
+                                                       std::optional<kit::RunStartBinding> running) -> View {
+        if (state->UsingPreset() && summary.workspace && summary.pending_interactions) {
+          auto folder = state->Folder();
+          if (!folder || !folder->granted)
+            return Column {
+              Text(app::strings::agent_expired, TextRole::Label),
+              ariamist::ModelPicker(running),
+            }.With(Spacing(6.0F));
+        }
+        if (summary.run_state == kit::RunState::Failed) {
+          return Column {
+            ariamist::RunFeedback(),
+            ariamist::ModelPicker(running),
+          }.With(Spacing(6.0F));
+        }
+        if (summary.workspace && !summary.active_run) {
+          return Column {
+            ariamist::ToolFeedback(),
+            ariamist::ModelPicker(running),
+          }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
+        }
+        return ariamist::ModelPicker(running);
       };
     }
     auto folder = state->Folder();
@@ -514,6 +533,7 @@ View ThemedWorkspace() {
 View App() { return ThemedWorkspace(); }
 
 void InstallAgent(ApplicationContext& context) {
+  context.Provide(std::make_shared<ariamist::ProviderClient>());
   ariamist::HostOptions options;
 #if ARIAMIST_WEB_STORAGE
   options.bind_selection = ariamist::InstallSelection(context);

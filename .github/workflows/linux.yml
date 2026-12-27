@@ -357,9 +357,9 @@ jobs:
           version = sys.argv[1]
           import os
           sha = os.environ["GITHUB_SHA"]
-          android_assets = sorted(p.name for p in Path("release-assets").glob(f"ariamist-{version}-android-*.APK"))
+          android_assets = sorted(p.name for p in Path("release-assets").glob(f"ariamist-{version}-android-*.apk"))
           if android_assets:
-              signed = all(not name.endswith("-unsigned.APK") for name in android_assets)
+              signed = all(not name.endswith("-unsigned.apk") for name in android_assets)
               status = "signed" if signed else "unsigned build outputs — sign externally before distribution or sideload"
               android_line = "- Android: split release APKs (" + ", ".join(f"`{name}`" for name in android_assets) + f", {status})."
           else:

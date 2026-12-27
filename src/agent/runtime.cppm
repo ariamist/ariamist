@@ -14,6 +14,7 @@ export namespace ariamist {
   using ariamist::FileEntry;
   using ariamist::EditReview;
   using ariamist::ModelVersion;
+  using ariamist::ProviderAccount;
   using ariamist::HostOptions;
   using ariamist::HostCapability;
   using ariamist::Phase;
