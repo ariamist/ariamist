@@ -1,5 +1,6 @@
 #include <app_resources.h>
 #include <algorithm>
+#include <format>
 #include "ui/design.h"
 #include "ui/provider.h"
 
@@ -82,24 +83,19 @@ namespace {
 
 [[huxerui::composable]]
 View ChooseModels(DialogContext dialog, std::shared_ptr<const std::vector<std::string>> catalog,
-                  ProviderText names, State<EffortCatalog> efforts, std::shared_ptr<const EffortCatalog> fetched) {
-  auto selected = UseState(SplitModels(names->text));
+                  ProviderModels names, State<EffortCatalog> efforts, std::shared_ptr<const EffortCatalog> fetched) {
+  auto selected = UseState(names.Get());
   auto filter = UseState(TextEditingValue{});
   auto items = std::make_shared<std::vector<std::string>>();
   for (const auto& name : *catalog)
     if (name.contains(filter->text)) items->push_back(name);
   auto apply = [=] {
-    std::string list;
-    for (const auto& item : selected.Get()) {
-      if (!list.empty()) list += ", ";
-      list += item;
-    }
     auto updated = efforts.Get();
     if (updated.base != fetched->base) updated = {fetched->base, {}};
     for (const auto& id : *catalog) updated.models.erase(id);
     updated.models.insert(fetched->models.begin(), fetched->models.end());
     efforts = std::move(updated);
-    names = TextEditingValue::FromText(std::move(list));
+    names = selected.Get();
     dialog.Dismiss();
   };
   return DialogFrame(DialogSize::Wide, {
@@ -127,8 +123,20 @@ View ChooseModels(DialogContext dialog, std::shared_ptr<const std::vector<std::s
 enum class Lookup { Idle, Loading, Unauthorized, Unavailable, Empty, Invalid, NoKey };
 
 [[huxerui::composable]]
-View LookupMessage(Lookup status, const std::string& amount) {
-  if (status == Lookup::Idle) return amount.empty() ? View{} : Badge(amount, BadgeTone::Success);
+View LookupMessage(Lookup status, const ProviderResponse& result) {
+  if (status == Lookup::Idle) {
+    std::vector<View> badges;
+    if (!result.balance.empty()) badges.push_back(Badge(result.balance, BadgeTone::Success));
+    auto quota = [&](StringResource label, std::optional<double> value) {
+      if (value) badges.push_back(Badge(StringVariant::Format(label, std::format("{:.4g}", *value)),
+                                        *value < 10 ? BadgeTone::Warning : BadgeTone::Success));
+    };
+    quota(app::strings::provider_quota_hours, result.five_hour_remaining);
+    quota(app::strings::provider_quota_week, result.weekly_remaining);
+    quota(app::strings::provider_quota_month, result.monthly_remaining);
+    quota(app::strings::provider_quota_code, result.monthly_code_remaining);
+    return badges.empty() ? View{} : Flow(std::move(badges)).With(Spacing(6.0F));
+  }
   auto label = status == Lookup::Invalid ? app::strings::provider_invalid :
                status == Lookup::Unauthorized ? app::strings::provider_denied :
                status == Lookup::NoKey ? app::strings::provider_key_needed :
@@ -154,7 +162,7 @@ Task<ProviderResponse> Request(std::shared_ptr<AgentAppState> state, ProviderQue
   }
   auto response = co_await UseService<ProviderClient>()->inspect(query, std::move(key));
   if (response.status == 401 || response.status == 403) status = Lookup::Unauthorized;
-  else if (response.models.empty() && response.balance.empty()) status = query.balance ? Lookup::Unavailable : Lookup::Empty;
+  else if (response.models.empty() && response.balance.empty() && !response.HasQuota()) status = query.balance ? Lookup::Unavailable : Lookup::Empty;
   else status = Lookup::Idle;
   co_return response;
 }
@@ -162,21 +170,21 @@ Task<ProviderResponse> Request(std::shared_ptr<AgentAppState> state, ProviderQue
 } // namespace
 
 [[huxerui::composable]]
-View ProviderLookup(ProviderQuery query, std::string credential, ProviderText token, ProviderText names,
+View ProviderLookup(ProviderQuery query, std::string credential, ProviderText token, ProviderModels names,
                     State<EffortCatalog> efforts) {
   auto tasks = UseTaskScope();
   auto dialogs = UseDialog();
   auto host = UseService<AgentAppState>();
   auto status = UseState(Lookup::Idle);
-  auto amount = UseState(std::string{});
+  auto amount = UseState(ProviderResponse{});
   const bool enabled = status.Get() != Lookup::Loading && (!token->text.empty() || !credential.empty());
   auto request = [=](bool balance) {
     tasks.Launch([=]() mutable -> Task<void> {
       auto options = query;
       options.balance = balance;
       auto response = co_await Request(host, options, credential, token->text, status);
-      amount = response.balance;
-      if (!response.models.empty()) {
+      if (balance) amount = std::move(response);
+      else if (!response.models.empty()) {
         auto items = std::make_shared<const std::vector<std::string>>(std::move(response.models));
         auto fetched = std::make_shared<const EffortCatalog>(EffortCatalog{options.base_url, std::move(response.efforts)});
         dialogs.Show([=](DialogContext context) { return ChooseModels(context, items, names, efforts, fetched); });
@@ -197,12 +205,12 @@ View BalanceButton(ProviderQuery query, std::string credential) {
   auto state = UseService<AgentAppState>();
   auto tasks = UseTaskScope();
   auto status = UseState(Lookup::Idle);
-  auto amount = UseState(std::string{});
+  auto amount = UseState(ProviderResponse{});
   return Column {
     SecondaryButton(app::strings::provider_balance, [=] {
       tasks.Launch([=]() -> Task<void> {
         auto response = co_await Request(state, query, credential, {}, status);
-        amount = response.balance;
+        amount = std::move(response);
       });
     }, status.Get() != Lookup::Loading, "provider-balance"),
     LookupMessage(status.Get(), amount.Get()),

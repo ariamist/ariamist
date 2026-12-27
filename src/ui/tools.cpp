@@ -364,6 +364,7 @@ View TerminalPanel() {
   }
   return Column {
     std::move(toolbar),
+    BackgroundCommandsPanel().Key("jobs/" + state->active->value),
     std::move(body).With(Grow(1.0F)),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Grow(1.0F));
 }

@@ -469,7 +469,29 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     co_await ReviewTool(host, "shell", true, kit::ToolCallState::Succeeded, "printf shell-ok");
     Require(ariamist::CommandLaunches() == before_shell + 1, "Replayed command during batched follow-up");
     co_await ReviewTool(host, "shell-fail", true, kit::ToolCallState::Succeeded, "exit 7");
+    const auto failed_call = chat->Snapshot()->tools.back().id.value;
+    auto failed_log = co_await host->CommandLog(host->active.Get(), failed_call);
+    Require(failed_log && failed_log->command.contains("exit 7") && failed_log->output == "shell-fail" &&
+            failed_log->exit_code == 7, "Missing foreground log");
     co_await ReviewTool(host, "deny-shell", false, kit::ToolCallState::Denied, "printf denied");
+    co_await ReviewTool(host, "deny-job", false, kit::ToolCallState::Denied, "Background");
+    Require(host->BackgroundCommands().empty() && ariamist::CommandLaunches() == before_shell + 2,
+            "Denied background shell launched");
+    co_await ReviewTool(host, "serve", true, kit::ToolCallState::Succeeded, "Background");
+    auto jobs = host->BackgroundCommands();
+    Require(jobs.size() == 1, "Server not running after turn");
+    auto live = co_await host->CommandLog(host->active.Get(), jobs.front());
+    for (int i = 0; i < 100 && live && live->output.empty(); ++i) {
+      co_await Delay(std::chrono::milliseconds(30));
+      live = co_await host->CommandLog(host->active.Get(), jobs.front());
+    }
+    Require(live && live->running && !live->output.empty(), "Missing live log");
+    Require(!(co_await host->CommandLog({"other-session"}, jobs.front())), "Leaked another session's log");
+    co_await ReviewTool(host, "logs", true, kit::ToolCallState::Succeeded, "logs");
+    co_await ReviewTool(host, "stop-job", true, kit::ToolCallState::Succeeded, "stop");
+    co_await Until([host] { return host->BackgroundCommands().empty(); });
+    co_await ReviewTool(host, "watch", true, kit::ToolCallState::Succeeded, "Background");
+    Require(host->BackgroundCommands().size() == 1, "Missing background watcher");
     co_await ReviewTool(host, "create", true, kit::ToolCallState::Succeeded, "docs/created.txt");
     co_await ReviewTool(host, "big-edit", true, kit::ToolCallState::Succeeded, "docs/created.txt");
     co_await Send(host, "dot-read", true);
@@ -479,6 +501,7 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     host->SetFolderRead(folder, false);
     co_await Ready(host);
     Require(!host->Folder()->granted, "Revocation ignored");
+    co_await Until([host] { return host->BackgroundCommands().empty(); });
     Require((co_await host->ListSkills()).Value().empty(), "Revoked skills remained visible");
     co_await SendSkill(host, current, "revoked-skill", kit::ErrorCode::PermissionDenied);
     co_await Send(host, "revoked", true);

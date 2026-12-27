@@ -1,0 +1,138 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -371,4 +371,6 @@
+   /// Custom display labels for agents, tools and review attachments.
+   AgentChatLabels labels;
++  /// Host guidance following the latest turn, inside the scrolling transcript.
++  std::function<std::optional<View>(const SessionSummary&)> feedback;
+   /// When bound, reports selections for host-supplied controls in place of the default selection menu.
+   std::optional<AgentChatTextSelection::Binding> selection;
+@@ -385,6 +387,8 @@
+ /// @param conversation Open conversation whose history and selection permissions apply.
+ /// @param selection Optional output for an application-owned selection menu.
++/// @param renderers Host renderers for read-only transcript blocks.
+ View AgentChatMessages(std::shared_ptr<Conversation> conversation,
+-                       std::optional<AgentChatTextSelection::Binding> selection = {});
++                       std::optional<AgentChatTextSelection::Binding> selection = {},
++                       AgentChatRenderers renderers = {});
+ 
+ /// @brief Builds a standalone composer with send, stop and queue controls.
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -1569,5 +1569,5 @@
+   const auto text = label + " · " + status;
+   const bool expanded = opened->contains(call.id);
+-  const bool can_expand = output || !call.effects.empty() || call.reason || !call.progress.empty();
++  const bool can_expand = output || (render && call.tool.id.value == "shell") || !call.effects.empty() || call.reason || !call.progress.empty();
+   const auto toggle = [opened, id = call.id] {
+     auto next = opened.Get();
+@@ -2930,5 +2930,5 @@
+   const auto activity = activity_access ? std::make_shared<const ChatActivityRows>(
+       ActivityRows(*current, matching_events ? feed.get() : nullptr, layout_style.chat_bubbles, layout_style.inline_tool_updates)) : nullptr;
+-  const auto count = (activity ? activity->history.size() : current->messages.size()) + earlier;
++  const auto rows = (activity ? activity->history.size() : current->messages.size()) + earlier;
+   const auto request = history_scroll.Get();
+   std::optional<std::size_t> scroll_item;
+@@ -2960,4 +2960,7 @@
+       [](const auto& run) { return !run.parent; });
+ 
++  auto make_history = [&](std::vector<View> feedback) -> View {
++  const auto count = rows + (feedback.empty() ? 0 : 1);
++
+   auto history_row_builder =
+       [conversation, open_artifact, selection, selection_enabled, side_chat, current, snapshot, range_anchor, earlier,
+@@ -2965,8 +2968,12 @@
+        attachment_label = options.labels.review_attachment,
+        history_loading, history_window, loading = history_loading.Get(), theme, action_style, restore,
+-       vacant, recovering, reply_toolbar, side_service, dialogs,
++       vacant, recovering, reply_toolbar, side_service, dialogs, rows, feedback = std::move(feedback),
+        agent_label = options.labels.agent, avatar_for, links, selected, draft_sources, selection_focus, focus_cited_draft,
+        inline_summary = std::move(inline_summary), render_block = options.renderers.block, render_message_actions = options.renderers.message_actions, content_width = layout_style.content_width, lane_gutter = gutter, chat_part = part,
+        activity, host_selection = options.selection.has_value(), tool_label = options.labels.tool, bubbles = layout_style.chat_bubbles, narrow = compact || side_chat](std::size_t index) -> View {
++    if (index == rows) {
++      return Column(feedback).With(Spacing(6.0F), Padding(EdgeInsets::Symmetric(8.0F, 12.0F)),
++          CrossAlign(CrossAxisAlignment::Center)).LayoutValue<HistoryRowIndexKey>(index).Key("chat-feedback");
++    }
+     if (earlier && index == 0) {
+       auto earlier_button = Button(loading ? huxerui_agentkit::strings::ui_loading_earlier_messages : huxerui_agentkit::strings::ui_load_earlier_messages)
+@@ -3141,6 +3148,7 @@
+           ChatHistoryScroll{follow_paused, history_controller, tasks, current->summary.id, disclosure})
+       .Key("agent-chat-history");
+-  auto history_view = ChatHistoryViewport(std::move(history), history_controller, count, follow_paused, selection,
++  return ChatHistoryViewport(std::move(history), history_controller, count, follow_paused, selection,
+       part == ChatPart::Messages && layout_style.chat_bubbles && !side_chat, UseEnvironment<IconButtonStyle>(), theme);
++  };
+   const auto review_surface = [&](std::vector<View> content, std::string key) {
+     const float inset = compact ? 14.0F : 24.0F;
+@@ -3229,4 +3237,5 @@
+   }
+   if (part == ChatPart::Messages) {
++    auto history_view = make_history({});
+     if (unanchored_summary) history_view = Column{std::move(history_view), std::move(*unanchored_summary)}
+         .With(Grow(), CrossAlign(CrossAxisAlignment::Stretch));
+@@ -3301,4 +3310,6 @@
+     }
+   }
++  std::vector<View> feedback;
++  auto& diagnostics = part == ChatPart::Full && !side_chat ? feedback : notices;
+   if (!active && last_root != current->runs.rend() && last_root->failure) {
+     const auto& failure = *last_root->failure;
+@@ -3316,8 +3327,4 @@
+         (failure.code == ErrorCode::ProviderFailure && failure.message == "Model response body could not be read"))
+       message = ui_model_stream_interrupted;
+-    auto err_bg = theme.colors.error;
+-    err_bg.alpha = 0.09F;
+-    auto err_border = theme.colors.error;
+-    err_border.alpha = 0.24F;
+     const auto trigger = last_root->trigger;
+     const bool retryable = trigger == RunTrigger::UserInput || trigger == RunTrigger::Retry || trigger == RunTrigger::Regenerate;
+@@ -3325,5 +3332,5 @@
+         Text(std::move(message), TextRole::Label)
+             .Style({Font::System(12.5F), theme.colors.error})
+-            .With(Grow())
++            .Align(TextAlign::Center)
+             .Key("agent-chat-run-error"),
+     };
+@@ -3331,5 +3338,5 @@
+       if (const auto blocked = detail::RestartToolError(current->tools, last_run_tree)) {
+         const auto hint = blocked->code == ErrorCode::ResultUnknown ? ui_retry_check_result : ui_retry_check_effects;
+-        alert_row.push_back(Text(hint, TextRole::Label).With(Grow()).Key("agent-chat-retry-blocked"));
++        alert_row.push_back(Text(hint, TextRole::Label).Align(TextAlign::Center).Key("agent-chat-retry-blocked"));
+       } else {
+         auto retry_style = action_style;
+@@ -3353,8 +3360,6 @@
+       }
+     }
+-    notices.push_back(Row(std::move(alert_row))
+-        .With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center),
+-            Padding(EdgeInsets::Symmetric(13.0F, 9.0F)), CornerRadius(12.0F),
+-            Background(err_bg), Border{err_border, 1.0F}));
++    diagnostics.push_back(Column(std::move(alert_row))
++        .With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)).Key("run-diagnostic"));
+   }
+   const auto last_change = std::ranges::find_if(current->queue.rbegin(), current->queue.rend(), [](const auto& item) {
+@@ -3363,8 +3368,12 @@
+   if (last_change != current->queue.rend() && last_change->state == QueueItemState::Rejected) {
+     const auto message = last_change->reason ? last_change->reason->message : "The queued change could not start.";
+-    notices.push_back(Text(message, TextRole::Label).Style({Font::System(12.0F), theme.colors.error})
++    diagnostics.push_back(Text(message, TextRole::Label).Align(TextAlign::Center).Style({Font::System(12.0F), theme.colors.error})
+         .Key("artifact-change-queue-error"));
+   }
+-  if (!error->empty()) notices.push_back(Text(error.Get(), TextRole::Label).Style({Font::System(12.0F), theme.colors.error}));
++  if (!error->empty()) diagnostics.push_back(Text(error.Get(), TextRole::Label).Align(TextAlign::Center).Style({Font::System(12.0F), theme.colors.error}));
++  if (options.feedback) {
++    if (auto view = options.feedback(current->summary)) diagnostics.push_back(std::move(*view));
++  }
++  auto history_view = make_history(std::move(feedback));
+   std::optional<AgentChatCitation> conclusion;
+   if (side_chat && bring_back && selected) conclusion = AgentChatCitation{selected->source, selected->text, selected->additional_sources};
+@@ -3717,5 +3726,7 @@
+ }
+ 
+-View AgentChatMessages(std::shared_ptr<Conversation> conversation, std::optional<AgentChatTextSelection::Binding> selection) {
+-  return ConversationChatView(std::move(conversation), {.selection = std::move(selection)}, ChatPart::Messages);
++View AgentChatMessages(std::shared_ptr<Conversation> conversation,
++                       std::optional<AgentChatTextSelection::Binding> selection, AgentChatRenderers renderers) {
++  return ConversationChatView(std::move(conversation), {
++      .renderers = std::move(renderers), .selection = std::move(selection)}, ChatPart::Messages);
+ }

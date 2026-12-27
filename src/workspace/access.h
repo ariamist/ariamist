@@ -47,6 +47,17 @@ struct CommandOutput {
   bool truncated = false;
 };
 
+struct ShellLog {
+  std::string command;
+  std::string output;
+  std::string status;
+  std::optional<int> exit_code;
+  bool background = false;
+  bool running = false;
+  bool truncated = false;
+  bool operator==(const ShellLog&) const = default;
+};
+
 struct ShellOption {
   std::string id;
   std::string label;
@@ -61,6 +72,8 @@ struct CommandPlan {
   std::chrono::milliseconds timeout{30000};
   std::stop_token revoked;
   std::string executable;
+  // Empty chunk signals successful launch. Readers continue draining after the output cap.
+  std::function<void(std::string_view)> stream;
 };
 
 /// Synchronous host operations. The registry invokes them on HuxerUI workers.
@@ -144,6 +157,10 @@ public:
                                               std::optional<std::string> replacement);
   huxerui::Task<std::pair<int, int>> RevertEdits(SessionId session, Model model,
                                                  std::vector<huxerui::agentkit::ToolCallId> calls);
+  huxerui::Task<std::optional<ShellLog>> CommandLog(SessionId session, std::string call) const;
+  bool StopCommand(const SessionId& session, const std::string& call);
+  std::vector<std::string> BackgroundCommands(const SessionId& session) const;
+  huxerui::Task<void> ShutdownCommands();
   void SetProcessCapability(std::function<bool()> enabled) { process_ = std::move(enabled); }
   void SetShell(std::string shell) { shell_ = std::move(shell); }
   const std::string& ShellExecutable() const { return shell_; }
@@ -171,6 +188,9 @@ private:
   huxerui::agentkit::ToolDefinition EditFile(bool revert, std::optional<std::string> replacement = {});
   huxerui::agentkit::ToolDefinition CreateFile();
   huxerui::agentkit::ToolDefinition Shell();
+  struct ShellTask;
+  std::map<std::string, std::shared_ptr<ShellTask>> commands_;
+  bool closing_commands_ = false;
   ProjectTree projects_;
   using Run = huxerui::agentkit::RunId;
   using Targets = std::set<std::pair<std::string, std::string>>;

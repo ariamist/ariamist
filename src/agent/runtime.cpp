@@ -398,6 +398,7 @@ huxerui::Task<void> AgentAppState::ReleaseAsync() {
     if (!closed.Succeeded()) error = closed.Error();
     runtime_.reset();
   }
+  if (folders_) co_await folders_->ShutdownCommands();
   if (mcp_) co_await mcp_->Close();
   exchange_.reset();
   mcp_.reset();

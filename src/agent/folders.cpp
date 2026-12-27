@@ -28,6 +28,22 @@ kit::Async<std::vector<kit::SkillSummary>> AgentAppState::ListSkills() {
   co_return result;
 }
 
+huxerui::Task<std::optional<ShellLog>> AgentAppState::CommandLog(kit::SessionId session, std::string call) const {
+  auto folders = folders_;
+  if (!folders || session != active.Get()) co_return std::nullopt;
+  auto result = co_await folders->CommandLog(session, std::move(call));
+  if (session != active.Get() || folders != folders_) co_return std::nullopt;
+  co_return result;
+}
+
+std::vector<std::string> AgentAppState::BackgroundCommands() const {
+  return folders_ ? folders_->BackgroundCommands(active.Get()) : std::vector<std::string>{};
+}
+
+void AgentAppState::StopCommand(const kit::SessionId& session, const std::string& call) {
+  if (folders_ && session == active.Get()) folders_->StopCommand(session, call);
+}
+
 bool AgentAppState::CanOpenFolder() const {
   return phase.Get() == Phase::Ready && profile_ && folders_ && folders_->Available();
 }

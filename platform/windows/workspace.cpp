@@ -7,6 +7,7 @@
 #include <chrono>
 #include <climits>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 #ifndef NOMINMAX
@@ -341,7 +342,7 @@ std::wstring BuildShellCommandLine(const std::wstring& shell, const std::wstring
 
 kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const std::string& command,
     std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout,
-    const std::string& shell_override) {
+    const std::string& shell_override, const std::function<void(std::string_view)>& stream) {
   using CommandResult = kit::AgentResult<CommandOutput>;
   constexpr std::size_t limit = 128 * 1024;
   if (stop.stop_requested() || revoked.stop_requested())
@@ -362,6 +363,9 @@ kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const s
   std::wstring line = BuildShellCommandLine(shell, wide_command);
   std::vector<wchar_t> mutable_line(line.begin(), line.end());
   mutable_line.push_back(L'\0');
+  // Prevent concurrent shell launches from inheriting each other's write handles.
+  static std::mutex launch_mutex;
+  std::unique_lock launch(launch_mutex);
   SECURITY_ATTRIBUTES pipe_access{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
   HANDLE read_pipe = nullptr, write_pipe = nullptr;
   if (!CreatePipe(&read_pipe, &write_pipe, &pipe_access, 0))
@@ -375,7 +379,7 @@ kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const s
   auto job = CreateJobObjectW(nullptr, nullptr);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-  if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+  const bool guarded = job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
   std::wstring plain_cwd = cwd;
   if (plain_cwd.size() >= 7 && plain_cwd.starts_with(L"\\\\?\\") &&
       ((plain_cwd[4] >= 'A' && plain_cwd[4] <= 'Z') || (plain_cwd[4] >= 'a' && plain_cwd[4] <= 'z')) &&
@@ -385,20 +389,29 @@ kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const s
   const BOOL created = CreateProcessW(nullptr, mutable_line.data(), nullptr, nullptr, TRUE,
       CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, plain_cwd.c_str(), &startup, &process);
   CloseHandle(write_pipe);
+  launch.unlock();
   if (!created) {
     CloseHandle(read_pipe);
     if (job) CloseHandle(job);
     return CommandResult::Failure({kit::ErrorCode::Unsupported, "Shell unavailable."});
   }
-  if (job) AssignProcessToJobObject(job, process.hProcess);
-  ResumeThread(process.hThread);
+  if (!guarded || !AssignProcessToJobObject(job, process.hProcess) || ResumeThread(process.hThread) == DWORD(-1)) {
+    TerminateProcess(process.hProcess, 1);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    CloseHandle(read_pipe);
+    if (job) CloseHandle(job);
+    return CommandResult::Failure({kit::ErrorCode::Unsupported, "Cannot manage the shell process tree."});
+  }
+  if (stream) stream({});
   CloseHandle(process.hThread);
   std::string output;
   std::atomic<bool> truncated = false;
-  std::thread reader([read_pipe, &output, &truncated] {
+  std::thread reader([read_pipe, &output, &truncated, &stream] {
     std::array<char, 8192> buffer{};
     DWORD count = 0;
     while (ReadFile(read_pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr) && count) {
+      if (stream) stream({buffer.data(), static_cast<std::size_t>(count)});
       const auto room = output.size() < limit ? limit - output.size() : 0;
       const auto take = std::min(room, static_cast<std::size_t>(count));
       if (take) output.append(buffer.data(), take);
@@ -411,7 +424,7 @@ kit::AgentResult<CommandOutput> RunShellWindows(const std::wstring& cwd, const s
   bool cancelled = false;
   while (WaitForSingleObject(process.hProcess, 50) == WAIT_TIMEOUT) {
     if (stop.stop_requested() || revoked.stop_requested()) { cancelled = true; break; }
-    if (std::chrono::steady_clock::now() >= deadline) { expired = true; break; }
+    if (timeout.count() > 0 && std::chrono::steady_clock::now() >= deadline) { expired = true; break; }
   }
   if (cancelled || expired) {
     if (job) TerminateJobObject(job, 1);
@@ -587,7 +600,7 @@ kit::AgentResult<CommandOutput> RunCommand(Directory directory, CommandPlan plan
   Path root;
   if (cancelled() || !root.Root(directory.path) || root.id != directory.identity || (!plan.shell && !WorkspaceAccess::ValidPath(plan.path)))
     return CommandResult::Failure(denied);
-  if (plan.shell) return RunShellWindows(root.full, plan.command, stop, plan.revoked, plan.timeout, plan.executable);
+  if (plan.shell) return RunShellWindows(root.full, plan.command, stop, plan.revoked, plan.timeout, plan.executable, plan.stream);
   Path target;
   if (!target.Target(directory, plan.path)) return CommandResult::Failure(denied);
   if (plan.command == "wc_lines") {

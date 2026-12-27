@@ -77,7 +77,7 @@ inline void ChildProcessGroup(gpointer) { setpgid(0, 0); }
 
 inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root, const char* command,
     std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout, bool changes,
-    const char* shell = nullptr) {
+    const char* shell = nullptr, const std::function<void(std::string_view)>& stream = {}) {
   namespace kit = huxerui::agentkit;
   using Result = kit::AgentResult<ariamist::CommandOutput>;
   constexpr std::size_t limit = 128 * 1024;
@@ -107,6 +107,7 @@ inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root
 #if ARIAMIST_PROCESS_TESTS
   ++launches;
 #endif
+  if (stream) stream({});
   if (auto* input = g_subprocess_get_stdin_pipe(child))
     g_output_stream_close(input, nullptr, nullptr);
   gint64 pid = 0;
@@ -122,7 +123,8 @@ inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root
   std::atomic<bool> expired = false;
   std::stop_callback cancel(stop, kill);
   std::stop_callback revoke(revoked, kill);
-  std::jthread deadline([&](std::stop_token shutdown) {
+  std::jthread deadline;
+  if (timeout.count() > 0) deadline = std::jthread([&](std::stop_token shutdown) {
     std::mutex mutex;
     std::unique_lock lock(mutex);
     std::condition_variable_any condition;
@@ -135,12 +137,13 @@ inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root
   std::string output;
   std::atomic<bool> truncated = false;
   GInputStream* pipe = g_subprocess_get_stdout_pipe(child);
-  std::thread reader([pipe, &output, &truncated] {
+  std::thread reader([pipe, &output, &truncated, &stream] {
     if (!pipe) return;
     std::array<char, 8192> buffer{};
     for (;;) {
       auto count = g_input_stream_read(pipe, buffer.data(), buffer.size(), nullptr, nullptr);
       if (count <= 0) break;
+      if (stream) stream({buffer.data(), static_cast<std::size_t>(count)});
       const std::size_t room = output.size() < limit ? limit - output.size() : 0;
       const auto take = std::min(room, static_cast<std::size_t>(count));
       if (take) output.append(buffer.data(), take);
@@ -150,7 +153,7 @@ inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root
   const bool settled = g_subprocess_wait(child, nullptr, nullptr);
   if (pid > 0) ::kill(static_cast<pid_t>(-pid), SIGKILL);
   deadline.request_stop();
-  deadline.join();
+  if (deadline.joinable()) deadline.join();
   if (reader.joinable()) reader.join();
   gchar* valid = g_utf8_make_valid(output.data(), static_cast<gssize>(output.size()));
   std::string text = valid ? valid : std::string{};

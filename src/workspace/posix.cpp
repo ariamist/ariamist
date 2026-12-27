@@ -240,7 +240,7 @@ bool Absent(Directory directory, std::string name) {
 #if !ARIAMIST_LINUX_WORKSPACE
 kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& command,
     std::stop_token stop, std::stop_token revoked, std::chrono::milliseconds timeout,
-    const std::string& shell = {}) {
+    const std::string& shell, const std::function<void(std::string_view)>& stream) {
   using Result = kit::AgentResult<CommandOutput>;
   const char* interpreter = "/bin/sh";
   if (!shell.empty()) {
@@ -249,8 +249,12 @@ kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& comma
     interpreter = shell.c_str();
   }
   constexpr std::size_t limit = 128 * 1024;
+  if (stop.stop_requested() || revoked.stop_requested())
+    return Result::Failure({kit::ErrorCode::AlreadyClosed, "Command cancelled."});
   int pipe_fds[2];
   if (pipe(pipe_fds) != 0) return Result::Failure({kit::ErrorCode::Unsupported, "Command unavailable."});
+  fcntl(pipe_fds[0], F_SETFD, FD_CLOEXEC);
+  fcntl(pipe_fds[1], F_SETFD, FD_CLOEXEC);
   const pid_t pid = fork();
   if (pid < 0) {
     close(pipe_fds[0]);
@@ -263,19 +267,25 @@ kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& comma
     dup2(pipe_fds[1], STDERR_FILENO);
     close(pipe_fds[0]);
     close(pipe_fds[1]);
-    const auto cwd = "/dev/fd/" + std::to_string(root);
-    if (chdir(cwd.c_str()) != 0) _exit(127);
+    if (fchdir(root) != 0) _exit(127);
+    int input = open("/dev/null", O_RDONLY);
+    if (input < 0) _exit(127);
+    dup2(input, STDIN_FILENO);
+    if (input != STDIN_FILENO) close(input);
     execl(interpreter, interpreter, "-c", command.c_str(), static_cast<char*>(nullptr));
     _exit(127);
   }
+  setpgid(pid, pid);
   close(pipe_fds[1]);
+  if (stream) stream({});
   std::string output;
   std::atomic<bool> truncated = false;
-  std::thread reader([fd = pipe_fds[0], &output, &truncated] {
+  std::thread reader([fd = pipe_fds[0], &output, &truncated, &stream] {
     std::array<char, 8192> buffer{};
     for (;;) {
       auto count = read(fd, buffer.data(), buffer.size());
       if (count <= 0) break;
+      if (stream) stream({buffer.data(), static_cast<std::size_t>(count)});
       const auto room = output.size() < limit ? limit - output.size() : 0;
       const auto take = std::min(room, static_cast<std::size_t>(count));
       if (take) output.append(buffer.data(), take);
@@ -294,15 +304,13 @@ kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& comma
     if (stop.stop_requested() || revoked.stop_requested()) {
       ::kill(-pid, SIGKILL);
       waitpid(pid, &status, 0);
-      close(pipe_fds[0]);
       reader.join();
       return Result::Failure({kit::ErrorCode::AlreadyClosed, "Command cancelled."});
     }
-    if (std::chrono::steady_clock::now() >= deadline) {
+    if (timeout.count() > 0 && std::chrono::steady_clock::now() >= deadline) {
       expired = true;
       ::kill(-pid, SIGKILL);
       waitpid(pid, &status, 0);
-      close(pipe_fds[0]);
       reader.join();
       return Result::Failure({kit::ErrorCode::DeadlineExceeded, "Command timed out."});
     }
@@ -314,7 +322,6 @@ kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& comma
   } else {
     ::kill(-pid, SIGKILL);
   }
-  shutdown(pipe_fds[0], SHUT_RDWR);
   if (reader.joinable()) reader.join();
   if (expired) return Result::Failure({kit::ErrorCode::DeadlineExceeded, "Command timed out."});
   const int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
@@ -362,9 +369,9 @@ kit::AgentResult<CommandOutput> RunCommand(Directory directory, CommandPlan plan
   if (plan.shell) {
 #if ARIAMIST_LINUX_WORKSPACE
     return linux_host::RunShell(root.value, plan.command.c_str(), stop, plan.revoked, plan.timeout, true,
-                                plan.executable.empty() ? nullptr : plan.executable.c_str());
+                                plan.executable.empty() ? nullptr : plan.executable.c_str(), plan.stream);
 #else
-    return RunShellPosix(root.value, plan.command, stop, plan.revoked, plan.timeout, plan.executable);
+    return RunShellPosix(root.value, plan.command, stop, plan.revoked, plan.timeout, plan.executable, plan.stream);
 #endif
   }
   if (plan.command == "wc_lines") {

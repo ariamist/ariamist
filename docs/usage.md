@@ -82,15 +82,19 @@ Open the model selector beside the composer to choose a provider and then a mode
 
 ### Model providers
 
-In **Settings → Model providers**, choose **Add provider**. Pick a preset or choose **Custom**, check the protocol, base URL and Chat dialect, then enter one API key for the account. Use the eye button to show or hide the key. Give the account a name to identify it in model menus. Accounts with the same address stay separate. Each existing credential becomes a separate provider on upgrade.
+In **Settings → Model providers**, choose **Add provider** or the gear beside an account. On desktop the editor opens inside the settings page. The bottom actions stay visible while the form scrolls. Back and Close discard the draft. On mobile the same form opens in a dialog.
 
-Enter comma-separated model IDs or choose **Fetch models**, filter the results and check multiple IDs. **Use selection** fills the list. **Save** applies the complete list to the provider. **Test connection** sends a short `Reply with OK.` prompt to the first listed model without chat history. This can incur a charge.
+Pick a preset or choose **Custom**, check the protocol, base URL and Chat dialect, then enter one API key for the account. Use the eye button to show or hide the key. Give the account a name to identify it in model menus. Accounts with the same address stay separate. Each existing credential becomes a separate provider on upgrade.
 
-**Fetch models** tries the base URL with `/models` and common `/v1/models` paths. A pasted endpoint such as `/v1/chat/completions` is normalized to its API base. **Check balance** tries known provider paths and common balance endpoints on demand. It understands numeric balances, currency buckets and credits minus usage. A missing or incompatible API leaves the balance unknown. Limits, units and account scope depend on the provider.
+Each model has its own row. Enter an ID and press Enter or **+**, add a suggested ID, or use **Fetch models** to filter and select multiple IDs. Suggestions are examples and may require a different plan. Pasting comma-separated IDs also works. **Save** includes pending IDs and applies the complete list. **Test connection** sends a short `Reply with OK.` prompt to the first listed model without chat history. This can incur a charge.
 
-In **Custom API settings**, override either URL with an absolute path or a full URL on the same origin. Use HTTPS or loopback HTTP without credentials, query parameters or fragments. Requests use the selected protocol's authentication and do not follow redirects. Balance requests default to GET. To send POST with an empty JSON object, specify a balance URL and enable POST. A dotted field such as `data.remaining` or `wallets.0.balance` can select a numeric result. These requests send no conversation content.
+The check button beside a model makes it the default for new chats. Its account shows **Default provider**. Existing chats keep their choices. Selecting a template, editing settings or checking quota does not switch providers.
 
-Built-in provider presets (all endpoints and model names remain editable before saving):
+**Fetch models** tries the base URL with `/models` and common `/v1/models` paths. A pasted endpoint such as `/v1/chat/completions` is normalized to its API base. **Check quota** makes an on-demand request. Supported formats include numeric balances, currency buckets, credits minus usage, and remaining percentages for GLM Coding Plan, MiniMax, Kimi Code and OpenCode Go. A missing or incompatible API leaves the result unknown. Time windows, units and account scope depend on the provider.
+
+In **Custom API settings**, override either URL with an absolute path or a full URL on the same origin. Use HTTPS or loopback HTTP without credentials, query parameters or fragments. Requests stay on the same origin and do not follow redirects. Authentication follows the selected protocol except for known billing endpoints with dedicated key formats. Balance requests default to GET. To send POST with an empty JSON object, specify a balance URL and enable POST. A dotted field such as `data.remaining` or `wallets.0.balance` can select a numeric result. These requests send no conversation content.
+
+The [provider catalog notes](provider-catalog.md) cover the source versions, supported provider families and quota handling. Common examples follow. All endpoints and model names remain editable.
 
 | Provider preset | Wire protocol | Chat dialect / provider tag | Default base URL |
 | --- | --- | --- | --- |
@@ -116,11 +120,11 @@ The context meter and automatic compaction use the saved budget. Ariamist sends 
 
 ### Reasoning effort
 
-The control beside the model selector sets **Reasoning effort** for the selected model. To update all models in a provider together, use **Edit provider**. If the models have different settings, **Keep individual values** preserves them.
+Expand a model row in the provider editor to check the levels available in chat. **Fetch models** reads per-model lists such as `supported_reasoning_efforts`, `reasoning_efforts` and `capabilities.effort`. When the API supplies no information, the initial choices are **Off / Minimal**, **Low**, **Medium** and **High**. An explicit unsupported flag starts with no levels.
 
-**Fetch models** reads per-model level lists such as `supported_reasoning_efforts`, `reasoning_efforts` or `capabilities.effort` with individual support flags. Applying the selection and saving the provider stores the levels locally. The shared selector offers the intersection of explicitly reported lists. If no levels are advertised, the fallback choices are **Default (provider)**, **Off / Minimal**, **Low**, **Medium** and **High**. Default omits the field.
+Type a custom value such as `xhigh` or `max` and press Enter or **+** to add a checked box. Values may contain up to 48 ASCII letters, digits, underscores or hyphens. Custom levels and unchecked choices are saved per model across catalog refreshes. Re-adding a level checks its existing box. Disabling the active level restores **Default (provider)** when saved.
 
-Use **Custom…** to enter an API value such as `xhigh` or `max` (up to 48 ASCII letters, digits, underscores or hyphens). Availability depends on the model and protocol. The Gemini GenerateContent adapter uppercases level names. **Test connection** uses the selected effort. Local echo and environment models do not send an effort field.
+The control beside the chat model selector selects one active level or a custom value. **Default (provider)** omits the field. Availability depends on the model and protocol. The Gemini GenerateContent adapter uppercases level names. **Test connection** uses the active effort. Local echo and environment models do not send an effort field.
 
 Saving an effort change publishes a new model revision, following the same rules as endpoint or image-capability edits. Changing it from the composer reuses the saved credential reference without asking for the API key again. New turns that resolve the model use the latest selected revision; active or already queued runs, retries and historical runs keep their pinned model version and therefore its original effort. Both SQLite profiles and browser profiles store the setting per revision. Deleting a model also deletes its stored effort values. Default omits effort and thinking fields from the request body.
 
@@ -222,8 +226,17 @@ The following operations require separate approval by default. Review the target
 
 - Use `edit` to replace one or more unique text fragments in an existing user-owned writable file. Each side of each hunk and the resulting file are limited to 64 KiB each. **Draft rollback** inserts an editable request for the model. Send it and review the inverse change before approving. The original edit must belong to this conversation and the file must still match its recorded version.
 - Create a new UTF-8 file of at most 64 KiB with `create`. Supply the complete content and a new relative path using forward slashes. The parent directory must already exist. An existing file requires `read` and `edit`. Long approval previews show the total byte count and truncate only between UTF-8 characters.
-- Run a non-interactive shell command with `shell` in the selected authorized folder. Output and stderr are combined, truncated at 128 KiB, and the process group is killed on cancellation or after the approved timeout (default 30 seconds, maximum 300 seconds). The command runs under your account with your environment and is not sandboxed; review the exact command before approving.
+- Run a non-interactive command with `shell` in an authorized folder. The command runs under your account with your environment and has no sandbox. Review it before approving. Foreground commands stop on cancellation or timeout (default 30 seconds, maximum 300 seconds).
 - Create one private directory directly under the root with `mkdir`, or count newlines in a validated file snapshot with `wc_lines`. Linux runs these fixed executables under `/usr/bin` without a shell, with a three-second timeout and at most 64 bytes of output. Windows and macOS create the directory and count newlines in process. The legacy `run_command` tool remains limited to these fixed operations.
+
+Expand a **Shell** step in chat to see the command, combined standard output and error, and exit status. **Copy** includes the command and retained output. Foreground commands keep the first 128 KiB. Completed foreground receipts with an exit code can be viewed after restarting. Keep secrets out of commands and output.
+
+To keep working while a server runs, ask the agent to “start npm run dev in the background and check the startup log”. On desktop, these calls share the usual tool approval rules.
+
+- Start with `{"command":"npm run dev","background":true}`. Omit `timeout_ms` and keep the server attached to its shell. Avoid `&` or daemon mode. The returned `job_id` confirms shell launch. Check the service separately for readiness.
+- Read output with `{"action":"logs","job_id":"…"}` or stop with `{"action":"stop","job_id":"…"}` in the same authorized chat. You can also stop a job directly from its expanded chat step or the **Terminal** tab in the right sidebar.
+- Up to four background commands can run across the app. They outlive a chat turn and have no timeout. They stop on access revocation or normal app exit. Restarting the app never restarts a server.
+- A background job keeps the latest 128 KiB in memory. While running, the expanded view shows up to the latest 16 KiB. Finished jobs may be evicted as new commands run. The launch receipt and explicit log or stop snapshots are saved locally.
 
 If a file changes during review, use **Draft new request** to have the model read it again. Replacement checks the version and stages a file in the same directory. Linux and macOS use advisory locking and rename. Windows uses `ReplaceFileW` with metadata merging. Avoid concurrent writes during approval, since the last check and rename are separate operations. If a result is unknown after an interruption, inspect the target before requesting any other change.
 

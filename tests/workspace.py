@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -32,6 +34,17 @@ calls["count"] = ("run_command", {"command": "wc_lines", "path": "docs/lines.txt
 calls["shell"] = ("shell", {"command": "printf shell-ok"})
 calls["shell-fail"] = ("shell", {"command": "printf shell-fail; exit 7"})
 calls["deny-shell"] = ("shell", {"command": "printf denied"})
+server_command = (
+    """node -e 'const s=require("http").createServer((q,r)=>r.end("ok"));s.listen(0,"127.0.0.1",()=>console.log(s.address().port))'"""
+    if shutil.which("node") else
+    """python3 -u -c 'import http.server as h;s=h.HTTPServer(("127.0.0.1",0),h.SimpleHTTPRequestHandler);print(s.server_port);s.serve_forever()'"""
+)
+calls["serve"] = ("shell", {"command": server_command, "background": True})
+calls["logs"] = ("shell", {"action": "logs"})
+calls["stop-job"] = ("shell", {"action": "stop"})
+calls["watch"] = ("shell", {"command": "printf watching >&2; sleep 60", "background": True})
+calls["deny-job"] = ("shell", {"command": "sleep 60", "background": True})
+ports = []
 # Put the first byte of a three-byte character at the old approval preview boundary.
 created_text = "a" * 4095 + "中" + "b" * (65536 - 4098)
 calls["create"] = ("create", {"path": "docs/created.txt", "content": created_text})
@@ -180,6 +193,18 @@ class Handler(BaseHTTPRequestHandler):
                         assert "docs/edit.txt:1" in messages[-1]["content"] and "escape.txt" not in messages[-1]["content"]
                     if prompt == "count":
                         assert json.loads(messages[-1]["content"])["output"] == "2"
+                    if prompt == "serve":
+                        job = json.loads(messages[-1]["content"])
+                        assert job["status"] == "started" and job["job_id"]
+                        for name in ("logs", "stop-job"):
+                            calls[name][1]["job_id"] = job["job_id"]
+                    if prompt == "logs":
+                        log = json.loads(messages[-1]["content"])
+                        assert log["status"] == "running" and log["job_id"] == calls["logs"][1]["job_id"]
+                        ports.append(int(log["output"].splitlines()[0]))
+                        with socket.create_connection(("127.0.0.1", ports[0]), timeout=2) as client:
+                            client.sendall(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                            assert b"200 OK" in client.recv(1024)
                     if prompt == "shell-fail":
                         shell = json.loads(messages[-1]["content"])
                         assert shell["exit_code"] == 7 and "shell-fail" in shell["output"]
@@ -314,6 +339,16 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         sys.exit(0)
 
     run("folder", root)
+    assert len(ports) == 1
+    with socket.socket() as client:
+        client.settimeout(1)
+        assert client.connect_ex(("127.0.0.1", ports[0])) != 0, "orphaned background server"
+    ui_profile = Path(temp, "shell-ui.sqlite3")
+    with closing(sqlite3.connect(original)) as db, closing(sqlite3.connect(ui_profile)) as copy:
+        db.backup(copy)
+        call, = db.execute("SELECT call FROM ariamist_file_receipts WHERE operation='shell' AND after='7'").fetchone()
+    subprocess.run([sys.argv[1], "shell-log-ui", str(ui_profile), call],
+                   env=dict(os.environ, XDG_DATA_HOME=temp), check=True, timeout=25)
     with sqlite3.connect(Path(temp, "test.sqlite3")) as db:
         assert db.execute("SELECT removed,inserted FROM ariamist_file_receipts WHERE operation='edit' ORDER BY rowid").fetchall() == [
             ("green", "violet"), ("violet", "green"), (created_text, edited_text), ("temp/", "build/"), ("one\ntwo\nthree", "ONE\ntwo\nTHREE")]
@@ -362,7 +397,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     root.mkdir()
     run("moved", moved)
     with closing(sqlite3.connect(original)) as db:
-        assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (11,)
+        assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (15,)
     run("forgotten", moved)
     with closing(sqlite3.connect(original)) as db:
         assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (0,)
@@ -377,7 +412,10 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         ("outside-command", False), ("outside-command", True), ("deny-command", False), ("deny-command", True),
         ("make", False), ("make", True), ("count", False), ("count", True),
         ("shell", False), ("shell", True), ("shell", True), ("shell-fail", False), ("shell-fail", True),
-        ("deny-shell", False), ("deny-shell", True), ("create", False), ("create", True),
+        ("deny-shell", False), ("deny-shell", True),
+        ("deny-job", False), ("deny-job", True), ("serve", False), ("serve", True),
+        ("logs", False), ("logs", True), ("stop-job", False), ("stop-job", True),
+        ("watch", False), ("watch", True), ("create", False), ("create", True),
         ("big-edit", False), ("big-edit", True), ("dot-read", False), ("dot-read", True),
         ("dot-edit", False), ("dot-edit", True), ("dot-create", False), ("dot-create", True),
         ("multi-hunk", False), ("multi-hunk", True), ("revoked", False), ("crash", False), ("unsupported", False)]

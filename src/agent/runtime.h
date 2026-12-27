@@ -164,6 +164,9 @@ public:
   std::function<void()> on_task_completed;
   void SetPreference(std::string key, std::string value);
   std::string Preference(const std::string& key) const;
+  huxerui::Task<std::optional<ShellLog>> CommandLog(huxerui::agentkit::SessionId session, std::string call) const;
+  std::vector<std::string> BackgroundCommands() const;
+  void StopCommand(const huxerui::agentkit::SessionId& session, const std::string& call);
   huxerui::Task<std::vector<ShellOption>> AvailableShells() const;
   std::vector<ModelVersion> Models(bool include_disabled = false) const;
   std::string Describe(const huxerui::agentkit::ModelProviderRef& ref) const;

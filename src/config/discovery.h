@@ -2,6 +2,7 @@
 
 #include <huxerui/task.h>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,10 @@ struct ProviderInfo {
   bool post = false;
   std::string id;
   ModelEfforts efforts;
+  ModelEfforts custom_efforts;
+  ModelEfforts disabled_efforts;
+  std::vector<std::string> EffortLevels(const std::string& model, const std::string& active) const;
+  bool EffortEnabled(const std::string& model, const std::string& level) const;
   std::string Encode() const;
   static ProviderInfo Decode(const std::string& value);
 };
@@ -34,6 +39,13 @@ struct ProviderResponse {
   std::string balance;
   int status = 0;
   ModelEfforts efforts;
+  std::optional<double> five_hour_remaining;
+  std::optional<double> weekly_remaining;
+  std::optional<double> monthly_remaining;
+  std::optional<double> monthly_code_remaining;
+  bool HasQuota() const {
+    return five_hour_remaining || weekly_remaining || monthly_remaining || monthly_code_remaining;
+  }
   bool operator==(const ProviderResponse&) const = default;
 };
 

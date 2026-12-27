@@ -257,7 +257,12 @@ Task<void> TestDiscovery(const std::string& base, const std::string& token) {
     throw std::runtime_error("Missing or invalid reasoning levels");
   ariamist::ProviderInfo saved;
   saved.efforts = result.efforts;
-  if (ariamist::ProviderInfo::Decode(saved.Encode()).efforts != saved.efforts)
+  saved.custom_efforts["alpha"] = {"turbo", "low"};
+  saved.disabled_efforts["alpha"] = {"xhigh"};
+  const auto restored = ariamist::ProviderInfo::Decode(saved.Encode());
+  if (restored.efforts != saved.efforts || restored.EffortEnabled("alpha", "xhigh") ||
+      !restored.EffortEnabled("beta", "xhigh") ||
+      restored.EffortLevels("alpha", "turbo") != std::vector<std::string>{"low", "xhigh", "turbo"})
     throw std::runtime_error("Model efforts lost in provider settings");
   query.info.models_url = "https://other.invalid/models";
   if (!ariamist::ProviderUrls(query).empty()) throw std::runtime_error("Cross-origin discovery allowed");
@@ -272,6 +277,23 @@ Task<void> TestDiscovery(const std::string& base, const std::string& token) {
   query.balance = true;
   result = co_await ariamist::InspectProvider(query, token);
   if (result.balance != "10.5 CNY") throw std::runtime_error("Balance discovery");
+  query.info.balance_url = "/kimi";
+  result = co_await ariamist::InspectProvider(query, token);
+  if (result.five_hour_remaining != 75 || result.weekly_remaining != 75 ||
+      result.monthly_remaining || result.monthly_code_remaining != 50)
+    throw std::runtime_error("Wrong Kimi Code quota");
+  query.info.balance_url = "/go";
+  result = co_await ariamist::InspectProvider(query, token);
+  if (result.five_hour_remaining != 85 || result.monthly_remaining != 40 || result.weekly_remaining)
+    throw std::runtime_error("Wrong OpenCode Go quota");
+  query.info.balance_url = "/plan";
+  result = co_await ariamist::InspectProvider(query, token);
+  if (result.five_hour_remaining != 72.5 || result.weekly_remaining != 0)
+    throw std::runtime_error("Wrong GLM remaining quota");
+  query.info.balance_url = "/remains";
+  result = co_await ariamist::InspectProvider(query, token);
+  if (result.five_hour_remaining != 42 || result.weekly_remaining)
+    throw std::runtime_error("Wrong MiniMax quota");
   query.info.balance_url = "/custom-balance";
   query.info.post = true;
   query.info.balance_field = "wallet.0.left";

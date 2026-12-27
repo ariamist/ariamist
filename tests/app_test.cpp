@@ -711,6 +711,10 @@ void RecoveryTest(std::string_view mode, const char* path) {
   f.Send("recover");
   auto retry = f.ui.Find(UiSelector::Key("agent-chat-retry"));
   f.Wait([&] { return retry.Exists() && f.ui.Find(UiSelector::Text(advice)).Exists(); });
+  auto history = f.ui.Find(UiSelector::Key("agent-chat-history"));
+  Check(history.Find(UiSelector::Key("agent-chat-run-error")).Count() == 1 &&
+        history.Find(UiSelector::Key("agent-chat-retry")).Exists() &&
+        history.Find(UiSelector::Text(advice)).Exists(), "Run diagnostic outside the transcript");
   const auto attempts = mode == "limited" ? 3 : 1;
   auto chat = f.state->conversation.Get();
   auto before = chat->Snapshot();
@@ -1111,6 +1115,24 @@ void DeleteDialogTest() {
   f.Close();
 }
 
+void ShellLogTest(const char* path, std::string call) {
+  Fixture f(false, {}, path);
+  auto state = f.state;
+  auto& ui = f.ui;
+  auto key = [&](std::string name) { return ui.Find(UiSelector::Key(name)); };
+  f.Wait([&] { return !state->busy && state->conversation.Get() && state->conversation.Get()->Snapshot(); });
+  f.Wait([&] { return key("agent-chat-history").Exists(); });
+  ui.Pump(std::chrono::milliseconds(350));
+  auto toggle = key("agent-chat-history").ScrollUntil(UiSelector::Key("chat-tool-toggle/" + call),
+      {.step = {0, -260}, .maximum_steps = 50});
+  toggle.Tap();
+  f.Wait([&] { return key("shell-output/" + call).Exists(); });
+  Check(key("shell-command/" + call).One().text.value_or("").contains("exit 7") &&
+        key("shell-output/" + call).One().text == "shell-fail" && key("shell-copy/" + call).Exists(),
+        "History did not show the approved command and captured output");
+  f.Close();
+}
+
 void ProviderTest(const char* path) {
   Fixture f(false, {}, path);
   auto state = f.state;
@@ -1125,6 +1147,7 @@ void ProviderTest(const char* path) {
   tap("sidebar-settings");
   tap("settings-nav-models");
   tap("add-model");
+  Check(key("settings-page").Find(UiSelector::Key("provider-editor")).Exists(), "Desktop provider not embedded");
   tap("model-url");
   key("model-url").ReplaceText(std::string(std::getenv("ARIAMIST_TEST_URL")) + "/catalog/chat/completions");
   tap("model-secret");
@@ -1138,8 +1161,20 @@ void ProviderTest(const char* path) {
   tap("provider-pick/alpha");
   tap("provider-pick/beta");
   tap("apply-models");
-  f.Wait([&] { return key("model-name").One().value == "alpha, beta"; });
+  f.Wait([&] { return key("provider-model/alpha").Exists() && key("provider-model/beta").Exists(); });
   f.Wait([&] { return !key("apply-models").Exists(); });
+  tap("provider-model/beta");
+  f.Wait([&] { return key("effort-medium").Exists(); });
+  Check(!key("effort-xhigh").Exists(), "Wrong model levels");
+  tap("effort-medium");
+  tap("provider-custom-effort");
+  key("provider-custom-effort").ReplaceText("turbo");
+  tap("add-effort");
+  f.Wait([&] { return key("effort-turbo").Count() == 1; });
+  tap("fetch-models");
+  tap("apply-models");
+  f.Wait([&] { return !key("apply-models").Exists(); });
+  Check(key("effort-turbo").Count() == 1, "Refreshing the catalog lost a custom effort");
   auto save = ui.Find(UiSelector::Text("Save"));
   f.Wait([&] { return save.One().enabled && save.One().in_viewport; });
   ui.Pump(std::chrono::milliseconds(400));
@@ -1148,12 +1183,19 @@ void ProviderTest(const char* path) {
   f.Wait([&] { return !state->busy && key("provider-edit").Count() == 1 && !key("model-name").Exists(); });
   Check(state->Providers().size() == 1 && state->Providers().front().models.size() == 2,
         "Multiple IDs did not become one provider");
+  const auto default_id = state->Providers().front().models.front().ref.id.value;
+  tap("make-default/" + default_id);
+  f.Wait([&] { return !state->busy && state->Preference("default_model") == default_id &&
+                      ui.Find(UiSelector::Text("Default provider")).Exists(); });
+  Check(state->next->model->id.value == "ariamist.echo", "Default changed an open chat");
   tap("provider-balance");
   f.Wait([&] { return ui.Find(UiSelector::Text("10.5 CNY")).Exists(); });
   tap("provider-edit");
   f.Wait([&] { return key("model-name").Exists(); });
-  auto ids = key("model-name").One().value;
-  Check(ids == "alpha, beta" || ids == "beta, alpha", "Provider editor lost IDs");
+  Check(key("provider-model/alpha").Exists() && key("provider-model/beta").Exists(), "Provider editor lost IDs");
+  tap("provider-model/beta");
+  f.Wait([&] { return key("effort-turbo").Exists() && key("effort-medium").Exists(); });
+  Check(!state->Providers().front().info.EffortEnabled("beta", "medium"), "Disabled level not saved");
   Check(state->Providers().front().info.efforts.size() == 2, "Missing fetched reasoning levels");
   auto text = [&](const std::string& name) { return ui.Find(UiSelector::Text(name)); };
   auto choose = [&](const std::string& label, std::source_location at = std::source_location::current()) {
@@ -1166,7 +1208,7 @@ void ProviderTest(const char* path) {
     f.Wait([&] { return !text("Show flat list").Exists() && !text("Group by provider").Exists() &&
                         !text("Default (provider)").Exists(); }, at);
   };
-  choose("Close");
+  tap("provider-close");
   f.Wait([&] { return !key("model-name").Exists(); });
   tap("settings-back");
   f.Wait([&] { return !key("settings-page").Exists(); });
@@ -1188,11 +1230,9 @@ void ProviderTest(const char* path) {
   tap("effort-picker");
   f.Wait([&] { return text("Default (provider)").Exists(); });
   Check(!text("xhigh").Exists(), "Other model's effort leaked");
-  pick("Custom…");
-  tap("custom-effort");
-  key("custom-effort").ReplaceText("turbo");
-  tap("apply-effort");
-  f.Wait([&] { return !key("apply-effort").Exists() && !state->busy && state->model_label.Get() == "beta · v2"; });
+  Check(!text("Medium").Exists() && text("High").Exists(), "Disabled level still offered");
+  pick("turbo");
+  f.Wait([&] { return !state->busy && state->model_label.Get() == "beta · v2"; });
   for (const auto& model : state->Models()) {
     if (model.endpoint.model == "alpha") Check(model.reasoning_effort == "xhigh", "Changed another model");
     if (model.endpoint.model == "beta") Check(model.reasoning_effort == "turbo", "Custom effort missing");
@@ -1265,16 +1305,15 @@ void ModelTest(std::string_view mode, const char* path) {
     url_field = f.ui.Find(UiSelector::Key("model-url"));
     f.Wait([&] { return url_field.One().value.value_or("") == "https://api.openai.com/v1" &&
                          f.ui.Find(UiSelector::Key("model-chat-dialect")).Exists(); });
-    auto effort_select = f.ui.Find(UiSelector::Key("model-reasoning-effort"));
-    f.Wait([&] { return effort_select.Exists() && effort_select.One().in_viewport; });
-    auto high = f.ui.Find(UiSelector::Key("effort-high"));
-    for (int i = 0; i < 4 && !(high.Exists() && high.One().in_viewport); ++i) {
-      effort_select.Tap();
-      f.ui.Pump(std::chrono::milliseconds(200));
-    }
-    f.Wait([&] { return high.Exists() && high.One().in_viewport; });
-    high.Tap();
-    f.Wait([&] { return high.Count() == 1 && effort_select.Find(UiSelector::Text("High")).Exists(); });
+    auto add_id = f.ui.Find(UiSelector::Key("add-model-id"));
+    f.Wait([&] { return add_id.Exists() && add_id.One().enabled; });
+    f.ui.Pump(std::chrono::milliseconds(350));
+    Check(add_id.One().in_viewport, "Add ID button clipped");
+    add_id.Tap();
+    f.ui.Pump(std::chrono::milliseconds(300));
+    Check(name.One().value == "", "Add ID did not accept pending text");
+    Check(f.ui.Find(UiSelector::Key("provider-model/model-a")).Exists(), "Add ID did not display row");
+    f.Wait([&] { return f.ui.Find(UiSelector::Key("effort-high")).Exists(); });
     Check(f.ui.Find(UiSelector::Key("model-context-window")).Exists() &&
           f.ui.Find(UiSelector::Key("model-max-output")).Exists(), "missing token limits");
     auto secret = f.ui.Find(UiSelector::Key("model-secret"));
@@ -1299,7 +1338,7 @@ void ModelTest(std::string_view mode, const char* path) {
     f.Wait([&] { return !f.ui.Find(UiSelector::Key("model-name")).Exists(); });
     Check(state->notice.Get() == ariamist::ModelNotice::MemoryOnly, "missing memory-only notice");
     auto edited = state->Models().back();
-    Check(edited.ref.version == 1 && edited.endpoint.model == "model-a" && edited.reasoning_effort == "high",
+    Check(edited.ref.version == 1 && edited.endpoint.model == "model-a" && edited.reasoning_effort.empty(),
           "invalid initial model or reasoning effort");
     state->SelectModel(edited.ref.id, false);
     f.Wait([&] { return !state->busy && state->Preference("default_model") == edited.ref.id.value; });
@@ -1336,13 +1375,13 @@ void ModelTest(std::string_view mode, const char* path) {
     Check(f.ui.Find(UiSelector::Key("provider-balance")).Exists(), "missing provider balance");
     edit.Tap();
     auto reopened_effort = f.ui.Find(UiSelector::Key("model-reasoning-effort"));
-    f.Wait([&] { return reopened_effort.Exists() && reopened_effort.Find(UiSelector::Text("Low")).Exists(); });
+    f.Wait([&] { return reopened_effort.Exists() && f.ui.Find(UiSelector::Key("effort-low")).Exists(); });
     auto output = f.ui.Find(UiSelector::Key("model-max-output"));
     auto window = f.ui.Find(UiSelector::Key("model-context-window"));
     f.ui.Pump(std::chrono::milliseconds(300));
     if (!output.One().in_viewport) {
-      const auto bounds = reopened_effort.One().bounds;
-      f.ui.SendScroll({.position = {bounds.x + 10, bounds.y + 8}, .delta_y = 320});
+      const auto bounds = f.ui.Find(UiSelector::Key("model-secret")).One().bounds;
+      f.ui.SendScroll({.position = {bounds.x + 10, bounds.y + 8}, .delta_y = 520});
       f.ui.Pump(std::chrono::milliseconds(300));
     }
     Check(window.One().value == "65536" && output.One().value == "4096", "token limits not restored");
@@ -1758,7 +1797,7 @@ void TestDirectoryPolicy() {
 
 int main(int argc, char** argv) {
   try {
-    if (argc != 2 && argc != 3) throw std::invalid_argument("expected a test name");
+    if (argc != 2 && argc != 3 && !(argc == 4 && std::string_view(argv[1]) == "shell-log-ui")) throw std::invalid_argument("expected a test name");
     std::string_view name = argv[1];
 #if ARIAMIST_DESKTOP
 #if ARIAMIST_HAS_GIT
@@ -1771,6 +1810,7 @@ int main(int argc, char** argv) {
     if (name == "protocols" || name == "live-probe") return RunProtocolTests(name == "live-probe");
 #endif
     if (argc == 3 && (name == "store" || name == "interrupt")) StoreTest(argv[2], name == "interrupt");
+    else if (argc == 4 && name == "shell-log-ui") ShellLogTest(argv[2], argv[3]);
     else if (argc == 3 && name == "provider-ui") ProviderTest(argv[2]);
     else if (name == "chat-media") ChatMediaTest();
     else if (name == "notifications") NotificationTest();

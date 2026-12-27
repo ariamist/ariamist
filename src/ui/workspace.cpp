@@ -176,27 +176,27 @@ namespace {
 } // namespace
 
 [[huxerui::composable]]
-View ToolFeedback() {
+std::optional<View> ToolFeedback() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto chat = state->conversation.Get();
   auto snapshot = chat ? chat->Snapshot() : nullptr;
   if (!snapshot || snapshot->summary.active_run || snapshot->tools.empty() || snapshot->runs.empty() ||
-      snapshot->summary.id != state->active.Get()) return View{};
+      snapshot->summary.id != state->active.Get()) return {};
   const auto& tool = snapshot->tools.back();
-  if (tool.run != snapshot->runs.back().id) return View{};
+  if (tool.run != snapshot->runs.back().id) return {};
   const bool conflict = tool.state == kit::ToolCallState::Conflict;
   const bool undo = tool.state == kit::ToolCallState::Succeeded && tool.effects.size() == 1 &&
                     tool.effects.front().undo.has_value();
-  if (!conflict && !undo) return View{};
+  if (!conflict && !undo) return {};
   auto folder = state->Folder();
   auto draft = workspace->drafts[state->active->value].text;
   auto prompt = UseString(app::strings::request_preview);
   if (undo) {
-    if (!folder) return View{};
+    if (!folder) return {};
     const auto prefix = folder->id.value + "/";
     const auto& target = tool.effects.front().resource.value;
-    if (!target.starts_with(prefix)) return View{};
+    if (!target.starts_with(prefix)) return {};
     prompt = UseString(app::strings::request_revert) + " " + target.substr(prefix.size()) + " · call_id " + tool.id.value;
   }
   return StatusBannerView(undo ? BannerTone::Success : BannerTone::Warning, Row {

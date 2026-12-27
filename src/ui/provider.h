@@ -15,12 +15,13 @@ struct EffortCatalog {
   bool operator==(const EffortCatalog&) const = default;
 };
 
+using ProviderModels = huxerui::State<std::vector<std::string>>;
 using ProviderText = huxerui::State<huxerui::TextEditingValue>;
 std::vector<std::string> SplitModels(std::string_view value);
 huxerui::View ProviderSecret(ProviderText token, std::string credential, std::string base,
                              std::string key, std::function<void()> submit = {});
 huxerui::View ProviderLookup(ProviderQuery query, std::string credential, ProviderText token,
-                             ProviderText names, huxerui::State<EffortCatalog> catalog);
+                             ProviderModels names, huxerui::State<EffortCatalog> catalog);
 huxerui::View BalanceButton(ProviderQuery query, std::string credential);
 
 } // namespace ariamist

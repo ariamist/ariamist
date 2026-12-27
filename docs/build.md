@@ -147,6 +147,8 @@ The [composer surface patch](../cmake/agentkit-composer-surface.patch) uses the 
 
 The [tool failure patch](../cmake/agentkit-tool-failure.patch) localizes stream parsing and retry notices. It preserves AgentKit’s retry restrictions and distinguishes a completed tool call from an unknown outcome.
 
+The [chat timeline patch](../cmake/agentkit-timeline.patch) adds a centered feedback row at the end of the virtualized transcript. It exposes an optional host feedback callback and passes custom block renderers through read-only message views. Desktop shell details use that renderer to show live logs and saved receipts.
+
 The [reply actions patch](../cmake/agentkit-no-regenerate.patch) removes regeneration from chat controls and callbacks. It keeps the status, elapsed time and change summary. Local AgentKit overrides must provide the same behavior.
 
 The [host delegation patch](../cmake/agentkit-host-delegation.patch) exposes AgentKit's built-in delegation tool to explicitly opted-in hosted completions, pins the child to the parent model revision and projects task text into the owning user's snapshot. The [host input patch](../cmake/agentkit-host-input.patch) keeps empty host instructions out of model requests. A local AgentKit override must provide these interfaces and behaviors too. The offline `ariamist.presets` test exercises ordinary delegation and reopens the task history through the UI.

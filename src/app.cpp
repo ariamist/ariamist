@@ -213,7 +213,7 @@ View AgentWorkspace() {
     auto& draft = workspace->drafts[id];
     kit::AgentChatOptions options{.composer = {.draft = draft.text, .sources = draft.sources, .skills = draft.skills}};
     options.composer.focus = composer_focus;
-    options.renderers.block = ariamist::ChatImageBlock;
+    options.renderers.block = ariamist::ChatContentBlock;
     if (state->Collaborative()) options.renderers.form = ariamist::ReviewReply;
     const auto analyst = UseString(app::strings::agent_analyst);
     const auto reviewer = UseString(app::strings::agent_reviewer);
@@ -261,29 +261,19 @@ View AgentWorkspace() {
     };
     ariamist::EnableQueueReordering(*options.composer.run_controls, conversation);
     if (!state->Models().empty()) {
-      options.composer.run_controls->render = [state](const kit::SessionSummary& summary,
-                                                       std::optional<kit::RunStartBinding> running) -> View {
+      options.composer.run_controls->render = [](const kit::SessionSummary&,
+                                                  std::optional<kit::RunStartBinding> running) -> View {
+        return ariamist::ModelPicker(running);
+      };
+      options.feedback = [state](const kit::SessionSummary& summary) -> std::optional<View> {
         if (state->UsingPreset() && summary.workspace && summary.pending_interactions) {
           auto folder = state->Folder();
           if (!folder || !folder->granted)
-            return Column {
-              Text(app::strings::agent_expired, TextRole::Label),
-              ariamist::ModelPicker(running),
-            }.With(Spacing(6.0F));
+            return Text(app::strings::agent_expired, TextRole::Label).Align(TextAlign::Center);
         }
-        if (summary.run_state == kit::RunState::Failed) {
-          return Column {
-            ariamist::RunFeedback(),
-            ariamist::ModelPicker(running),
-          }.With(Spacing(6.0F));
-        }
-        if (summary.workspace && !summary.active_run) {
-          return Column {
-            ariamist::ToolFeedback(),
-            ariamist::ModelPicker(running),
-          }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
-        }
-        return ariamist::ModelPicker(running);
+        if (summary.run_state == kit::RunState::Failed) return ariamist::RunFeedback();
+        if (summary.workspace && !summary.active_run) return ariamist::ToolFeedback();
+        return {};
       };
     }
     auto folder = state->Folder();
@@ -291,7 +281,7 @@ View AgentWorkspace() {
     const bool blocked_image = !draft.sources->attachments.empty() && !state->CanUseImages();
     if (state->MissingSelection() || state->MissingKey()) {
       body = Column {
-        kit::AgentChatMessages(std::move(conversation)).With(Grow()),
+        kit::AgentChatMessages(std::move(conversation), {}, {.block = ariamist::ChatContentBlock}).With(Grow()),
         Divider(),
         Column {
           state->MissingSelection()
@@ -304,7 +294,7 @@ View AgentWorkspace() {
     } else if (blocked_skill || blocked_image) {
       // Keep the intact draft and selection until access returns or the user removes the skill.
       body = Column {
-        kit::AgentChatMessages(std::move(conversation)).With(Grow()),
+        kit::AgentChatMessages(std::move(conversation), {}, {.block = ariamist::ChatContentBlock}).With(Grow()),
         Divider(),
         Column {
           ariamist::StatusBanner(ariamist::BannerTone::Warning,
@@ -375,7 +365,7 @@ View AgentWorkspace() {
             Column(std::move(banners)).With(
                 Padding(EdgeInsets::Symmetric(compact ? 10.0F : 16.0F, 8.0F)),
                 Spacing(6.0F),
-                CrossAlign(CrossAxisAlignment::Stretch)
+                CrossAlign(CrossAxisAlignment::Center)
             ),
             Divider(),
           }.With(CrossAlign(CrossAxisAlignment::Stretch)),

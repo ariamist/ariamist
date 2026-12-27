@@ -150,6 +150,9 @@ huxerui::View RightSidebar();
 huxerui::View RightSidebarHeader();
 huxerui::View RightSidebarBody();
 huxerui::View TerminalPanel();
+huxerui::View BackgroundCommandsPanel();
+std::optional<huxerui::View> ChatContentBlock(const huxerui::agentkit::Message& message,
+    const huxerui::agentkit::ContentBlock& block, std::shared_ptr<huxerui::agentkit::Conversation> chat);
 huxerui::View BrowserPanel(std::string initial = "about:blank");
 huxerui::View FilesPanel(std::string initial = {});
 void EnableQueueReordering(huxerui::agentkit::AgentChatRunControls& controls,
@@ -214,7 +217,7 @@ huxerui::View FolderBar();
 huxerui::View EditHistory();
 huxerui::View ReviewableChat(std::shared_ptr<huxerui::agentkit::Conversation> chat,
                              huxerui::agentkit::AgentChatOptions options, ReviewRoute route);
-huxerui::View ToolFeedback();
+std::optional<huxerui::View> ToolFeedback();
 #if ARIAMIST_DESKTOP
 huxerui::View UpdateSettings();
 #endif
@@ -230,7 +233,7 @@ huxerui::View SettingsPage();
 huxerui::View SettingsDialog(huxerui::DialogContext dialog);
 huxerui::View CredentialPrompt(bool rejected = false);
 huxerui::StringResource HostError(const huxerui::agentkit::AgentError& error);
-huxerui::View RunFeedback();
+std::optional<huxerui::View> RunFeedback();
 class AgentAppState;
 huxerui::agentkit::AgentChatAttachmentImport ImageImporter(std::shared_ptr<AgentAppState> host,
     huxerui::State<huxerui::agentkit::AgentChatDraftSources> sources);

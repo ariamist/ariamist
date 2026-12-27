@@ -11,6 +11,7 @@ export namespace ariamist {
   using ariamist::Directory;
   using ariamist::DirectoryEntry;
   using ariamist::ShellOption;
+  using ariamist::ShellLog;
 #if ARIAMIST_DESKTOP
   using ariamist::DesktopDirectories;
 #endif

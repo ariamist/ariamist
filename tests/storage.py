@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as directory:
                 "WHERE m.name IN ('model-a','model-b') ORDER BY m.version").fetchall()
             limits = conn.execute("SELECT version,context_window,max_output_tokens FROM ariamist_model_limits ORDER BY version").fetchall()
             assert limits == [(2, 65536, 4096), (3, 65536, 2048), (4, 65536, 2048)], limits
-            assert pairs == [(1, "high"), (2, "low"), (3, "low"), (4, "high")], pairs
+            assert pairs == [(1, ""), (2, "low"), (3, "low"), (4, "high")], pairs
     elif scenario == "rewind":
         logs = root / "logs"
         logs.mkdir()

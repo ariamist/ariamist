@@ -176,6 +176,22 @@ class Handler(BaseHTTPRequestHandler):
                     {"id": "alpha"}, {"id": token}]})
             if self.path == "/user/balance":
                 return self.payload({"balance_infos": [{"total_balance": "10.50", "currency": "CNY"}]})
+            if self.path == "/kimi":
+                return self.payload({"usage": {"limit": 20, "remaining": 15}, "usages": {
+                    "limit_5h": {"used_ratio": 0.25}, "limit_7d": {"used_ratio": 0.75},
+                    "limit_month_code": {"used_ratio": 0.5}, "limit_month_total": {"used_ratio": 2}}})
+            if self.path == "/go":
+                return self.payload({"usage": {"rolling": {"percent": 15}, "monthly": {"percent": 60}}})
+            if self.path == "/plan":
+                return self.payload({"data": {"limits": [
+                    {"type": "TOKENS_LIMIT", "unit": 6, "percentage": 100},
+                    {"type": "TOKENS_LIMIT", "unit": 3, "percentage": 27.5},
+                    {"type": "TIME_LIMIT", "unit": 3, "percentage": 98}]}})
+            if self.path == "/remains":
+                return self.payload({"model_remains": [
+                    {"model_name": "video", "current_interval_remaining_percent": 78},
+                    {"model_name": "general", "current_interval_remaining_percent": 42,
+                     "current_weekly_status": 3, "current_weekly_remaining_percent": 100}]})
             if self.path == "/redirect":
                 self.send_response(302)
                 self.send_header("Location", "/catalog/v1/models")

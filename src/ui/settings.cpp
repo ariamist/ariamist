@@ -119,27 +119,104 @@ struct ProviderPreset {
   std::string_view protocol;
   std::string_view provider;
   std::string_view base_url;
+  ImageResource logo;
+  std::string_view suggestions;
   bool custom = false;
 };
 
-constexpr ProviderPreset provider_presets[] = {
-    {"openai", "OpenAI", "chat-completions", "openai", "https://api.openai.com/v1"},
-    {"deepseek", "DeepSeek", "chat-completions", "deepseek", "https://api.deepseek.com"},
-    {"glm-cn", "GLM (bigmodel.cn)", "chat-completions", "zhipu", "https://open.bigmodel.cn/api/paas/v4"},
-    {"glm-zai", "GLM (z.ai)", "chat-completions", "zhipu", "https://api.z.ai/api/paas/v4"},
-    {"anthropic", "Anthropic Claude", "messages", "anthropic", "https://api.anthropic.com/v1"},
-    {"gemini", "Google Gemini", "generate-content", "google", "https://generativelanguage.googleapis.com/v1beta"},
-    {"gemini-chat", "Gemini (OpenAI Chat)", "chat-completions", "google", "https://generativelanguage.googleapis.com/v1beta/openai"},
-    {"kimi-cn", "Kimi (moonshot.cn)", "chat-completions", "compatible", "https://api.moonshot.cn/v1"},
-    {"kimi-global", "Kimi Global (moonshot.ai)", "chat-completions", "compatible", "https://api.moonshot.ai/v1"},
-    {"openrouter", "OpenRouter", "chat-completions", "compatible", "https://openrouter.ai/api/v1"},
-    {"siliconflow", "SiliconFlow", "chat-completions", "compatible", "https://api.siliconflow.cn/v1"},
-    {"xai", "xAI (Grok)", "chat-completions", "compatible", "https://api.x.ai/v1"},
-    {"mistral", "Mistral AI", "chat-completions", "compatible", "https://api.mistral.ai/v1"},
-    {"groq", "Groq", "chat-completions", "compatible", "https://api.groq.com/openai/v1"},
-    {"ollama", "Ollama (Local)", "chat-completions", "compatible", "http://127.0.0.1:11434/v1"},
-    {"custom", "", "", "", "", true},
+const ProviderPreset provider_presets[] = {
+    {"openai", "OpenAI", "chat-completions", "openai",
+     "https://api.openai.com/v1", app::images::brand_openai, "gpt-5.4,gpt-5-mini"},
+    {"deepseek", "DeepSeek", "chat-completions", "deepseek",
+     "https://api.deepseek.com", app::images::brand_deepseek, "deepseek-flash,deepseek-v4-pro"},
+    {"glm-cn", "GLM (bigmodel.cn)", "chat-completions", "zhipu",
+     "https://open.bigmodel.cn/api/paas/v4", app::images::brand_zhipu, "GLM-5.4,GLM-5.3-Flash"},
+    {"glm-zai", "GLM (z.ai)", "chat-completions", "zhipu",
+     "https://api.z.ai/api/paas/v4", app::images::brand_zai, "GLM-5.4,GLM-5.3-Flash"},
+    {"glm-code", "GLM Coding Plan (CN)", "chat-completions", "zhipu",
+     "https://open.bigmodel.cn/api/coding/paas/v4", app::images::brand_zhipu, "GLM-5.4,GLM-5.3-Flash"},
+    {"zai-code", "Z.ai Coding Plan", "chat-completions", "zhipu",
+     "https://api.z.ai/api/coding/paas/v4", app::images::brand_zai, "GLM-5.4,GLM-5.3-Flash"},
+    {"anthropic", "Anthropic Claude", "messages", "anthropic",
+     "https://api.anthropic.com/v1", app::images::brand_anthropic, "claude-opus-5-5,claude-sonnet-5-5"},
+    {"gemini", "Google Gemini", "generate-content", "google",
+     "https://generativelanguage.googleapis.com/v1beta", app::images::brand_gemini, "gemini-4-carbon,gemini-4-neon"},
+    {"gemini-chat", "Gemini (OpenAI Chat)", "chat-completions", "google",
+     "https://generativelanguage.googleapis.com/v1beta/openai", app::images::brand_gemini, "gemini-4-carbon"},
+    {"kimi-cn", "Kimi (moonshot.cn)", "chat-completions", "compatible",
+     "https://api.moonshot.cn/v1", app::images::brand_moonshot, "kimi-k3.1-pro,kimi-k3"},
+    {"kimi-global", "Kimi Global (moonshot.ai)", "chat-completions", "compatible",
+     "https://api.moonshot.ai/v1", app::images::brand_moonshot, "kimi-k3.1-pro,kimi-k3"},
+    {"kimi-code", "Kimi Code (CN)", "chat-completions", "compatible",
+     "https://api.kimi.com/coding/v1", app::images::brand_kimi, "k3.1-pro,k3"},
+    {"kimi-code-global", "Kimi Code (Global)", "chat-completions", "compatible",
+     "https://api.kimi.ai/coding/v1", app::images::brand_kimi, "k3.1-pro,k3"},
+    {"minimax", "MiniMax", "messages", "anthropic",
+     "https://api.minimaxi.com/anthropic/v1", app::images::brand_minimax, "MiniMax-M4,MiniMax-M3.1-Flash"},
+    {"minimax-plan", "MiniMax M-Plan", "messages", "anthropic",
+     "https://api.minimax.cn/anthropic/v1", app::images::brand_minimax, "MiniMax-M4,MiniMax-M3.1-Flash"},
+    {"minimax-global", "MiniMax (Global)", "messages", "anthropic",
+     "https://api.minimax.io/anthropic/v1", app::images::brand_minimax, "MiniMax-M4,MiniMax-M3.1-Flash"},
+    {"qwen", "Qwen (CN)", "chat-completions", "compatible",
+     "https://dashscope.aliyuncs.com/compatible-mode/v1", app::images::brand_qwen, "qwen3.8-max,qwen3.8-flash"},
+    {"qwen-global", "Qwen (Global)", "chat-completions", "compatible",
+     "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", app::images::brand_qwen, "qwen3.8-max,qwen3.8-flash"},
+    {"qwen-code", "Qwen Coding Plan", "chat-completions", "compatible",
+     "https://coding.dashscope.aliyuncs.com/v1", app::images::brand_qwen, "qwen3.7-plus"},
+    {"qwen-plan", "Qwen Token Plan", "chat-completions", "compatible",
+     "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", app::images::brand_qwen, "qwen3.8-max,qwen3.8-flash"},
+    {"mimo", "Xiaomi MiMo", "chat-completions", "compatible",
+     "https://api.xiaomimimo.com/v1", app::images::brand_xiaomimimo, "mimo-v2.6-pro,mimo-v2.6-flash"},
+    {"mimo-plan", "MiMo Token Plan", "chat-completions", "compatible",
+     "https://token-plan-cn.xiaomimimo.com/v1", app::images::brand_xiaomimimo, "mimo-v2.6-pro,mimo-v2.6-flash"},
+    {"tokenhub", "Tencent TokenHub (CN)", "chat-completions", "compatible",
+     "https://tokenhub.tencentmaas.com/v1", app::images::brand_tencent, "hy3,minimax-m4"},
+    {"tokenhub-global", "Tencent TokenHub (Global)", "chat-completions", "compatible",
+     "https://tokenhub-intl.tencentmaas.com/v1", app::images::brand_tencent, "hy3,glm-5.4"},
+    {"ark", "Volcengine Ark", "chat-completions", "compatible",
+     "https://ark.cn-beijing.volces.com/api/v3", app::images::brand_volcengine, "doubao-seed-2-1-pro-260915"},
+    {"ark-code", "Volcengine Coding Plan", "chat-completions", "compatible",
+     "https://ark.cn-beijing.volces.com/api/coding/v3", app::images::brand_volcengine, "doubao-seed-2.1-pro"},
+    {"ark-plan", "Volcengine Agent Plan", "chat-completions", "compatible",
+     "https://ark.cn-beijing.volces.com/api/plan/v3", app::images::brand_volcengine, "doubao-seed-2.1-pro"},
+    {"step", "StepFun", "chat-completions", "compatible",
+     "https://api.stepfun.com/v1", app::images::brand_stepfun, "step-5-preview,step-3.7-flash"},
+    {"step-plan", "StepFun Step Plan", "messages", "anthropic",
+     "https://api.stepfun.com/step_plan/v1", app::images::brand_stepfun, "step-5-preview,step-3.7-flash"},
+    {"openrouter", "OpenRouter", "chat-completions", "compatible",
+     "https://openrouter.ai/api/v1", app::images::brand_openrouter, ""},
+    {"siliconflow", "SiliconFlow", "chat-completions", "compatible",
+     "https://api.siliconflow.cn/v1", app::images::brand_siliconcloud, "deepseek-ai/DeepSeek-V4-Flash"},
+    {"siliconflow-global", "SiliconFlow (Global)", "chat-completions", "compatible",
+     "https://api.siliconflow.com/v1", app::images::brand_siliconcloud, ""},
+    {"opencode-go", "OpenCode Go", "chat-completions", "compatible",
+     "https://opencode.ai/zen/go/v1", app::images::brand_opencode, "minimax-m3.1-flash"},
+    {"opencode-zen", "OpenCode Zen", "chat-completions", "compatible",
+     "https://opencode.ai/zen/v1", app::images::brand_opencode, "kimi-k3"},
+    {"xai", "xAI (Grok)", "chat-completions", "compatible",
+     "https://api.x.ai/v1", app::images::brand_xai, "grok-4.7"},
+    {"mistral", "Mistral AI", "chat-completions", "compatible",
+     "https://api.mistral.ai/v1", app::images::brand_mistral, "mistral-large-latest"},
+    {"groq", "Groq", "chat-completions", "compatible",
+     "https://api.groq.com/openai/v1", app::images::brand_groq, ""},
+    {"together", "Together AI", "chat-completions", "compatible",
+     "https://api.together.xyz/v1", app::images::brand_together, ""},
+    {"fireworks", "Fireworks AI", "chat-completions", "compatible",
+     "https://api.fireworks.ai/inference/v1", app::images::brand_fireworks, ""},
+    {"modelscope", "ModelScope", "chat-completions", "compatible",
+     "https://api-inference.modelscope.cn/v1", app::images::brand_modelscope, ""},
+    {"ollama", "Ollama (Local)", "chat-completions", "compatible",
+     "http://127.0.0.1:11434/v1", app::images::brand_ollama, ""},
+    {"lmstudio", "LM Studio (Local)", "chat-completions", "compatible",
+     "http://127.0.0.1:1234/v1", app::images::brand_lmstudio, ""},
+    {"custom", "", "", "", "", app::images::ic_agents, "", true},
 };
+
+const ProviderPreset& PresetFor(const std::string& base) {
+  for (const auto& preset : provider_presets)
+    if (!preset.custom && base == preset.base_url) return preset;
+  return provider_presets[std::size(provider_presets) - 1];
+}
 
 int WireProtocolIndex(std::string_view protocol) {
   for (int i = 0; i < std::size(wire_protocols); ++i) {
@@ -155,11 +232,6 @@ int ChatDialectIndex(std::string_view provider) {
   return std::size(chat_dialects) - 1;
 }
 
-struct EffortChoice {
-  std::string value;
-  std::string label;
-};
-
 std::string EffortText(const std::string& effort) {
   if (effort.empty()) return "Default (provider)";
   if (effort == "none") return "Off / Minimal";
@@ -169,29 +241,10 @@ std::string EffortText(const std::string& effort) {
   return effort;
 }
 
-// The provider editor sets a shared value. Only offer advertised levels common to the selected models.
-std::vector<EffortChoice> EffortChoices(const ModelEfforts& catalog, const std::vector<std::string>& ids,
-                                        const std::string& current) {
-  std::optional<std::vector<std::string>> levels;
-  for (const auto& id : ids) {
-    auto entry = catalog.find(id);
-    if (entry == catalog.end()) continue;
-    if (!levels) levels = entry->second;
-    else std::erase_if(*levels, [&](const auto& value) {
-      return std::ranges::find(entry->second, value) == entry->second.end();
-    });
-  }
-  if (!levels) levels = std::vector<std::string>{"none", "low", "medium", "high"};
-  if (!current.empty() && std::ranges::find(*levels, current) == levels->end()) levels->push_back(current);
-  std::vector<EffortChoice> choices{{"", EffortText("")}};
-  for (const auto& level : *levels) choices.push_back({level, EffortText(level)});
-  return choices;
-}
-
 std::string ProviderLabel(const ProviderInfo& info, const std::string& base) {
   if (!info.name.empty()) return info.name;
-  for (const auto& preset : provider_presets)
-    if (!preset.custom && base == preset.base_url) return std::string(preset.label);
+  const auto& preset = PresetFor(base);
+  if (!preset.custom) return std::string(preset.label);
   return base;
 }
 
@@ -213,16 +266,61 @@ std::optional<std::uint32_t> TokenLimit(std::string_view text) {
   return value;
 }
 
+void ToggleEffort(State<ModelEfforts> disabled, const std::string& id, const std::string& level, bool enabled) {
+  auto next = disabled.Get();
+  auto& list = next[id];
+  std::erase(list, level);
+  if (!enabled) list.push_back(level);
+  if (list.empty()) next.erase(id);
+  disabled = std::move(next);
+}
+
 [[huxerui::composable]]
-View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
+View EffortChecks(std::string id, const ProviderInfo& info, const std::string& active,
+                  State<ModelEfforts> custom, State<ModelEfforts> disabled) {
+  auto field = UseState(TextEditingValue{});
+  const auto levels = info.EffortLevels(id, active);
+  std::vector<View> checks;
+  for (const auto& level : levels) {
+    checks.push_back(Checkbox(EffortText(level), info.EffortEnabled(id, level))
+        .OnChanged([disabled, id, level](bool on) { ToggleEffort(disabled, id, level, on); })
+        .Key("effort-" + level));
+  }
+  auto add = [field, custom, disabled, id, levels] {
+    const auto level = field->text;
+    if (!ValidEffort(level)) return;
+    if (std::ranges::find(levels, level) == levels.end()) {
+      auto next = custom.Get();
+      next[id].push_back(level);
+      custom = std::move(next);
+    }
+    ToggleEffort(disabled, id, level, true);
+    field = TextEditingValue{};
+  };
+  return Column {
+    Text(app::strings::effort_choices, TextRole::Label).With(Foreground(UseTheme().colors.on_surface_variant)),
+    checks.empty() ? View{} : Flow(std::move(checks)).With(Spacing(10.0F)),
+    Row {
+      TextField(field).Variant(TextFieldVariant::Outlined).Placeholder(app::strings::effort_edit)
+          .OnChanged([field](const TextEditingValue& value) { field = value; })
+          .OnSubmitted(add).With(Grow()).Key("provider-custom-effort"),
+      ActionIcon(app::images::ic_plus, app::strings::effort_add, add, false, ValidEffort(field->text), "add-effort"),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+    field->text.empty() || ValidEffort(field->text) ? View{} :
+        Text(app::strings::effort_hint, TextRole::Label).With(Foreground(UseTheme().colors.error)),
+  }.With(Spacing(6.0F), Padding(EdgeInsets{.bottom = 8.0F, .left = 20.0F}), CrossAlign(CrossAxisAlignment::Stretch))
+      .Key("model-reasoning-effort");
+}
+
+[[huxerui::composable]]
+View ProviderEditor(ProviderAccount account_data, std::function<void()> close, bool embedded) {
   const auto& models = account_data.models;
   const bool adding = models.empty();
   const ModelVersion input = adding ? ModelVersion{} : models.front();
-  std::string initial_names;
-  for (const auto& model : models) {
-    if (!initial_names.empty()) initial_names += ", ";
-    initial_names += model.endpoint.model;
-  }
+  std::vector<std::string> initial_names;
+  for (const auto& model : models) initial_names.push_back(model.endpoint.model);
+  auto ids = UseState(initial_names);
+  auto expanded = UseState(initial_names.size() == 1 ? initial_names.front() : std::string{});
   auto state = UseService<AgentAppState>();
   constexpr int custom_index = static_cast<int>(std::size(provider_presets)) - 1;
   int initial_provider = 0;
@@ -243,11 +341,8 @@ View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
   auto selected_dialect = UseState(ChatDialectIndex(input.endpoint.protocol == "chat-completions"
       ? input.endpoint.provider : provider_presets[initial_provider].provider));
   auto images = UseState(input.image_input);
-  const bool mixed = std::ranges::any_of(models, [&](const auto& m) {
-    return m.reasoning_effort != input.reasoning_effort;
-  });
-  auto effort = UseState(mixed ? std::string("@mixed") : input.reasoning_effort);
-  auto custom = UseState(TextEditingValue{});
+  auto custom = UseState(account_data.info.custom_efforts);
+  auto disabled = UseState(account_data.info.disabled_efforts);
   auto catalog = UseState(EffortCatalog{input.endpoint.base_url.value_or(""), account_data.info.efforts});
 
   const auto& wire = wire_protocols[selected_protocol.Get()];
@@ -256,7 +351,7 @@ View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
   if (protocol == "chat-completions") provider_tag = std::string(chat_dialects[selected_dialect.Get()].provider);
   const bool supports_images = protocol == "chat-completions" || protocol == "generate-content" ||
                                protocol == "interactions";
-  auto name = UseState(TextEditingValue::FromText(initial_names));
+  auto name = UseState(TextEditingValue{});
   auto url = UseState(TextEditingValue::FromText(input.endpoint.base_url.value_or(std::string(wire.default_url))));
   auto token = UseState(TextEditingValue{});
   auto context = UseState(TextEditingValue::FromText(input.context_window ? std::to_string(input.context_window) : ""));
@@ -278,23 +373,57 @@ View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
   ProviderQuery query{base, protocol, info};
   const bool urls_valid = !ProviderUrls(query).empty() && !ProviderUrls({base, protocol, info, true}).empty() &&
                           (!post.Get() || !balance_url->text.empty());
-  const auto names = SplitModels(name->text);
-  if (catalog->base == base) {
-    for (const auto& id : names)
+  auto names = ids.Get();
+  for (const auto& id : SplitModels(name->text))
+    if (std::ranges::find(names, id) == names.end()) names.push_back(id);
+  for (const auto& id : names) {
+    if (catalog->base == base)
       if (auto it = catalog->models.find(id); it != catalog->models.end()) info.efforts.emplace(*it);
+    if (auto it = custom->find(id); it != custom->end()) info.custom_efforts.emplace(*it);
+    if (auto it = disabled->find(id); it != disabled->end()) info.disabled_efforts.emplace(*it);
   }
-  const bool editing_custom = effort.Get() == "@custom";
-  const bool keep = effort.Get() == "@mixed";
-  const auto value = editing_custom ? custom->text : keep ? std::string{} : effort.Get();
-  auto choices = EffortChoices(info.efforts, names, mixed ? "" : input.reasoning_effort);
-  if (mixed) choices.push_back({"@mixed", UseString(app::strings::effort_mixed)});
-  choices.push_back({"@custom", UseString(app::strings::effort_custom)});
-  auto selected = std::ranges::find(choices, effort.Get(), &EffortChoice::value);
-  if (selected == choices.end()) {
-    choices.insert(choices.end() - 1, {effort.Get(), EffortText(effort.Get())});
-    selected = choices.end() - 2;
+  auto add_models = [ids, name, expanded, names] {
+    if (names.size() > ids->size()) expanded = names.back();
+    ids = names;
+    name = TextEditingValue{};
+  };
+  std::vector<View> suggestions;
+  if (base == provider_presets[selected_preset.Get()].base_url) {
+    for (const auto& id : SplitModels(provider_presets[selected_preset.Get()].suggestions)) {
+      if (std::ranges::find(names, id) != names.end()) continue;
+      suggestions.push_back(CompactPillButton(id, [ids, expanded, id] {
+        auto next = ids.Get();
+        next.push_back(id);
+        ids = std::move(next);
+        expanded = id;
+      }, app::images::ic_plus, false, true, "suggest/" + id));
+    }
   }
-  const auto effort_index = static_cast<std::size_t>(selected - choices.begin());
+  std::vector<View> model_rows;
+  for (const auto& id : ids.Get()) {
+    const bool open = expanded.Get() == id;
+    View levels;
+    if (open) {
+      auto existing = std::ranges::find_if(models, [&](const auto& m) { return m.endpoint.model == id; });
+      levels = EffortChecks(id, info, existing == models.end() ? "" : existing->reasoning_effort, custom, disabled);
+    }
+    model_rows.push_back(Column {
+      Row {
+        Row {
+          Icon(open ? app::images::ic_chevron_down : app::images::ic_chevron_right),
+          Text(id).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis).With(Grow()),
+        }.With(Spacing(6.0F), Grow(), Frame{.height = 34.0F}, CrossAlign(CrossAxisAlignment::Center))
+            .OnClick([expanded, id, open] { expanded = open ? std::string{} : id; }).Key("provider-model/" + id),
+        ActionIcon(app::images::ic_trash, app::strings::provider_model_remove, [ids, expanded, id] {
+          auto next = ids.Get();
+          std::erase(next, id);
+          ids = std::move(next);
+          if (expanded.Get() == id) expanded = std::string{};
+        }, false, true, "remove-model/" + id, 28.0F),
+      }.With(CrossAlign(CrossAxisAlignment::Center)),
+      std::move(levels),
+    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)).Key("model-row/" + id));
+  }
   View dialect_field;
   if (protocol == "chat-completions") {
     dialect_field = Column {
@@ -309,7 +438,7 @@ View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
   }
 
   auto saving = UseState(false);
-  const bool valid = !state->busy && (!editing_custom || ValidEffort(value)) && limits_valid && urls_valid && (reuse || !token->text.empty()) &&
+  const bool valid = !state->busy && limits_valid && urls_valid && (reuse || !token->text.empty()) &&
                      !names.empty();
   auto submit = [=](bool test) {
     if (!valid) return;
@@ -320,7 +449,7 @@ View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
       model.endpoint = {provider_tag, id, protocol, base};
       model.credential_ref = input.credential_ref;
       model.image_input = supports_images && images.Get();
-      if (!keep) model.reasoning_effort = value;
+      if (!info.EffortEnabled(id, model.reasoning_effort)) model.reasoning_effort.clear();
       model.context_window = *window;
       model.max_output_tokens = *cap;
       batch.push_back(std::move(model));
@@ -334,30 +463,39 @@ View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
     token = TextEditingValue{};
   };
   Lifecycle([state] { return [state] { state->CancelTest(); }; });
-  Lifecycle([dialog, saving, busy = state->busy.Get(), notice = state->notice.Get(), failed = state->error->has_value()] {
+  Lifecycle([close, saving, busy = state->busy.Get(), notice = state->notice.Get(), failed = state->error->has_value()] {
     if (!saving.Get() || busy) return;
     if (!failed && (notice == ModelNotice::Saved || notice == ModelNotice::MemoryOnly)) {
       saving = false;
-      dialog.Dismiss();
+      close();
     } else {
       saving = false;
     }
   }, saving.Get(), state->busy.Get(), state->notice.Get(), state->error->has_value());
 
-  return DialogFrame(DialogSize::Standard, {
-    DialogHeader(adding ? app::strings::provider_new : app::strings::provider_edit),
+  std::vector<View> fields{
+    embedded ? View{} : DialogHeader(adding ? app::strings::provider_new : app::strings::provider_edit),
     Column {
       Text(app::strings::model_provider, TextRole::Label)
           .With(Foreground(UseTheme().colors.on_surface_variant)),
-      Select(provider_presets, static_cast<std::size_t>(selected_preset.Get()), [](const ProviderPreset& item) {
-        return Text(item.custom ? StringVariant(app::strings::model_provider_custom) : StringVariant(item.label))
+      Select(provider_presets, static_cast<std::size_t>(selected_preset.Get()),
+             [custom_label = UseString(app::strings::model_provider_custom)](const ProviderPreset& item) {
+        const auto label = item.custom ? custom_label : std::string(item.label);
+        return Row {
+          Icon(item.logo, 18.0F),
+          Text(label).LineLimit(1).Overflow(TextOverflow::Ellipsis),
+        }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center), Semantics{.label = label})
             .Key("model-provider-" + std::string(item.id));
       }).OnChanged([selected_preset, selected_protocol, selected_dialect, url, images](std::size_t next) {
         const int idx = static_cast<int>(next);
         if (selected_preset.Get() == idx) return;
         const auto& next_preset = provider_presets[idx];
+        const auto previous = provider_presets[selected_preset.Get()].base_url;
         selected_preset = idx;
-        if (next_preset.custom) return;
+        if (next_preset.custom) {
+          if (url->text == previous) url = TextEditingValue{};
+          return;
+        }
         const int next_protocol = WireProtocolIndex(next_preset.protocol);
         if (next_protocol != selected_protocol.Get()) images = false;
         selected_protocol = next_protocol;
@@ -380,27 +518,21 @@ View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
     TextField(url).Variant(TextFieldVariant::Outlined).Label(app::strings::base_url)
         .Placeholder(StringVariant(wire.default_url))
         .OnChanged([url](const TextEditingValue& value) { url = value; }).Key("model-url"),
-    TextField(name).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_ids)
-        .Placeholder(app::strings::provider_models_hint)
-        .OnChanged([name](const TextEditingValue& value) { name = value; }).Key("model-name"),
-    Column {
-      Text(app::strings::effort_title, TextRole::Label)
-          .With(Foreground(UseTheme().colors.on_surface_variant)),
-      Select(choices, effort_index, [](const EffortChoice& item) {
-        return Text(item.label).Key(item.value.empty() ? "effort/@default" : "effort-" + item.value);
-      }).OnChanged([effort, choices](std::size_t index) {
-        effort = choices.at(index).value;
-      }).Key("model-reasoning-effort"),
-      editing_custom ? TextField(custom).Variant(TextFieldVariant::Outlined).Label(app::strings::effort_edit)
-          .Placeholder("xhigh").OnChanged([custom](const TextEditingValue& text) { custom = text; })
-          .Key("provider-custom-effort") : View{},
-      editing_custom && !ValidEffort(value) ? Text(app::strings::effort_hint, TextRole::Label)
-          .With(Foreground(UseTheme().colors.on_surface_variant)) : View{},
-    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
     ProviderSecret(token, reuse ? input.credential_ref : "", base, "model-secret"),
     input.credential_ref.empty() ? View{} :
         Text(app::strings::provider_shared, TextRole::Label).With(Foreground(UseTheme().colors.on_surface_variant)),
-    ProviderLookup(query, reuse ? input.credential_ref : "", token, name, catalog),
+    ProviderLookup(query, reuse ? input.credential_ref : "", token, ids, catalog)
+        .Key("lookup/" + base + "/" + protocol),
+    Row {
+      TextField(name).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_ids)
+          .Placeholder(app::strings::provider_models_hint)
+          .OnChanged([name](const TextEditingValue& value) { name = value; })
+          .OnSubmitted(add_models).With(Grow()).Key("model-name"),
+      ActionIcon(app::images::ic_plus, app::strings::provider_model_add, add_models, false,
+                 names.size() > ids->size(), "add-model-id"),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+    suggestions.empty() ? View{} : Flow(std::move(suggestions)).With(Spacing(6.0F)),
+    model_rows.empty() ? View{} : Column(std::move(model_rows)).With(CrossAlign(CrossAxisAlignment::Stretch)),
     TextField(account).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_name)
         .OnChanged([account](const TextEditingValue& value) { account = value; }).Key("provider-account"),
     SecondaryButton(app::strings::provider_api, [advanced] { advanced = !advanced.Get(); }, true, "provider-api"),
@@ -435,13 +567,34 @@ View ProviderDialog(DialogContext dialog, ProviderAccount account_data) {
     }, 8.0F, 0.0F) : View{},
     state->error->has_value() ? StatusBanner(BannerTone::Error, HostError(state->error->value())) : View{},
     ModelFeedback(),
-  }, Row {
+  };
+  View actions = Row {
     state->testing ? SecondaryButton(app::strings::cancel_test, [state] { state->CancelTest(); })
                    : SecondaryButton(app::strings::test_connection, [submit] { submit(true); }, valid, "probe"),
     Spacer(),
-    SecondaryButton(app::strings::close, [dialog] { dialog.Dismiss(); }),
-    Button(app::strings::save).OnClick([submit] { submit(false); }).With(Enabled{valid}),
-  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+    SecondaryButton(app::strings::close, close, !saving.Get(), "provider-close"),
+    Button(app::strings::save).OnClick([submit] { submit(false); }).With(Enabled{valid}).Key("provider-save"),
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center));
+  if (!embedded) return DialogFrame(DialogSize::Standard, std::move(fields), std::move(actions));
+  return Column {
+    ScrollView {
+      Row {
+        Column(std::move(fields)).With(Grow(), Frame{.max_width = 640.0F}, Padding(18.0F),
+            CrossAlign(CrossAxisAlignment::Stretch), Spacing(10.0F)),
+      }.With(MainAlign(MainAxisAlignment::Center)),
+    }.With(Grow(), ScrollBar()),
+    Divider(),
+    Row {
+      Column { std::move(actions) }.With(Grow(), Frame{.max_width = 640.0F},
+          Padding(EdgeInsets::Symmetric(18.0F, 10.0F)), CrossAlign(CrossAxisAlignment::Stretch)),
+    }.With(MainAlign(MainAxisAlignment::Center)),
+  }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch)).Key("provider-editor");
+}
+
+void ShowProviderDialog(DialogHandle dialogs, ProviderAccount provider) {
+  dialogs.Show([provider](DialogContext context) {
+    return ProviderEditor(provider, [context] { context.Dismiss(); }, false);
+  });
 }
 
 } // namespace
@@ -477,16 +630,16 @@ View CredentialPrompt(bool rejected) {
 }
 
 [[huxerui::composable]]
-View RunFeedback() {
+std::optional<View> RunFeedback() {
   auto state = UseService<AgentAppState>();
   auto chat = state->conversation.Get();
   auto snapshot = chat ? chat->Snapshot() : nullptr;
-  if (!snapshot || snapshot->runs.empty()) return View{};
+  if (!snapshot || snapshot->runs.empty()) return {};
   const auto root = std::ranges::find_if(snapshot->runs.rbegin(), snapshot->runs.rend(),
                                          [](const auto& run) { return !run.parent; });
-  if (root == snapshot->runs.rend()) return View{};
+  if (root == snapshot->runs.rend()) return {};
   const auto& last = *root;
-  if (last.state != kit::RunState::Failed || !last.failure) return View{};
+  if (last.state != kit::RunState::Failed || !last.failure) return {};
   using enum kit::ErrorCode;
   auto code = last.failure->code;
   if (code == Conflict && last.failure->provider_code == "expired_plan") return Text(app::strings::change_conflict);
@@ -499,7 +652,7 @@ View RunFeedback() {
   if (last.failure->provider_code == "stream_interrupted") return Text(app::strings::interrupted);
   if (code == DeadlineExceeded || code == ProtocolError || code == ProviderFailure || code == PermissionDenied)
     return Text(ConnectionError(code));
-  return View{};
+  return {};
 }
 
 namespace {
@@ -656,7 +809,7 @@ View GeneralSection(bool show_header = true) {
 }
 
 [[huxerui::composable]]
-View ModelsSection(bool show_header = true) {
+View ModelsSection(bool show_header = true, std::function<void(ProviderAccount)> open = {}) {
   auto state = UseService<AgentAppState>();
   auto dialogs = UseDialog();
   auto echo = UseString(app::strings::local_echo);
@@ -683,10 +836,11 @@ View ModelsSection(bool show_header = true) {
     const auto base = first.endpoint.base_url.value_or("");
     const auto label = ProviderLabel(info, base);
     const auto& theme = UseTheme();
-    auto edit = [dialogs, state, provider] {
+    auto edit = [dialogs, state, provider, open] {
       state->notice = ModelNotice::None;
       state->error = std::nullopt;
-      dialogs.Show([provider](DialogContext context) { return ProviderDialog(context, provider); });
+      if (open) open(provider);
+      else ShowProviderDialog(dialogs, provider);
     };
     auto remove = [dialogs, state, id = info.id, label] {
       dialogs.Show(app::strings::delete_provider, StringVariant::Format(app::strings::delete_provider_reason, label),
@@ -694,22 +848,33 @@ View ModelsSection(bool show_header = true) {
         state->DeleteProvider(id);
       });
     };
-    std::string ids;
+    std::vector<View> model_rows;
+    bool is_default = false;
     for (const auto& model : models) {
-      if (!ids.empty()) ids += ", ";
-      ids += model.endpoint.model;
+      const bool selected_model = model.ref.id.value == current;
+      is_default |= selected_model;
+      model_rows.push_back(Row {
+        Text(model.endpoint.model, TextRole::Label).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis).With(Grow()),
+        selected_model ? Badge(app::strings::default_model, BadgeTone::Accent) :
+            ActionIcon(app::images::ic_check, app::strings::provider_use_default, [state, id = model.ref.id] {
+              state->SelectModel(id, false);
+            }, false, !state->busy && !state->Disabled(model.ref.id), "make-default/" + model.ref.id.value, 28.0F),
+      }.With(CrossAlign(CrossAxisAlignment::Center), Spacing(6.0F), Frame{.height = 30.0F})
+          .Key("account-model/" + model.ref.id.value));
     }
     rows.push_back(Column {
       Row {
+        Icon(PresetFor(base).logo, 22.0F, theme.colors.on_surface),
         Text(label, TextRole::Title).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
-        Badge(std::to_string(models.size()), BadgeTone::Neutral),
+        is_default ? Badge(app::strings::provider_default, BadgeTone::Accent) :
+            Badge(std::to_string(models.size()), BadgeTone::Neutral),
         ActionIcon(app::images::ic_settings, app::strings::provider_edit, edit, false,
                    !state->busy && !state->Disabled(first.ref.id), "provider-edit", 30.0F),
         ActionIcon(app::images::ic_trash, app::strings::delete_provider, remove, false, !state->busy, "provider-delete", 30.0F),
       }.With(CrossAlign(CrossAxisAlignment::Center), Spacing(6.0F)),
       label == base ? View{} : Text(base, TextRole::Label).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis)
           .With(Foreground(theme.colors.on_surface_variant)),
-      Text(ids, TextRole::Label).LineLimit(2).Overflow(TextOverflow::Ellipsis),
+      Column(std::move(model_rows)).With(CrossAlign(CrossAxisAlignment::Stretch)),
       // Old single-model accounts can be disabled in profiles created before provider settings.
       models.size() == 1 && state->Disabled(first.ref.id) ?
           SecondaryButton(app::strings::enable, [state, model = first.ref.id] {
@@ -914,9 +1079,9 @@ View TerminalSection(bool show_header = true) {
 #endif
 
 [[huxerui::composable]]
-View SettingsSectionBody(int section) {
+View SettingsSectionBody(int section, std::function<void(ProviderAccount)> open) {
   switch (section) {
-    case kModels: return ModelsSection(false);
+    case kModels: return ModelsSection(false, open);
     case kInstructions: return InstructionsSection(false);
     case kMcp: return McpSection(false);
 #if ARIAMIST_DESKTOP
@@ -976,11 +1141,21 @@ View SettingsPage() {
   select.trigger_shadow.reset();
   select.corner_radii = CornerRadii{8.0F};
   select.minimum_height = 36.0F;
-  auto edit = [dialogs, state] {
+  auto editor = UseState(std::shared_ptr<ProviderAccount>{});
+  const bool editing = section == kModels && editor.Get() != nullptr;
+  Lifecycle([editor, section] {
+    if (section != kModels) editor = std::shared_ptr<ProviderAccount>{};
+  }, section);
+  auto open = [dialogs, state, editor](ProviderAccount provider) {
     state->notice = ModelNotice::None;
     state->error = std::nullopt;
-    dialogs.Show([](DialogContext context) { return ProviderDialog(context, {}); });
+#if ARIAMIST_DESKTOP
+    editor = std::make_shared<ProviderAccount>(std::move(provider));
+#else
+    ShowProviderDialog(dialogs, std::move(provider));
+#endif
   };
+  auto close = [editor] { editor = std::shared_ptr<ProviderAccount>{}; };
   View compact_nav;
   if (compact) {
     auto style = UseEnvironment<ChipStyle>();
@@ -1009,31 +1184,16 @@ View SettingsPage() {
       tab(kAbout, "settings-nav-about"),
     }.With(Spacing(4.0F)));
   }
-  return Column {
-    Row {
-      compact ? ActionIcon(app::images::ic_arrow_left, app::strings::back_to_chats,
-                           [workspace] { workspace->show_settings = false; }, false, true, "settings-back", 28.0F)
-              : View{},
-      Text(SettingsSectionTitle(section), TextRole::Title)
-          .LineLimit(1)
-          .Overflow(TextOverflow::Ellipsis)
-          .With(Grow(), Foreground(theme.colors.on_surface)),
-      section == kModels && !state->Models().empty()
-          ? SecondaryButton(app::strings::provider_new, edit, true, "add-model")
-          : View{},
-    }.With(
-        Frame{.height = kHeaderHeight},
-        Spacing(8.0F),
-        Padding(EdgeInsets::Symmetric(compact ? 12.0F : 18.0F, 0.0F)),
-        CrossAlign(CrossAxisAlignment::Center),
-        Background(theme.colors.surface)
-    ),
-    ScrollView {
+  View body;
+  if (editing) {
+    body = ProvideEnvironment(std::move(select), ProviderEditor(*editor.Get(), close, true));
+  } else {
+    body = ScrollView {
       Row {
         Column {
           compact ? std::move(compact_nav) : View{},
           ProvideEnvironment(DividerStyle{theme.colors.outline, 1.0F},
-              ProvideEnvironment(std::move(select), SettingsSectionBody(section))),
+              ProvideEnvironment(std::move(select), SettingsSectionBody(section, open))),
         }.With(
             Frame{.max_width = 640.0F},
             Grow(),
@@ -1042,7 +1202,30 @@ View SettingsPage() {
             CrossAlign(CrossAxisAlignment::Stretch)
         ),
       }.With(MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Start)),
-    }.With(Grow(1.0F), ScrollBar()),
+    }.With(Grow(1.0F), ScrollBar());
+  }
+  return Column {
+    Row {
+      editing ? ActionIcon(app::images::ic_arrow_left, app::strings::close, close, false, !state->busy, "back-to-providers", 28.0F) :
+      compact ? ActionIcon(app::images::ic_arrow_left, app::strings::back_to_chats,
+                           [workspace] { workspace->show_settings = false; }, false, true, "settings-back", 28.0F)
+              : View{},
+      Text(editing ? (editor.Get()->models.empty() ? app::strings::provider_new : app::strings::provider_edit)
+                   : SettingsSectionTitle(section), TextRole::Title)
+          .LineLimit(1)
+          .Overflow(TextOverflow::Ellipsis)
+          .With(Grow(), Foreground(theme.colors.on_surface)),
+      section == kModels && !editing && !state->Models().empty()
+          ? SecondaryButton(app::strings::provider_new, [open] { open({}); }, true, "add-model")
+          : View{},
+    }.With(
+        Frame{.height = kHeaderHeight},
+        Spacing(8.0F),
+        Padding(EdgeInsets::Symmetric(compact ? 12.0F : 18.0F, 0.0F)),
+        CrossAlign(CrossAxisAlignment::Center),
+        Background(theme.colors.surface)
+    ),
+    std::move(body),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface)).Key("settings-page");
 }
 
@@ -1053,7 +1236,7 @@ View SettingsDialog(DialogContext dialog) {
   auto edit = [dialogs, state] {
     state->notice = ModelNotice::None;
     state->error = std::nullopt;
-    dialogs.Show([](DialogContext context) { return ProviderDialog(context, {}); });
+    ShowProviderDialog(dialogs, {});
   };
   return DialogFrame(DialogSize::Wide, {
     GeneralSection(),
@@ -1102,12 +1285,15 @@ View EffortPicker(ModelVersion model) {
                                                    : EffortText(model.reasoning_effort);
   return CompactPillButton(label, [=] {
     auto info = ProviderInfo::Decode(state->Preference("provider/" + model.credential_ref));
-    auto choices = EffortChoices(info.efforts, {model.endpoint.model}, model.reasoning_effort);
     std::vector<MenuEntry> entries;
-    for (const auto& choice : choices) {
-      entries.emplace_back(MenuItem(choice.label, [state, model, effort = choice.value] {
+    const auto& id = model.endpoint.model;
+    auto levels = info.EffortLevels(id, model.reasoning_effort);
+    levels.insert(levels.begin(), std::string{});
+    for (const auto& effort : levels) {
+      if (!info.EffortEnabled(id, effort)) continue;
+      entries.emplace_back(MenuItem(EffortText(effort), [state, model, effort] {
         state->SetReasoningEffort(model, effort);
-      }).Checked(model.reasoning_effort == choice.value));
+      }).Checked(model.reasoning_effort == effort));
     }
     entries.emplace_back(MenuSection{});
     entries.emplace_back(MenuItem(app::strings::effort_custom, [dialogs, model] {
