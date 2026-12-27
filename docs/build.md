@@ -90,7 +90,7 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 
 For a version tag such as `v0.1.11`, the [per-platform workflow](../.github/workflows/platform.yml) publishes each platform immediately after its own checks pass. Build jobs have read access and archive diagnostic files even on failure. A separate upload job downloads only its validated artifact, checks that the tag matches the project version and the checked-out commit, and uploads only that platform's packages. The first publisher creates the release if needed. Existing release notes are preserved.
 
-Windows publishes the installer, Linux publishes both DEB and RPM, macOS publishes a DMG, Android publishes two lowercase `.apk` files and Web publishes a tarball. Unsigned APKs keep the `-unsigned` suffix. The iOS simulator archive stays in Actions. Retry a failed job on the same tag to add its packages. A manual dispatch may specify `release_tag` when the selected ref points at that tag's commit. Run `python3 tests/stage_release.py` to check package selection locally.
+Windows publishes the installer, Linux publishes both DEB and RPM, macOS publishes a DMG, Android publishes two lowercase `.apk` files and Web publishes a tarball. Unsigned APKs keep the `-unsigned` suffix. The iOS simulator archive stays in Actions. To retry just one platform, select it in **Run workflow** and specify `release_tag` with a ref that points at that tag's commit. For example, run `gh workflow run linux.yml --ref v0.1.11 -f platform=macos -f release_tag=v0.1.11`. Run `python3 tests/stage_release.py` to check package selection locally.
 
 ## Project site
 

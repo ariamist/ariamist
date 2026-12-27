@@ -5,6 +5,9 @@ on:
       target:
         required: true
         type: string
+      enabled:
+        type: boolean
+        default: true
       runner:
         required: true
         type: string
@@ -29,6 +32,7 @@ permissions:
 
 jobs:
   build:
+    if: inputs.enabled
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 120
     continue-on-error: ${{ inputs.nonblocking }}

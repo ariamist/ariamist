@@ -119,12 +119,13 @@ struct ProviderPreset {
   std::string_view protocol;
   std::string_view provider;
   std::string_view base_url;
-  ImageResource logo;
+  // Generated image IDs initialize dynamically. Never copy one during static initialization.
+  const ImageResource& logo;
   std::string_view suggestions;
   bool custom = false;
 };
 
-const ProviderPreset provider_presets[] = {
+constexpr ProviderPreset provider_presets[] = {
     {"openai", "OpenAI", "chat-completions", "openai",
      "https://api.openai.com/v1", app::images::brand_openai, "gpt-5.4,gpt-5-mini"},
     {"deepseek", "DeepSeek", "chat-completions", "deepseek",

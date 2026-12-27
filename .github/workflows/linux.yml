@@ -14,6 +14,11 @@ on:
       - '.github/workflows/pages.yml'
   workflow_dispatch:
     inputs:
+      platform:
+        description: 'Platform to build or republish'
+        type: choice
+        options: [all, windows, macos, ios, linux, android, web]
+        default: all
       release_tag:
         description: 'Optional release tag to publish (for example v0.1.0). Leave empty to build only.'
         required: false
@@ -39,9 +44,10 @@ jobs:
       contents: write
     with:
       target: ${{ matrix.target }}
+      enabled: ${{ !inputs.platform || inputs.platform == 'all' || inputs.platform == matrix.target }}
       runner: ${{ matrix.runner }}
       nonblocking: ${{ matrix.nonblocking == true }}
-      release_tag: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || '' }}
+      release_tag: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || inputs.release_tag || '' }}
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
