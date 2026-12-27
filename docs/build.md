@@ -96,6 +96,14 @@ Windows publishes the installer, Linux publishes both DEB and RPM, macOS publish
 
 The bilingual [Astro site](../site/) deploys separately through [GitHub Pages](../.github/workflows/pages.yml). From `site/`, use Node.js 24 and run `npm ci`, `npm run build` and `npm run preview`. Open `/ariamist/` and `/ariamist/en.html` on the preview server. Both pages share one template and a system, light or dark appearance preference. Only the static output in `site/dist/` is published. Keep provider configuration outside the site.
 
+### Linux package repositories
+
+After a version-tag build or a manual platform run finishes, Pages refreshes both repositories from the most recently published stable release containing both Linux packages. This also works if a different platform fails. Run **Project site** on `main` to refresh after replacing assets manually. [Collection](../site/scripts/fetch-packages.sh) checks the GitHub SHA-256 digests, package IDs, architectures and versions. A failed deployment leaves the previous site in place.
+
+[Signing](../site/scripts/sign-repositories.sh) uses the dedicated OpenPGP private key in the `github-pages` environment secret `LINUX_REPOSITORY_SIGNING_KEY`. Only the public key belongs in [site/public/ariamist.asc](../site/public/ariamist.asc). The fingerprint is `B5EE 0BFC F016 868B 0D4D 3632 4CB7 33CB 19CF EFB5`. Keep a private backup and revocation certificate outside the checkout. For rotation, update the public key, its pinned SHA-256 in [install.sh](../site/public/install.sh), the secret and this fingerprint together. Existing clients must install the replacement key.
+
+APT verifies the signed stable index under `/ariamist/apt`. DNF verifies both metadata and RPM signatures under `/ariamist/rpm`. The signed RPM on Pages differs from the unmodified GitHub release download. To remove the repository, delete only the Ariamist source and key files configured by the script (`/etc/apt/sources.list.d/ariamist.list` and `/etc/apt/keyrings/ariamist.asc`, or `/etc/yum.repos.d/ariamist.repo` and `/etc/pki/rpm-gpg/RPM-GPG-KEY-ariamist`). This leaves the installed app and user data intact.
+
 ## Project Layout
 
 - `CMakeLists.txt` / `HuxerUIProject.cmake` — CMake app configuration and HuxerUI integration.

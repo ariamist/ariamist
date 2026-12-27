@@ -2,6 +2,7 @@
 import {
   BookOpenText,
   Brain,
+  Copy,
   Cpu,
   FileDiff,
   GitBranch,
@@ -206,19 +207,58 @@ const boundaries = [
       </div>
     </section>
     <section id="start" class="wrap start">
-      <div>
-        <h2>{zh ? '在 Linux 上开始' : 'Get started on Linux'}</h2>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow" lang="en">LINUX &nbsp;/&nbsp; x86_64</p>
+          <h2>{zh ? '添加 Ariamist 软件源' : 'Add the Ariamist repository'}</h2>
+        </div>
+        <a href={repo + '/blob/main/site/public/install.sh'}>{zh ? '查看脚本' : 'Review script'} ↗</a>
+      </div>
+      <p>{zh
+        ? '以管理员权限运行脚本，自动识别 APT 或 DNF，添加签名密钥和软件源。应用需另行安装。'
+        : 'Run this script as root to add the signing key and repository for APT or DNF. Install the app separately.'}</p>
+      <div class="command">
+        <code id="repo-command" dir="ltr">curl -fsSL https://ariamist.github.io/<wbr />ariamist/install.sh | sudo sh</code>
+        <button type="button" data-copy data-done={zh ? '已复制' : 'Copied'} data-manual={zh ? '请手动复制' : 'Copy manually'}>
+          <Copy aria-hidden="true" size={16} />
+          <span aria-live="polite">{zh ? '复制' : 'Copy'}</span>
+        </button>
+      </div>
+      <p>{zh ? '按发行版选择一条安装命令，后续更新交给系统包管理器。' : 'Choose one install command. Your package manager handles future updates.'}</p>
+      <div class="packages">
+        <div><strong>APT · DEB</strong><code>sudo apt install org.ariamist.app</code></div>
+        <div><strong>DNF · RPM</strong><code>sudo dnf install org.ariamist.app</code></div>
+      </div>
+      <details>
+        <summary>{zh ? '从源码构建' : 'Build from source'}</summary>
         <p>{zh ? '安装 ' : 'Install the '}<a href="https://github.com/HuxerUI/HuxerUI">HuxerUI CLI</a>
           {zh ? ' 和' : ' and the '}<a href={repo + '/blob/main/docs/build.md#prerequisites'}>{zh ? '构建依赖' : 'build dependencies'}</a>{zh
             ? '，然后运行这些命令。首次启动用本地回声测试收发，无需密钥。'
             : ', then run these commands. Try Echo locally without an API key.'}</p>
-        <p>{zh ? '打开「设置 → 添加模型」，连接自己的模型服务。' : 'Open Settings → Add model to connect your provider.'}</p>
-      </div>
-      <pre tabindex="0" role="region" aria-label={zh ? 'Linux 构建命令' : 'Linux build commands'}><code>git clone https://github.com/ariamist/ariamist.git
+        <pre tabindex="0" role="region" aria-label={zh ? 'Linux 构建命令' : 'Linux build commands'}><code>git clone https://github.com/ariamist/ariamist.git
 cd ariamist
 huxerui doctor linux
 huxerui build linux
 huxerui run linux</code></pre>
+      </details>
+      <script>
+        const button = document.querySelector<HTMLButtonElement>('[data-copy]')!;
+        const label = button.querySelector('span')!;
+        const original = label.textContent;
+        const snippet = document.getElementById('repo-command')!;
+        let reset: number;
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(snippet.textContent!);
+            label.textContent = button.dataset.done!;
+          } catch {
+            window.getSelection()?.selectAllChildren(snippet);
+            label.textContent = button.dataset.manual!;
+          }
+          window.clearTimeout(reset);
+          reset = window.setTimeout(() => { label.textContent = original; }, 2500);
+        });
+      </script>
     </section>
   </main>
   <footer class="wrap">

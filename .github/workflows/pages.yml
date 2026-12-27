@@ -7,6 +7,9 @@ on:
       - 'resources/images/ariamist.png'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Platform builds']
+    types: [completed]
 permissions:
   contents: read
   pages: write
@@ -17,6 +20,14 @@ concurrency:
 
 jobs:
   deploy:
+    # Linux can publish even when another platform fails. Use only public
+    # release assets and the default branch, never workflow_run artifacts.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.event == 'workflow_dispatch' ||
+         (github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v')))))
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
@@ -25,6 +36,22 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Collect the latest complete Linux release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils createrepo-c rpm gnupg
+          python3 site/scripts/test-install.py
+          bash site/scripts/fetch-packages.sh "$RUNNER_TEMP/packages"
+          cp site/public/ariamist.asc "$RUNNER_TEMP/packages/"
+      - name: Sign and verify APT and DNF repositories
+        env:
+          SIGNING_KEY: ${{ secrets.LINUX_REPOSITORY_SIGNING_KEY }}
+        run: |
+          test -n "$SIGNING_KEY"
+          export -n SIGNING_KEY
+          bash site/scripts/sign-repositories.sh "$RUNNER_TEMP/packages" <<< "$SIGNING_KEY"
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -38,6 +65,10 @@ jobs:
           npm ci
           npm run build
           test -s dist/index.html && test -s dist/en.html
+          test -s dist/install.sh
+          grep -Fxq "  key_sha256=$(sha256sum dist/ariamist.asc | cut -d ' ' -f1)" dist/install.sh
+          cmp dist/ariamist.asc "$RUNNER_TEMP/packages/ariamist.asc"
+          mv "$RUNNER_TEMP"/packages/{apt,rpm} dist/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site/dist

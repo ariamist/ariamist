@@ -19,7 +19,15 @@ Ariamist 是一款跨平台 AI 助手，使用 C++23、[HuxerUI](https://github.
 
 ### 快速开始
 
-以 Linux 为例，先安装 Git、HuxerUI CLI、CMake、支持 C++23 的编译器和[系统依赖](docs/build.md#prerequisites)。首次构建需要联网。
+Linux x86_64 可以通过 [APT 或 DNF](https://ariamist.github.io/ariamist/#start) 安装。先[查看脚本](site/public/install.sh)，再运行以下命令添加软件源。
+
+```sh
+curl -fsSL https://ariamist.github.io/ariamist/install.sh | sudo sh
+```
+
+然后运行 `sudo apt install org.ariamist.app` 或 `sudo dnf install org.ariamist.app`。可用性取决于发行版能否提供所需依赖。
+
+从源码构建时，先安装 Git、HuxerUI CLI、CMake、支持 C++23 的编译器和[系统依赖](docs/build.md#prerequisites)。首次构建需要联网。
 
 ```bash
 git clone https://github.com/ariamist/ariamist.git
@@ -50,7 +58,15 @@ Ariamist is a cross-platform AI assistant built with C++23, [HuxerUI](https://gi
 
 ### Quick start
 
-On Linux, install Git, the HuxerUI CLI, CMake, a C++23 compiler and the [system dependencies](docs/build.md#prerequisites). The first build requires internet access.
+On x86_64 Linux, [review the setup script](site/public/install.sh), then add the [APT or DNF repository](https://ariamist.github.io/ariamist/en.html#start).
+
+```sh
+curl -fsSL https://ariamist.github.io/ariamist/install.sh | sudo sh
+```
+
+Run `sudo apt install org.ariamist.app` or `sudo dnf install org.ariamist.app`. Your distribution must provide the required dependencies.
+
+To build from source on Linux, install Git, the HuxerUI CLI, CMake, a C++23 compiler and the [system dependencies](docs/build.md#prerequisites). The first build requires internet access.
 
 ```bash
 git clone https://github.com/ariamist/ariamist.git
