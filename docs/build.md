@@ -43,6 +43,12 @@ Deploy the Web archive as one unit over HTTPS or loopback HTTP. Open `ariamist.h
 
 HuxerUI's tested Web transport rejects manual redirects before sending a request. The [Web compatibility patch](../cmake/huxerui-web-redirect.patch) makes Fetch reject the redirect itself, preserving the MCP restriction. It only applies to the known transport implementation in the managed build tree.
 
+### Desktop diagnostics and paginated chats
+
+The [composition report patch](../cmake/huxerui-composition-report.patch) lets the desktop app format a composition error before the platform reports it and add controls to the fallback page. The [task exception patch](../cmake/huxerui-task-exception.patch) keeps the original uncaught exception available to the terminate handler. Both patches apply only to build-managed desktop HuxerUI sources.
+
+The [earlier history patch](../cmake/agentkit-earlier-history.patch) keeps row padding on a layout node when the first virtual item loads older messages. To exercise the regression, run `ctest --test-dir build -R ariamist.rewind --output-on-failure`. The test creates a long Echo session, confirms a rewind, reopens the fork, requests earlier history, and verifies one-time recovery and local reports. A fork can start at a high event sequence because it inherits prior history.
+
 ## Offline tests
 
 The tests run without external models or real credentials. All desktop jobs check directory access, version conflicts and authorization expiry. The Ubuntu job requires modules. Test both the module and header configurations locally on Fedora. The signed updater test uses the OpenSSL 3 command line with an ephemeral signing key and a disposable installation. Linux protocol, workspace, MCP and updater tests use native GTK networking with local loopback servers. They share a private virtual display across each scenario’s subprocesses. Plain CTest uses `xvfb-run` with `xauth` or falls back to `gtk4-broadwayd` over private Unix sockets. If neither is installed, these cases skip with code 77. CI supplies a single Xvfb display for the full suite. Set `ARIAMIST_TEST_USE_DISPLAY=1` only to reuse a dedicated display or deliberately watch test windows on your desktop.
@@ -97,6 +103,12 @@ The bilingual [Astro site](../site/) deploys separately through [GitHub Pages](.
 
 ## Framework and community libraries
 
+Desktop builds resolve Lib-Archive before Office and PluginKit so both reuse the same target and revision.
+
+The Windows installer uses the application's DPI manifest and HuxerUI's `WindowTitleBar` with platform caption controls. On Windows 11, open the setup UI, drag its title bar between displays with different scaling, double-click to maximize and restore, and hover over the maximize button to check Snap Layouts. Check the stage label and action buttons at the minimum window size in light and dark mode.
+
+The Windows setup bundle uses [HuxerUI #259](https://github.com/HuxerUI/HuxerUI/pull/259) to check for running copies of `ariamist.exe` under registered MSI installation directories. Refresh older offline build trees before packaging. The MSI records `ARPINSTALLLOCATION` and the bundle uses the same MSI upgrade code to find it. Only the bundle disables MSI Restart Manager. Quiet and passive setup request a normal exit and fail with error 32 if the process remains open. The Windows smoke test starts a quiet repair with the app running and checks for a clean exit and session recovery.
+
 Every online CMake configuration resolves the latest default branch of HuxerUI, Lib-Ink, [Lib-Media](https://github.com/HuxerUI/Lib-Media), [Lib-AlphaVideo](https://github.com/HuxerUI/Lib-AlphaVideo), Lib-Markdown, Lib-RichEditor, Lib-AgentKit and, on native targets, Lib-SQLite and Lib-SecureStorage. Desktop builds also resolve Lib-Archive and [Lib-DesktopUpdater](https://github.com/HuxerUI/Lib-DesktopUpdater). [Dependencies.cmake](../cmake/Dependencies.cmake) resolves each HEAD to a full commit for that build. The framework builds from source. The libraries use `huxerui_use_library` with HTTPS URLs. Registering Media before AlphaVideo selects the same player for both. On Android, AlphaVideo ships native C++ sources compiled by CMake without a separate Gradle module. Registering Markdown and RichEditor first keeps AgentKit from selecting older revisions.
 
 Check `ariamist-dependencies.txt` in the build directory for resolved commits and compatibility patches. A failed refresh emits a warning and reuses the cached commit if available. To work offline after a successful online build, configure the same directory with `-DARIAMIST_OFFLINE=ON`. Set it back to `OFF` to resume updates.
@@ -123,7 +135,7 @@ When upstream Clang 23 or newer compiles Objective-C++ for Apple platforms, [Hux
 
 For Web, the static core and importing app use the same Emscripten PIC default. Enabling PIC only on the core changes Wasm target features such as `mutable-globals` and makes its compiled modules incompatible with the app.
 
-With HuxerUI 0.9.5 and a Lib-Markdown that supplies inline code backgrounds, the [span compatibility patch](../cmake/agentkit-span-background.patch) leaves rendering to the text spans.
+The [span compatibility patch](../cmake/agentkit-span-background.patch) only applies when Lib-Markdown supports inline code backgrounds and AgentKit still uses its legacy painter. AgentKit builds targeting HuxerUI 0.9.6 and later already use native text spans.
 
 The [composer surface patch](../cmake/agentkit-composer-surface.patch) uses the theme's raised surface and focus colors. The [follow-up patch](../cmake/agentkit-queue-steer.patch) reads the send mode from settings and retains per-message queue actions.
 

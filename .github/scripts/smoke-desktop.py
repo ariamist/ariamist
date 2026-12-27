@@ -74,7 +74,7 @@ def check_windows_snap_target(pid):
         user32.SetThreadDpiAwarenessContext(ct.c_void_p(previous))
 
 
-def launch(executable, environment, database):
+def launch(executable, environment, database, repair=None):
     with subprocess.Popen([executable], env=environment) as app:
         try:
             session = wait_for_session(app, database)
@@ -82,6 +82,11 @@ def launch(executable, environment, database):
             assert session == wait_for_session(app, database)
             if sys.platform == "win32":
                 check_windows_snap_target(app.pid)
+            if repair:
+                # The bundle must request a normal exit before it repairs the running app.
+                repair()
+                if app.poll() != 0:
+                    raise RuntimeError(f"Repair did not close Ariamist cleanly (exit code {app.returncode})")
             return session
         finally:
             if app.poll() is None:
@@ -107,7 +112,16 @@ def installed(package, env, root):
             raise RuntimeError("Expected a fresh Windows installation and one WiX bundle")
 
         def setup(action):
-            subprocess.run([package, "-" + action, "-quiet", "-norestart"], env=env, check=True, timeout=180)
+            log = root / f"{action}.log"
+            try:
+                subprocess.run([package, "-" + action, "-quiet", "-norestart", "-log", log],
+                               env=env, check=True, timeout=180)
+            except subprocess.SubprocessError:
+                for path in sorted(root.glob(f"{action}*.log")):
+                    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                        if "error 0x" in line.lower() or "Return value 3" in line:
+                            print(f"{path.name}: {line}", file=sys.stderr)
+                raise
 
         setup("install")
         try:
@@ -140,9 +154,7 @@ with TemporaryDirectory() as tmp:
         profile = data / "ariamist.sqlite3"
         if profile.exists():
             raise RuntimeError("Expected a fresh test profile")
-        created = launch(executable, env, profile)
-        if repair:
-            repair()
+        created = launch(executable, env, profile, repair)
         if created != launch(executable, env, profile):
             raise RuntimeError("Session changed on restart")
         print("Packaged app startup, initial Echo session and restart passed")

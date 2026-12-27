@@ -2,6 +2,7 @@
 #include <huxerui/media_player.h>
 #if ARIAMIST_DESKTOP
 #include <huxerui/office/view.h>
+#include "ui/diagnostics.h"
 #endif
 #include <huxerui/speech.h>
 #include <huxerui/terminal.h>
@@ -49,6 +50,7 @@ const huxerui::Application application{
         .single_instance = true,
         .application_hooks = {
 #if ARIAMIST_DESKTOP
+            ariamist::InstallDiagnostics,
             huxerui::office::Install, // Includes Media and Print.
 #else
             huxerui::media::Install,
@@ -70,5 +72,8 @@ const huxerui::Application application{
             ariamist::InstallPlugins,
 #endif
         },
+#if ARIAMIST_DESKTOP
+        .show_composition_error_details = true,
+#endif
     },
 };

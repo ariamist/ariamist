@@ -43,10 +43,10 @@ for src in linux_deb + linux_rpm:
 for src in (android_signed or android_unsigned):
     if src.name.endswith("-release-unsigned.apk"):
         abi = src.name.removeprefix("ariamist-").removesuffix("-release-unsigned.apk")
-        copy(src, f"ariamist-{version}-android-{abi}-unsigned.apk")
+        copy(src, f"ariamist-{version}-android-{abi}-unsigned.APK")
     else:
         abi = src.name.removeprefix("ariamist-").removesuffix("-release.apk")
-        copy(src, f"ariamist-{version}-android-{abi}.apk")
+        copy(src, f"ariamist-{version}-android-{abi}.APK")
 for src in web_bundle[:1]:
     copy(src, f"ariamist-{version}-web.tar.gz")
 for src in mac_dmg[:1]:

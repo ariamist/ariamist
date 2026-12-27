@@ -1,3 +1,5 @@
+#include "storage/diagnostics.h"
+#include "ui/diagnostics.h"
 #include "ui/design.h"
 #include "ui/chat_targets.h"
 #include "ui/shell.h"
@@ -316,7 +318,11 @@ void EchoTest(bool retry) {
     auto changes = ui.Find(UiSelector::Text("Changes"));
     f.Wait([&] { return changes.Exists(); });
     changes.Tap();
-    f.Wait([&] { return ui.Find(UiSelector::Text("Allow folder access in Context to browse files.")).Exists(); });
+    // The menu still intercepts clicks during its exit animation. Wait for only the tab label to remain.
+    f.Wait([&] {
+      return changes.Count() == 1 &&
+             ui.Find(UiSelector::Text("Allow folder access in Context to browse files.")).Exists();
+    });
 #endif
     ui.Find(UiSelector::Key("toggle-right-sidebar")).Tap();
     ui.PumpUntil([&] { return !right_div.Exists(); });
@@ -1119,6 +1125,91 @@ void ModelTest(std::string_view mode, const char* path) {
   f.Close();
 }
 
+#if ARIAMIST_DESKTOP
+void FailureTest(const char* path) {
+  namespace diag = ariamist::diagnostics;
+  diag::Start(std::filesystem::path(path).parent_path() / "logs");
+  constexpr auto failure = "HuxerUI recomposition failed in virtual item 0: HuxerUI Environment node cannot declare view behavior";
+  diag::Action("open", "123-456-789");
+  const auto report = diag::Report(failure);
+  Check(report.starts_with(failure), "diagnostic lost the component or exception");
+  auto sensitive = diag::Report("HuxerUI recomposition failed in virtual item 0: Authorization: Bearer private-sentinel");
+  Check(sensitive.contains("item 0: [redacted]") && !sensitive.contains("private-sentinel"), "sensitive diagnostic");
+  struct Probe { std::string report, copied; };
+  auto probe = std::make_shared<Probe>(report);
+  Application app([] {
+    auto probe = UseService<Probe>();
+    return ariamist::FailureDetails(probe->report, [probe](std::string_view value) {
+      probe->copied = value;
+      return true;
+    });
+  }, {.application_hooks = {[probe](ApplicationContext& context) { context.Provide(probe); }}});
+  UiTest ui(app, {.resource_provider = std::make_shared<TestResources>()});
+  ui.Pump();
+  auto details = ui.Find(UiSelector::Key("failure-details"));
+  Check(!ui.Find(UiSelector::Text(report)).Exists(), "error details exposed before expansion");
+  details.Tap();
+  Check(ui.Find(UiSelector::Text(report)).Exists(), "missing error details");
+  ui.Find(UiSelector::Key("failure-copy")).Tap();
+  Check(probe->copied == report, "wrong diagnostic copied");
+  details.Tap();
+  Check(!ui.Find(UiSelector::Text(report)).Exists(), "details did not collapse");
+  auto skip = ui.Find(UiSelector::Key("failure-skip"));
+  skip.Tap();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (skip.Exists() && std::chrono::steady_clock::now() < deadline) ui.Pump(std::chrono::milliseconds(10));
+  Check(!skip.Exists() && diag::ShouldSkip("123-456-789") && !diag::ShouldSkip("123-456-789"), "skip once failed");
+}
+#endif
+
+void RewindTest(std::string_view mode, const char* path) {
+#if ARIAMIST_DESKTOP
+  ariamist::diagnostics::Start(std::filesystem::path(path).parent_path() / "logs");
+#endif
+  Fixture f(false, {}, path);
+  auto& ui = f.ui;
+  auto state = f.state;
+  auto key = [&](std::string name) { return ui.Find(UiSelector::Key(name)); };
+  f.Wait([&] { return state->phase.Get() == ariamist::Phase::Ready && key("composer").Exists(); });
+  const auto original = state->active.Get();
+  if (mode == "skip-rewind") {
+    f.Wait([&] { return state->sessions->size() == 2; });
+    std::cout << original.value << '\n';
+    f.Close();
+    return;
+  }
+  if (mode == "rewind") {
+    // Leave more than AgentKit's 50-message history page in the fork.
+    for (int i = 0; i < 27; ++i) {
+      const auto text = "rewind " + std::to_string(i);
+      f.Send(text);
+      f.Wait([&] { return ui.Find(UiSelector::Text("Echo: " + text)).Exists() && !key("agent-chat-stop").Exists(); });
+    }
+    const auto snapshot = state->conversation.Get()->Snapshot();
+    const auto& user = snapshot->messages.at(snapshot->messages.size() - 2);
+    auto rewind = key("msg-rewind-" + user.ref.message.value);
+    ui.Pump(std::chrono::milliseconds(350));
+    rewind.Tap();
+    f.Wait([&] { return key("rewind-confirm").Exists(); });
+    key("rewind-confirm").Tap();
+    f.Wait([&] { return !state->busy && state->active.Get() != original; });
+    f.Wait([&] { return key("composer").Exists() && key("composer").One().value == "rewind 26"; });
+  }
+  f.Wait([&] { return state->sessions->size() == 2 && ui.Find(UiSelector::Text("Echo: rewind 25")).Exists(); });
+  Check(state->conversation.Get()->Snapshot()->older_history.has_value(), "fork should have an earlier page");
+  if (mode == "reopen-rewind") {
+    auto earlier = key("agent-chat-history").ScrollUntil(UiSelector::Key("earlier-messages"),
+        {.step = {0, -280}, .maximum_steps = 60});
+    earlier.Tap();
+    f.Wait([&] { return !key("earlier-messages").Exists(); });
+#if ARIAMIST_DESKTOP
+    Check(ariamist::diagnostics::SkipOnRestart(), "skip marker failed");
+#endif
+  }
+  std::cout << state->active->value << '\n';
+  f.Close();
+}
+
 void SideChatTest(std::string_view mode, const char* path) {
   auto probe = std::make_shared<test::Script>();
   probe->echo = ariamist::EchoModel().provider;
@@ -1423,6 +1514,10 @@ int main(int argc, char** argv) {
     else if (name == "sidebar-swipe") SidebarSwipeTest();
     else if (argc == 3 && (name == "configure" || name == "configured")) ModelTest(name, argv[2]);
     else if (argc == 3 && (name == "side-chat" || name == "after-side-chat")) SideChatTest(name, argv[2]);
+#if ARIAMIST_DESKTOP
+    else if (argc == 3 && name == "failure-details") FailureTest(argv[2]);
+#endif
+    else if (argc == 3 && (name == "rewind" || name == "reopen-rewind" || name == "skip-rewind")) RewindTest(name, argv[2]);
     else if (argc == 3 && (name == "limited" || name == "timeout" || name == "partial" || name == "malformed"))
       RecoveryTest(name, argv[2]);
     else if (argc == 3 && (name == "retry-input" || name == "retried")) RetryInputTest(argv[2], name == "retried");

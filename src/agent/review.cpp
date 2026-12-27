@@ -1,3 +1,4 @@
+#include "storage/diagnostics.h"
 #include "agent/runtime.h"
 #include <algorithm>
 #if ARIAMIST_USE_MODULES
@@ -130,6 +131,9 @@ void AgentAppState::ForkFrom(kit::MessageRef ref, kit::Sequence sequence) {
   const auto snapshot = chat ? chat->Snapshot() : nullptr;
   if (!snapshot) return;
   const auto source_session = snapshot->summary.id;
+#if ARIAMIST_DESKTOP
+  diagnostics::Action("fork", source_session.value, sequence);
+#endif
   const auto project = projects_.Of(source_session.value).project;
   const auto agent = snapshot->summary.agent.id;
   const auto workspace = snapshot->summary.workspace;
@@ -182,6 +186,9 @@ void AgentAppState::RewindTo(kit::Message message, bool revert_files,
   const auto snapshot = chat ? chat->Snapshot() : nullptr;
   if (!snapshot) return;
   const auto source_session = snapshot->summary.id;
+#if ARIAMIST_DESKTOP
+  diagnostics::Action("rewind", source_session.value, message.sequence);
+#endif
   const auto project = projects_.Of(source_session.value).project;
   const auto agent = snapshot->summary.agent.id;
   const auto workspace = snapshot->summary.workspace;

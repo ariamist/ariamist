@@ -95,7 +95,8 @@ function(ariamist_adapt_agentkit)
                            agentkit-composer-hooks.patch agentkit-context-compaction.patch
                            agentkit-send-stop-icon.patch agentkit-message-alignment.patch
                            agentkit-message-actions.patch agentkit-queue-steer.patch
-                           agentkit-edge-scrollbar.patch agentkit-host-delegation.patch agentkit-host-input.patch
+                           agentkit-edge-scrollbar.patch agentkit-earlier-history.patch
+                           agentkit-host-delegation.patch agentkit-host-input.patch
                            agentkit-tool-failure.patch agentkit-composer-surface.patch
                            agentkit-no-regenerate.patch agentkit-context-meter.patch agentkit-chat-media.patch)
         ariamist_patch(AgentKit "${root}" "${name}")
@@ -104,7 +105,10 @@ function(ariamist_adapt_agentkit)
     get_target_property(markdown HuxerUI::Markdown SOURCE_DIR)
     file(STRINGS "${markdown}/include/huxerui/markdown.h" native_background
          REGEX "TextSpanBackground inline_code_background")
-    if (native_background)
+    # AgentKit's 0.9.6 migration already uses the native span painter.
+    file(STRINGS "${root}/src/markdown_selection.cpp" legacy_background
+         REGEX "InlineCodeBackground" LIMIT_COUNT 1)
+    if (native_background AND legacy_background)
         ariamist_patch(AgentKit "${root}" agentkit-span-background.patch)
     endif ()
 endfunction()

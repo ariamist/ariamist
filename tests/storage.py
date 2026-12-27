@@ -17,6 +17,8 @@ executable, scenario = sys.argv[1:]
 def run(mode, path):
     # The model forms exercise several animated menus in a single process.
     timeout = 20 if mode in ("configure", "configured") else 10
+    if mode == "rewind":
+        timeout = 90
     return subprocess.check_output([executable, mode, str(path)], text=True, timeout=timeout).strip()
 
 
@@ -61,6 +63,22 @@ with tempfile.TemporaryDirectory() as directory:
                 "JOIN ariamist_models m ON m.model_id=r.model_id AND m.version=r.version "
                 "WHERE m.name IN ('model-a','model-b') ORDER BY m.version").fetchall()
             assert pairs == [(1, "high"), (2, "low"), (3, "high")], pairs
+    elif scenario == "rewind":
+        logs = root / "logs"
+        logs.mkdir()
+        log = logs / "ariamist.log"
+        with log.open("wb") as stream:
+            stream.truncate(5 * 1024 * 1024)
+        run("failure-details", db)
+        assert (logs / "ariamist.log.1").stat().st_size == 5 * 1024 * 1024
+        fork = run("rewind", db)
+        assert fork and run("reopen-rewind", db) == fork
+        assert run("skip-rewind", db) != fork and not (logs / "skip-once").exists()
+        text = log.read_text()
+        for expected in ("virtual item 0", "[redacted]", "schema_version=", "revision=", "commit_id=",
+                         "events=", "rewind session_id=", "skip session_id=" + fork):
+            assert expected in text, expected
+        assert "private-sentinel" not in text and "Echo: rewind" not in text
     elif scenario == "side-chat":
         archived = run("side-chat", db)
         with closing(sqlite3.connect(db)) as conn, conn:

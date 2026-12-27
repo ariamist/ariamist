@@ -1,3 +1,4 @@
+#include "storage/diagnostics.h"
 #include "storage/profile.h"
 #include <algorithm>
 
@@ -286,6 +287,26 @@ kit::Async<std::shared_ptr<Profile>> Initialize(const db::Database& database, co
   profile->files.save = [database](FileReceipt edit) { return SaveReceipt(database, std::move(edit)); };
   profile->files.find = [database](std::string id) { return FindReceipt(database, std::move(id)); };
   profile->store = agentkit_host::MakeSqliteSessionStore(database);
+#if ARIAMIST_DESKTOP
+  if (diagnostics::Enabled()) {
+    struct Metadata { std::int64_t schema, revision; std::string commit; };
+    auto meta = co_await database.QueryAsync<Metadata>(
+        "SELECT m.schema_version,m.revision,coalesce(c.commit_id,'') FROM agentkit_store_meta m "
+        "LEFT JOIN agentkit_store_commits c ON c.revision=m.revision WHERE m.singleton=1",
+        [](const db::RowView& row) -> db::Result<Metadata> {
+          auto schema = row.Get<std::int64_t>(0);
+          auto revision = row.Get<std::int64_t>(1);
+          auto commit = row.Get<std::string>(2);
+          if (!schema || !revision || !commit) return db::Error(db::ErrorCode::Decode, "Invalid store metadata");
+          return Metadata{*schema, *revision, *commit};
+        });
+    if (meta && !meta->empty()) {
+      const auto& row = meta->front();
+      diagnostics::Database(row.schema, row.revision, row.commit);
+    }
+    profile->store = diagnostics::Observe(std::move(profile->store));
+  }
+#endif
   profile->settings.insert(settings->begin(), settings->end());
   profile->preferences.insert(prefs->begin(), prefs->end());
   if (auto last = profile->settings.find("last_session"); last != profile->settings.end())

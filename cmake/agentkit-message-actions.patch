@@ -34,13 +34,12 @@
  }
  
  enum class ChatPart { Full, Messages, Composer };
-@@ -2841,5 +2857,5 @@
+@@ -2841,4 +2857,4 @@
         agent_label = options.labels.agent, avatar_for, links, selected, draft_sources, selection_focus, focus_cited_draft,
 -       inline_summary = std::move(inline_summary), render_block = options.renderers.block,
 +       inline_summary = std::move(inline_summary), render_block = options.renderers.block, render_message_actions = options.renderers.message_actions, content_width = layout_style.content_width, lane_gutter = gutter, chat_part = part,
         activity, host_selection = options.selection.has_value(), tool_label = options.labels.tool, bubbles = layout_style.chat_bubbles, narrow = compact || side_chat](std::size_t index) -> View {
      if (earlier && index == 0) {
-       return ProvideEnvironment(action_style, Button(loading ? huxerui_agentkit::strings::ui_loading_earlier_messages : huxerui_agentkit::strings::ui_load_earlier_messages)
 @@ -2885,13 +2901,21 @@
            avatar_for && avatar_for->render ? avatar_for->render(run->model, theme.colors.on_surface) : std::nullopt);
      };

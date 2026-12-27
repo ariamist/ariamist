@@ -1,0 +1,81 @@
+--- a/src/runtime/ui_window.cpp
++++ b/src/runtime/ui_window.cpp
+@@ -27,4 +27,5 @@
+ #include <utility>
+
++#include <huxerui/composition_report.h>
+ #include <huxerui/file.h>
+ #include <huxerui/http.h>
+@@ -139,5 +140,15 @@
+   const std::string_view text(message, length);
+   if (!IsValidUtf8(text)) {
+-    report += "The exception message contains invalid UTF-8.";
++    constexpr char hex[] = "0123456789ABCDEF";
++    for (const unsigned char byte : text) {
++      if (byte >= 32 && byte < 127) {
++        report += static_cast<char>(byte);
++      } else {
++        report += "\\x";
++        report += hex[byte >> 4];
++        report += hex[byte & 15];
++      }
++    }
++    if (truncated) report += "...";
+     return report;
+   }
+@@ -171,5 +182,5 @@
+ }
+
+-View CompositionErrorPage(std::string details) {
++View CompositionErrorPage(std::string details, const std::shared_ptr<CompositionReport>& sink) {
+   const TextStyle title{.font = Font::System(24.0F).WithWeight(FontWeight::Bold), .foreground = Color::White()};
+   const TextStyle body{.font = Font::System(15.0F), .foreground = Color::Rgb(255, 235, 238)};
+@@ -179,5 +190,9 @@
+   };
+   if (!details.empty()) {
+-    content.push_back(Text(CompositionErrorDetails(std::move(details))).Style(body).Shaping({.locale = "und"}));
++    if (sink && sink->details) {
++      content.push_back(sink->details(std::move(details)));
++    } else {
++      content.push_back(Text(CompositionErrorDetails(std::move(details))).Style(body).Shaping({.locale = "und"}));
++    }
+   }
+   return Column {
+@@ -2536,5 +2551,15 @@
+     state_->layers_dirty_ = false;
+
++    auto sink = std::static_pointer_cast<CompositionReport>(detail::FindApplicationService(typeid(CompositionReport)));
++    std::string formatted;
+     const char* report = failure.what();
++    if (sink && sink->report) {
++      try {
++        formatted = sink->report(report);
++        report = formatted.c_str();
++      } catch (...) {
++        report = "Composition failed. Diagnostic unavailable.";
++      }
++    }
+     if (report_error != nullptr) {
+       report_error(report);
+@@ -2548,5 +2573,5 @@
+       state_->window_->caption_labels = {"Minimize", "Maximize or restore", "Close"};
+       const bool show_details = state_->application_->declaration->options.show_composition_error_details;
+-      ReconcileApplicationContent(CompositionErrorPage(show_details ? report : ""));
++      ReconcileApplicationContent(CompositionErrorPage(show_details ? report : "", sink));
+     } catch (...) {
+       state_->retiring_content_ = false;
+--- /dev/null
++++ b/include/huxerui/composition_report.h
+@@ -0,0 +1,12 @@
++#pragma once
++#include <functional>
++#include <string>
++#include <string_view>
++#include <huxerui/view.h>
++
++namespace huxerui {
++struct CompositionReport {
++  std::function<std::string(std::string_view)> report;
++  std::function<View(std::string)> details;
++};
++}

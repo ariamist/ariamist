@@ -34,6 +34,20 @@ PDF and PPTX previews have page controls. DOCX text adapts to the sidebar width,
 
 Previews read an authorized local snapshot. The size limits are 4 MiB for SVG and HTML, 16 MiB for other images, 32 MiB for Office and 64 MiB for PDF, audio and video. Text and Markdown retain the 64 KiB limit. Opening a preview does not attach the file to a message or extend the model's tool permissions.
 
+## Windows setup
+
+Setup follows the Windows light or dark theme. The title bar shows the current step. For an older installation, **Update** uses the registered installation folder when there is a single match. Check the folder and desktop shortcut options before continuing. For the same version, choose **Repair** or **Uninstall**. Setup blocks downgrades.
+
+Save your work before upgrading, repairing or uninstalling Ariamist. If setup lists a running copy, choose **Close apps** or quit from the tray and select **Retry**. If the app is still running after five seconds, **Force close** can discard unsaved work. You can cancel instead. When upgrading from a version that did not register its installation folder, quit Ariamist manually first.
+
+## Recovering a desktop window
+
+If you see **Unable to display this window**, choose **Show details** to inspect the failed operation and **Copy error** to copy the report. It includes the application version, the active conversation ID and the latest known store revision and commit when available. Review the report before sharing it.
+
+If reopening the last conversation repeatedly triggers the error, choose **Skip this conversation on next start**, wait for confirmation, then quit and restart Ariamist. The app opens another conversation or starts a new one. The skipped chat stays in the sidebar. You can open it again after updating. This option only affects automatic selection. It cannot repair a database that fails to open.
+
+Ariamist writes local diagnostics to `%LOCALAPPDATA%\ariamist\logs` on Windows and to `logs` in the application data directory on Linux and macOS. The main file `ariamist.log` rotates at 5 MiB and retains two older files. It records startup, session actions, commit metadata, event ranges and UI failures. The app omits command arguments, conversation content and request bodies from transaction logs, and filters common credential patterns in exception text. The most recent fatal exception may also leave `terminate.log` or, on Windows, `seh.log`. These reports stay on your device.
+
 ## Sessions and settings
 
 Hover over the ring in the main composer to see estimated input tokens for the latest model request. When a model supplies a budget, the ring uses the remaining input capacity after output reserves as its scale. When the limit is unknown, the tooltip labels the 131,072-token reference scale. This display does not change the model limit or trigger compaction.

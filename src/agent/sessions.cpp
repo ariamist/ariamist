@@ -1,3 +1,4 @@
+#include "storage/diagnostics.h"
 #include "agent/runtime.h"
 
 #include <set>
@@ -106,6 +107,9 @@ void AgentAppState::Update(const kit::SessionSummary& session, kit::SessionMetad
                  change = std::move(change)]() -> huxerui::Task<void> {
     const bool removes = std::holds_alternative<kit::DeleteSession>(change) ||
                          std::holds_alternative<kit::ArchiveSession>(change);
+#if ARIAMIST_DESKTOP
+    if (removes) diagnostics::Action(std::holds_alternative<kit::DeleteSession>(change) ? "delete" : "archive", id.value);
+#endif
     auto result = co_await self->runtime_->Sessions().UpdateMetadataAsync(kit::NewCommandId(), id, expected, change);
     if (removes && result.Succeeded() && self->profile_ && std::holds_alternative<std::monostate>(result.Value().outcome)) {
       self->folders_->Revoke(id);

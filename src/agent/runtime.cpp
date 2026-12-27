@@ -1,3 +1,4 @@
+#include "storage/diagnostics.h"
 #include "agent/runtime.h"
 #include "agent/exchange.h"
 
@@ -54,6 +55,9 @@ void AgentAppState::Start() {
       if (started.Succeeded()) {
         self->phase = Phase::Ready;
       } else {
+#if ARIAMIST_DESKTOP
+        diagnostics::Action("startup failed");
+#endif
         self->error = started.Error();
         self->phase = Phase::Failed;
       }
@@ -205,6 +209,14 @@ kit::Async<void> AgentAppState::StartAsync() {
 }
 
 kit::Async<AgentAppState::Chat> AgentAppState::RestoreAsync() {
+  std::optional<kit::SessionId> skipped;
+#if ARIAMIST_DESKTOP
+  if (diagnostics::Enabled() && profile_ && profile_->last &&
+      co_await huxerui::RunWorker(diagnostics::ShouldSkip, profile_->last->value)) {
+    skipped = profile_->last;
+    diagnostics::Action("skip", skipped->value);
+  }
+#endif
   kit::SessionFilter filter{.include_ephemeral = !profile_};
   std::optional<kit::SessionId> recent;
   std::optional<kit::PageCursor> cursor;
@@ -212,7 +224,9 @@ kit::Async<AgentAppState::Chat> AgentAppState::RestoreAsync() {
     auto page = co_await runtime_->Sessions().ListAsync(filter, std::move(cursor));
     if (!page.Succeeded()) co_return kit::AgentResult<Chat>::Failure(page.Error());
     for (const auto& row : page.Value().sessions) {
+      if (row.id == skipped) continue;
       if (!recent) recent = row.id;
+      if (skipped) co_return co_await OpenAsync(row.id);
       if (profile_ && profile_->last == row.id) co_return co_await OpenAsync(row.id);
     }
     cursor = std::move(page.Value().next);
@@ -223,6 +237,9 @@ kit::Async<AgentAppState::Chat> AgentAppState::RestoreAsync() {
 
 kit::Async<AgentAppState::Chat> AgentAppState::CreateConversationAsync(
     std::optional<kit::WorkspaceId> folder, std::optional<kit::AgentId> agent, std::string project) {
+#if ARIAMIST_DESKTOP
+  diagnostics::Action("create");
+#endif
   kit::CreateSessionRequest request{
       .options = {.agent = agent.value_or(folder ? WorkspaceAccess::Assistant() : kDefaultAgent),
                   .workspace = folder,
@@ -263,6 +280,9 @@ kit::Async<AgentAppState::Chat> AgentAppState::CreateConversationAsync(
 }
 
 kit::Async<AgentAppState::Chat> AgentAppState::OpenAsync(kit::SessionId session) {
+#if ARIAMIST_DESKTOP
+  diagnostics::Action("opening", session.value);
+#endif
   auto opened = co_await runtime_->Sessions().OpenAsync(session);
   if (!opened.Succeeded()) co_return opened;
   if (profile_ && profile_->last != session) {
@@ -270,6 +290,9 @@ kit::Async<AgentAppState::Chat> AgentAppState::OpenAsync(kit::SessionId session)
     if (!saved.Succeeded()) co_return kit::AgentResult<Chat>::Failure(saved.Error());
     profile_->last = session;
   }
+#if ARIAMIST_DESKTOP
+  diagnostics::Action("open", session.value);
+#endif
   if (phase.Get() != Phase::Closing && !pending_open_) {
     folder_unavailable = false;
     auto snapshot = opened.Value()->Snapshot();

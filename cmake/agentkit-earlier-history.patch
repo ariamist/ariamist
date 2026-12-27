@@ -1,0 +1,15 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -2964,9 +2964,10 @@
+     if (earlier && index == 0) {
+-      return ProvideEnvironment(action_style, Button(loading ? huxerui_agentkit::strings::ui_loading_earlier_messages : huxerui_agentkit::strings::ui_load_earlier_messages)
++      auto earlier_button = Button(loading ? huxerui_agentkit::strings::ui_loading_earlier_messages : huxerui_agentkit::strings::ui_load_earlier_messages)
+           .OnClick([history_window, history_loading, boundary = current->messages.front().sequence] {
+             if (history_loading.Get()) return;
+             history_loading = true;
+             history_window = SessionHistoryWindow{boundary, 50};
+-          }).With(Enabled(!loading)).Key("earlier-messages"));
++          }).With(Enabled(!loading)).Key("earlier-messages");
++      return Row{ProvideEnvironment(action_style, std::move(earlier_button))}.With(MainAlign(MainAxisAlignment::Center));
+     }
+     const auto& message = current->messages[activity ? activity->history[index - earlier] : index - earlier];

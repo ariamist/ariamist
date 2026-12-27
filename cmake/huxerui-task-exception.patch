@@ -1,0 +1,15 @@
+--- a/src/runtime/task.cpp
++++ b/src/runtime/task.cpp
+@@ -657,6 +657,11 @@
+   auto coroutine = std::exchange(coroutine_, {});
+   coroutine.destroy();
+   if (exception) {
+-    std::terminate();
++    // Keep the originating exception visible to the application's terminate handler.
++    try {
++      std::rethrow_exception(exception);
++    } catch (...) {
++      std::terminate();
++    }
+   }
+ }
