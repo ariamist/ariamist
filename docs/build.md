@@ -86,6 +86,12 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 | Ubuntu 24.04 · Android | Try Google’s Maven Central mirror before Central on GitHub-hosted runners to reduce rate limiting. Build an unsigned APK for arm64-v8a and x86_64, then check Echo and process recovery on the emulator. |
 | macOS 26 · iOS | Package the arm64 simulator app, install it and compare the stored session before and after relaunch. |
 
+### Publishing a tag
+
+For a version tag such as `v0.1.11`, the [per-platform workflow](../.github/workflows/platform.yml) publishes each platform immediately after its own checks pass. Build jobs have read access and archive diagnostic files even on failure. A separate upload job downloads only its validated artifact, checks that the tag matches the project version and the checked-out commit, and uploads only that platform's packages. The first publisher creates the release if needed. Existing release notes are preserved.
+
+Windows publishes the installer, Linux publishes both DEB and RPM, macOS publishes a DMG, Android publishes two lowercase `.apk` files and Web publishes a tarball. Unsigned APKs keep the `-unsigned` suffix. The iOS simulator archive stays in Actions. Retry a failed job on the same tag to add its packages. A manual dispatch may specify `release_tag` when the selected ref points at that tag's commit. Run `python3 tests/stage_release.py` to check package selection locally.
+
 ## Project site
 
 The bilingual [Astro site](../site/) deploys separately through [GitHub Pages](../.github/workflows/pages.yml). From `site/`, use Node.js 24 and run `npm ci`, `npm run build` and `npm run preview`. Open `/ariamist/` and `/ariamist/en.html` on the preview server. Both pages share one template and a system, light or dark appearance preference. Only the static output in `site/dist/` is published. Keep provider configuration outside the site.

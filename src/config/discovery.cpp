@@ -7,9 +7,10 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <format>
+#include <locale>
 #include <optional>
 #include <set>
+#include <sstream>
 
 namespace ariamist {
 namespace {
@@ -57,15 +58,21 @@ std::optional<double> Number(const Json* value) {
   if (value->is_number()) return value->get<double>();
   if (!value->is_string()) return {};
   const auto& text = value->get_ref<const std::string&>();
+  if (text.empty() || text.front() == '+') return {};
+  // Floating-point charconv is unavailable on older Apple deployment targets.
+  std::istringstream input(text);
+  input.imbue(std::locale::classic());
   double number = 0;
-  const auto last = text.data() + text.size();
-  const auto result = std::from_chars(text.data(), last, number);
-  if (result.ec != std::errc{} || result.ptr != last || !std::isfinite(number)) return {};
+  if (!(input >> std::noskipws >> number) || !input.eof() || !std::isfinite(number)) return {};
   return number;
 }
 
 std::string Amount(double value, const Json* currency) {
-  auto amount = std::format("{:.12g}", value);
+  std::ostringstream output;
+  output.imbue(std::locale::classic());
+  output.precision(12);
+  output << value;
+  auto amount = std::move(output).str();
   if (currency && currency->is_string()) {
     const auto& unit = currency->get_ref<const std::string&>();
     if (unit.size() == 3 && unit.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == unit.npos)

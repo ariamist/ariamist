@@ -1,6 +1,7 @@
 #include <app_resources.h>
 #include <algorithm>
-#include <format>
+#include <locale>
+#include <sstream>
 #include "ui/design.h"
 #include "ui/provider.h"
 
@@ -128,8 +129,13 @@ View LookupMessage(Lookup status, const ProviderResponse& result) {
     std::vector<View> badges;
     if (!result.balance.empty()) badges.push_back(Badge(result.balance, BadgeTone::Success));
     auto quota = [&](StringResource label, std::optional<double> value) {
-      if (value) badges.push_back(Badge(StringVariant::Format(label, std::format("{:.4g}", *value)),
-                                        *value < 10 ? BadgeTone::Warning : BadgeTone::Success));
+      if (!value) return;
+      std::ostringstream percent;
+      percent.imbue(std::locale::classic());
+      percent.precision(4);
+      percent << *value;
+      badges.push_back(Badge(StringVariant::Format(label, std::move(percent).str()),
+                             *value < 10 ? BadgeTone::Warning : BadgeTone::Success));
     };
     quota(app::strings::provider_quota_hours, result.five_hour_remaining);
     quota(app::strings::provider_quota_week, result.weekly_remaining);

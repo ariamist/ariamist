@@ -31,7 +31,7 @@
 | macOS 12+，目标 arm64 | Clang 23 已构建应用和 DMG，通过 24 项 CTest | 已从 DMG 复制应用并验证启动和会话恢复。待测托盘、钥匙串、目录拒绝及重新授权 | 待验收签名、公证和升级 |
 | iOS 15+，目标 arm64 | Clang 23 已构建 arm64 模拟器应用 | 已在模拟器安装、启动和重启，核对会话 ID。待测安全区、键盘、挂起恢复及钥匙串 | 签名设备包和实机升级待验证 |
 
-[平台工作流](../.github/workflows/linux.yml) 只运行六项 Release 任务。六端检查命名模块开关，Apple 平台使用 LLVM 编译 C++ 核心。Linux 在 Ubuntu 24.04 使用 Clang 20 和 libc++ 构建一次，从同一个安装目录生成 deb 和 RPM，分别解包、检查依赖并验证重启恢复。Fedora 的模块构建和原生 RPM 安装测试保留在本地。
+[平台工作流](../.github/workflows/linux.yml) 为六端分别调用[单平台工作流](../.github/workflows/platform.yml)。标签发布时，各端通过自身检查后独立上传安装包，失败任务仅保留诊断产物。iOS 模拟器包仅供 CI 验证。六端检查命名模块开关，Apple 平台使用 LLVM 编译 C++ 核心。Linux 在 Ubuntu 24.04 使用 Clang 20 和 libc++ 构建一次，从同一个安装目录生成 deb 和 RPM，分别解包、检查依赖并验证重启恢复。Fedora 的模块构建和原生 RPM 安装测试保留在本地。
 
 所有桌面任务运行目录和授权测试。依赖 Linux 子进程或回环服务的专项场景只在 Linux 执行。桌面 Release 任务检查初始会话和再次启动。Windows 任务从 WiX 安装程序静默安装、修复并卸载。macOS 任务挂载 DMG，将应用复制到含中文和空格的目录，卸载磁盘映像后从副本启动。
 

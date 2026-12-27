@@ -465,7 +465,7 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
             } catch (const std::system_error&) {
               co_return Result::Failure({kit::ErrorCode::Busy, "Cannot start a background worker."});
             }
-            cancel_launch.emplace(context.StopToken(), [source = task->worker.get_stop_source()] {
+            cancel_launch.emplace(context.StopToken(), [source = task->worker.get_stop_source()]() mutable {
               source.request_stop();
             });
             self->commands_.emplace(call.call.value, task);

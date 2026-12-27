@@ -276,7 +276,7 @@ Task<void> TestDiscovery(const std::string& base, const std::string& token) {
   query.protocol = "chat-completions";
   query.balance = true;
   result = co_await ariamist::InspectProvider(query, token);
-  if (result.balance != "10.5 CNY") throw std::runtime_error("Balance discovery");
+  if (result.balance != "10.5 CNY · -0.0123456789012 USD") throw std::runtime_error("Balance discovery");
   query.info.balance_url = "/kimi";
   result = co_await ariamist::InspectProvider(query, token);
   if (result.five_hour_remaining != 75 || result.weekly_remaining != 75 ||

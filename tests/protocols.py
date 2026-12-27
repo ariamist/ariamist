@@ -175,7 +175,11 @@ class Handler(BaseHTTPRequestHandler):
                         {"reasoning_effort": "low"}, "xhigh", "xhigh", "bad effort", token]},
                     {"id": "alpha"}, {"id": token}]})
             if self.path == "/user/balance":
-                return self.payload({"balance_infos": [{"total_balance": "10.50", "currency": "CNY"}]})
+                return self.payload({"balance_infos": [
+                    {"total_balance": "10.50", "currency": "CNY"},
+                    {"total_balance": "-1.2345678901234e-2", "currency": "USD"},
+                    *({"total_balance": invalid} for invalid in
+                      (" 12", "12 ", "+12", "1,2", "1USD", "nan", "inf", "1e999"))]})
             if self.path == "/kimi":
                 return self.payload({"usage": {"limit": 20, "remaining": 15}, "usages": {
                     "limit_5h": {"used_ratio": 0.25}, "limit_7d": {"used_ratio": 0.75},
