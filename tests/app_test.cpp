@@ -6,6 +6,7 @@
 #include "ui/provider.h"
 #include "ui/workspace.h"
 #include "agent/runtime.h"
+#include "config/context.h"
 #include "scripted_model.h"
 #include "storage/profile.h"
 #if ARIAMIST_DESKTOP
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <thread>
+#include <ctime>
 #include <set>
 #include <source_location>
 #include <cmath>
@@ -68,9 +70,9 @@ struct Fixture {
   UiTest ui;
 
   explicit Fixture(bool fail_once = false, std::shared_ptr<test::Script> script = {}, const char* database = nullptr,
-                   Size viewport = {1080, 760}, bool media = false)
+                   Size viewport = {1080, 760}, bool media = false, kit::ModelContextLimits limits = {})
       : app(media ? MediaRoot : App, {.window = {.content_mode = WindowContentMode::EdgeToEdge},
-                  .application_hooks = {[this, fail_once, script, database, media](ApplicationContext& context) {
+                  .application_hooks = {[this, fail_once, script, database, media, limits](ApplicationContext& context) {
           tasks = UseApplicationTaskScope();
           ariamist::HostOptions host;
           if (media) context.Provide(probe = std::make_shared<MediaProbe>());
@@ -79,7 +81,7 @@ struct Fixture {
             host.database = File(database);
             host.available = [](auto capability) { return capability == ariamist::HostCapability::Storage; };
           }
-          host.model = [this, fail_once, script] {
+          host.model = [this, fail_once, script, limits] {
             using Result = kit::AgentResult<kit::ModelRegistration>;
             if (++attempts == 1 && fail_once) {
               return Result::Failure({kit::ErrorCode::InvalidState, "Startup failed once"});
@@ -89,6 +91,7 @@ struct Fixture {
                   .ref = {.id = {"test"}, .version = 1},
                   .endpoint = {.provider = "test", .model = "script", .protocol = "test"},
                   .provider = std::make_shared<test::Model>(script),
+                  .context_limits = limits,
               });
             }
             return Result::Success(ariamist::EchoModel());
@@ -156,20 +159,18 @@ void CheckWorkspaceColors() {
     return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue);
   };
   for (bool dark : {false, true}) {
-    for (bool ink : {false, true}) {
-      const auto theme = ariamist::AriamistTheme(dark, ink);
-      const auto& colors = theme.colors;
-      const double main = luminance(colors.surface);
-      const double sidebar = luminance(colors.surface_container_low);
-      Check(dark ? main < sidebar : main > sidebar, "main and sidebar brightness reversed");
-      const auto selected = ariamist::RowSurfaceColor(theme, true, false);
-      const auto pressed = ariamist::RowSurfaceColor(theme, true, true);
-      Check(selected != colors.surface_container_low && pressed != selected, "indistinct sidebar states");
-      for (Color bg : {colors.surface, colors.surface_container_low, colors.surface_container, selected, pressed}) {
-        for (Color fg : {colors.on_surface, colors.on_surface_variant}) {
-          const auto a = luminance(fg), b = luminance(bg);
-          Check((std::max(a, b) + 0.05) / (std::min(a, b) + 0.05) >= 4.5, "insufficient text contrast");
-        }
+    const auto theme = ariamist::AriamistTheme(dark);
+    const auto& colors = theme.colors;
+    const double main = luminance(colors.surface);
+    const double sidebar = luminance(colors.surface_container_low);
+    Check(dark ? main < sidebar : main > sidebar, "main and sidebar brightness reversed");
+    const auto selected = ariamist::RowSurfaceColor(theme, true, false);
+    const auto pressed = ariamist::RowSurfaceColor(theme, true, true);
+    Check(selected != colors.surface_container_low && pressed != selected, "indistinct sidebar states");
+    for (Color bg : {colors.surface, colors.surface_container_low, colors.surface_container, selected, pressed}) {
+      for (Color fg : {colors.on_surface, colors.on_surface_variant}) {
+        const auto a = luminance(fg), b = luminance(bg);
+        Check((std::max(a, b) + 0.05) / (std::min(a, b) + 0.05) >= 4.5, "insufficient text contrast");
       }
     }
   }
@@ -240,6 +241,7 @@ void ChatMediaTest() {
   auto text = [&](std::string value) { return ui.Find(UiSelector::Text(value)); };
   const auto& workspace = f.probe->workspace;
   f.Send("https://example.com");
+  const auto pane = workspace->Pane(*f.state);
   f.Wait([&] { return text("Echo: https://example.com").Exists() && !key("agent-chat-stop").Exists(); });
   auto user = key("chat-user-bubble").Find(UiSelector::Text("https://example.com")).One().visible_bounds;
   const Point at{user.x + 12, user.y + user.height / 2};
@@ -259,16 +261,16 @@ void ChatMediaTest() {
   const auto reply = text("Echo: Example").One().visible_bounds;
   ui.TapAt({reply.x + 60, reply.y + reply.height / 2}, {.device_kind = PointerDeviceKind::Mouse});
   f.Wait([&] { return key("browser-address").Exists(); });
-  Check(workspace->right_tabs->size() == 3 && workspace->right_tabs->back().target == "https://example.com/path",
+  Check(pane->tabs->size() == 3 && pane->tabs->back().target == "https://example.com/path",
         "wrong markdown destination");
   key("toggle-right-sidebar").Tap();
   f.Send("![photo](https://example.com/photo.jpg)");
   f.Wait([&] { return key("chat-markdown-picture").Exists() && !key("agent-chat-stop").Exists(); });
-  Check(workspace->right_tabs->size() == 3 && !workspace->show_right_sidebar.Get(), "image loaded without a click");
+  Check(pane->tabs->size() == 3 && !pane->shown.Get(), "image loaded without a click");
   const auto picture = key("chat-markdown-picture").All().back().visible_bounds;
   ui.TapAt({picture.x + 8, picture.y + picture.height / 2});
-  f.Wait([&] { return workspace->right_tabs->size() == 4; });
-  Check(workspace->right_tabs->back().target == "https://example.com/photo.jpg", "wrong remote image");
+  f.Wait([&] { return pane->tabs->size() == 4; });
+  Check(pane->tabs->back().target == "https://example.com/photo.jpg", "wrong remote image");
   key("toggle-right-sidebar").Tap();
   auto image = ImageAsset::FromFile(File(ARIAMIST_TEST_THUMBNAIL));
   auto& sources = workspace->drafts.at(f.state->active->value).sources;
@@ -308,14 +310,29 @@ void EchoTest(bool retry) {
     auto editor = ui.Find(UiSelector::Key("composer"));
     ui.PumpUntil([&] { return editor.Exists(); });
     editor.Tap();
+    Check(ui.Find(UiSelector::Key("main-chat-greeting")).Count() == 1, "missing greeting on empty chat");
     editor.ReplaceText("输入中文");
     const auto chinese = editor.One().bounds;
     editor.ReplaceText("输入中文a");
     const auto mixed = editor.One().bounds;
     Check(std::abs(chinese.height - mixed.height) < 0.5F && std::abs(chinese.y - mixed.y) < 0.5F,
           "composer moved while mixing CJK and Latin");
+    editor.ReplaceText("1\n2\n3\n4\n5\n6\n7\n8\n9\n10");
+    ui.Pump();
+    Check(editor.One().bounds.height > mixed.height, "composer did not expand for multiline text");
+    const auto panel = ui.Find(UiSelector::Key("agent-chat-composer")).One().bounds;
+    const auto field = editor.One().bounds;
+    const auto toolbar = ui.Find(UiSelector::Key("agent-chat-toolbar")).One().bounds;
+    Check(std::abs(field.x + field.width - panel.x - panel.width) <= 1.0F &&
+          field.y + field.height <= toolbar.y, "composer scroll area must end at the right edge above the toolbar");
+    const auto up = editor.ScrollBy({0.0F, -60.0F});
+    const auto down = editor.ScrollBy({0.0F, 60.0F});
+    Check(up.y < 0.0F || down.y > 0.0F, "long composer draft did not scroll");
+    Check(ui.Find(UiSelector::Key("agent-chat-toolbar")).One().bounds == toolbar,
+          "scrolling the draft moved the toolbar");
   }
   f.Send();
+  f.Wait([&] { return !ui.Find(UiSelector::Key("main-chat-greeting")).Exists(); });
   const auto id = f.state->active.Get();
   auto chat = ui.Find(UiSelector::Key(id.value));
   auto hello = chat.Find(UiSelector::Text("hello"));
@@ -581,6 +598,31 @@ void CompactStopTest() {
   f.Close();
 }
 
+void AutomaticCompactionTest() {
+  auto script = std::make_shared<test::Script>();
+  script->echo = ariamist::EchoModel().provider;
+  kit::ModelContextLimits limits{.context_window = 6144, .max_output_tokens = 1024};
+  ariamist::SetCompactionBudget(limits);
+  Fixture f(false, script, nullptr, {1080, 760}, false, limits);
+  bool compacted = false;
+  for (int turn = 1; turn <= 5 && !compacted; ++turn) {
+    f.Send(std::string(2100, char('a' + turn)));
+    f.Wait([&] {
+      auto snapshot = f.state->conversation.Get()->Snapshot();
+      return snapshot && snapshot->runs.size() == turn && !snapshot->summary.active_run;
+    });
+    auto snapshot = f.state->conversation.Get()->Snapshot();
+    const auto& run = snapshot->runs.back();
+    Check(run.state == kit::RunState::Succeeded && run.context_usage.has_value(), "Automatic compaction failed");
+    const auto& usage = *run.context_usage;
+    compacted = usage.before_compaction_tokens && *usage.before_compaction_tokens > usage.input_budget_tokens &&
+                usage.estimated_input_tokens <= usage.input_budget_tokens;
+    Check(snapshot->messages.size() == 2 * turn, "Compaction removed original messages");
+  }
+  Check(compacted, "Long conversation never triggered automatic compaction");
+  f.Close();
+}
+
 void CommandsTest() {
   auto script = std::make_shared<test::Script>();
   script->echo = ariamist::EchoModel().provider;
@@ -606,6 +648,17 @@ void CommandsTest() {
   const auto composer = ui.Find(UiSelector::Key("agent-chat-composer")).One();
   Check(menu.bounds.y + menu.bounds.height <= composer.bounds.y + 0.5F, "command menu overlaps composer");
   Check(composer.bounds.height < 180.0F, "composer bubble stretched by header");
+  Check(std::abs(menu.bounds.x - composer.bounds.x) < 0.5F &&
+        std::abs(menu.bounds.width - composer.bounds.width) < 0.5F, "command list is not composer width");
+  float bottom = 0;
+  for (const auto* name : {"new", "compact", "goal", "settings"}) {
+    const auto bounds = ui.Find(UiSelector::Key(std::string("slash-command-") + name)).One().bounds;
+    Check(bounds.x > menu.bounds.x && bounds.width < menu.bounds.width, "missing command list inset");
+    if (bottom) Check(std::abs(bounds.y - bottom) < 0.5F, "separated command rows");
+    bottom = bounds.y + bounds.height;
+  }
+  ui.Find(UiSelector::Key("slash-command-goal")).Tap();
+  f.Wait([&] { return editor.One().value == "/goal " && !ui.Find(UiSelector::Key("slash-command-menu")).Exists(); });
   editor.ReplaceText("/co");
   f.Wait([&] {
     return ui.Find(UiSelector::Key("slash-command-compact")).Exists() &&
@@ -615,6 +668,7 @@ void CommandsTest() {
   ui.PressKey(Key::Enter);
   f.Wait([&] { return ui.Find(UiSelector::Key("slash-command-error")).Exists(); });
   Check(script->observed.empty(), "unknown command was sent");
+  Check(!ui.Find(UiSelector::Key("slash-command-menu")).Exists(), "duplicate unknown command hint");
 
   editor.ReplaceText("hello");
   ui.PressKey(Key::Enter);
@@ -932,7 +986,36 @@ void LocaleTest(std::string_view mode, const char* path) {
   auto key = [&ui](const std::string& id) { return ui.Find(UiSelector::Key(id)); };
   if (mode == "locale") {
     f.Wait([&] { return text("Settings").Exists(); });
-    text("Settings").Tap();
+    key("app-menu").Tap();
+    f.Wait([&] { return text("Keyboard shortcuts").Exists(); });
+    text("Keyboard shortcuts").Tap();
+    f.Wait([&] { return key("shortcut-5").Exists(); });
+    ui.Pump(std::chrono::milliseconds(350));
+#if defined(__APPLE__)
+    constexpr KeyModifiers primary{.meta = true};
+#else
+    constexpr KeyModifiers primary{.control = true};
+#endif
+    // Finish the menu dismissal before targeting controls under the popup.
+    ui.Pump(std::chrono::milliseconds(350));
+    key("shortcut-5").Tap();
+    Check(key("shortcut-5").One().focused, "shortcut recorder did not acquire focus");
+    ui.PressKey(Key::K, primary);
+    f.Wait([&] { return key("shortcut-conflict").Exists(); });
+    ui.PressKey(Key::J, primary);
+    f.Wait([&] { return !state->busy && !state->Preference("shortcuts").empty(); });
+    key("settings-back").Tap();
+    f.Wait([&] { return !key("settings-page").Exists(); });
+    ui.PressKey(Key::J, primary);
+    f.Wait([&] { return key("setting-language").Exists(); });
+    key("settings-nav-shortcuts").Tap();
+    f.Wait([&] { return key("shortcut-reset").Exists(); });
+    key("shortcut-0").Tap();
+    ui.PressKey(Key::Backspace);
+    f.Wait([&] { return !state->busy && text("Unassigned").Exists(); });
+    key("shortcut-reset").Tap();
+    f.Wait([&] { return !state->busy && state->Preference("shortcuts").empty(); });
+    ui.PressKey(Key::Comma, primary);
     f.Wait([&] { return key("setting-language").Exists(); });
     ui.Pump(std::chrono::milliseconds(350));
     key("setting-send-mode").Tap();
@@ -1013,20 +1096,10 @@ void LocaleTest(std::string_view mode, const char* path) {
     Check(!text("添加供应商").Exists(), "add model button should only appear in models section");
     key("settings-nav-models").Tap();
     f.Wait([&] { return text("添加供应商").Exists(); });
-    auto visible = [&](const std::string& label) {
-      const auto node = text(label).One();
-      Check(node.in_viewport && node.bounds.y >= 0 && node.bounds.y + node.bounds.height <= 360,
-            "compact dialog action clipped");
-    };
-    visible("添加供应商");
-    text("添加供应商").Tap();
-    f.Wait([&] { return text("关闭").Exists(); });
+    f.Wait([&] { return key("provider-gallery").Exists() && key("provider-search").One().in_viewport; });
     ui.Pump(std::chrono::milliseconds(400));
-    visible("保存");
-    visible("关闭");
-    text("关闭").Tap();
-    f.Wait([&] { return !text("关闭").Exists(); });
-    ui.Pump(std::chrono::milliseconds(400));
+    Check(key("settings-back").One().in_viewport && !text("保存").Exists() && !text("关闭").Exists(),
+          "Compact provider navigation clipped or old footer still visible");
     key("settings-back").Tap();
     f.Wait([&] { return !key("settings-page").Exists(); });
     ui.Pump(std::chrono::milliseconds(400));
@@ -1133,7 +1206,89 @@ void ShellLogTest(const char* path, std::string call) {
   f.Close();
 }
 
+void ScheduleTest(const char* path) {
+  Fixture f(false, {}, path);
+  auto state = f.state;
+  auto key = [&](const std::string& id) { return f.ui.Find(UiSelector::Key(id)); };
+  auto tap = [&](const std::string& id) {
+    f.Wait([&] { return key(id).Exists() && key(id).One().in_viewport; });
+    f.ui.Pump(std::chrono::milliseconds(300));
+    key(id).Tap();
+  };
+  f.Wait([&] { return !state->busy && !state->sessions->empty(); });
+  const auto target = state->active.Get();
+  tap("toggle-right-sidebar");
+  tap("right-tab-close-1");
+  f.Wait([&] { return !key("right-tab-1").Exists() && !state->Preference("right_sidebar/" + target.value).empty(); });
+  tap("sidebar-settings");
+  Check(!key("toggle-sidebar").Exists() && !key("toggle-right-sidebar").Exists() &&
+        !key("setting-sidebar").Exists() && !key("setting-right-sidebar").Exists(), "Settings sidebar toggles");
+  tap("settings-nav-schedules");
+  tap("schedule-add");
+  tap("schedule-prompt");
+  key("schedule-prompt").ReplaceText("send once");
+  tap("schedule-save");
+  f.Wait([&] { return !state->busy && state->Schedules().size() == 1 && !key("schedule-save").Exists(); });
+  auto once = state->Schedules().front();
+  Check(once.session == target.value && once.enabled && !once.interval_minutes &&
+        once.due > std::time(nullptr), "Unexpected schedule defaults");
+  tap("settings-back");
+  f.Wait([&] { return !key("settings-page").Exists(); });
+  state->NewChat();
+  f.Wait([&] { return !state->busy && state->active.Get() != target; });
+  const auto foreground = state->active.Get();
+  Check(!key("right-tab-add").Exists(), "New session inherited previous tools");
+  tap("toggle-right-sidebar");
+  f.Wait([&] { return key("right-tab-1").Exists(); });
+  once.due = std::time(nullptr) - 1;
+  state->SaveSchedule(once);
+  f.Wait([&] { return !state->busy && state->Schedules().front().status == "sent"; });
+  Check(!state->Schedules().front().enabled, "One-shot task remained active");
+  state->SaveSchedule({{}, target.value, "repeat", std::time(nullptr) - 605, 1});
+  f.Wait([&] { return !state->busy && state->Schedules().back().status == "sent" && state->Schedules().size() == 2; });
+  auto repeat = state->Schedules().back();
+  Check(repeat.enabled && repeat.due > std::time(nullptr) && repeat.due <= std::time(nullptr) + 60 &&
+        state->active.Get() == foreground, "Schedule stole focus or replayed missed intervals");
+  repeat.enabled = false;
+  state->SaveSchedule(repeat);
+  f.Wait([&] { return !state->busy && !state->Schedules().back().enabled; });
+  state->RemoveSchedule(once.id);
+  f.Wait([&] { return !state->busy && state->Schedules().size() == 1; });
+  state->Open(target);
+  f.Wait([&] {
+    auto snapshot = state->conversation.Get()->Snapshot();
+    return !state->busy && snapshot && !snapshot->summary.active_run && snapshot->runs.size() == 2;
+  });
+  f.Wait([&] { return key("right-tab-2").Exists() && !key("right-tab-1").Exists(); });
+  tap("sidebar-settings");
+  tap("settings-nav-usage");
+  f.Wait([&] { return key("usage-report").Exists(); });
+  Check(key("usage-trend").Exists() && key("usage-share").Exists(), "Missing usage charts");
+  tap("usage-month");
+  tap("usage-tokens");
+  tap("usage-week");
+  tap("usage-calls");
+  std::optional<ariamist::UsageReport> usage;
+  f.tasks.Launch([&]() -> Task<void> { usage = co_await state->ReadUsage(); });
+  f.Wait([&] { return usage.has_value(); });
+  Check(!usage->incomplete && usage->sessions == 2 && usage->total.runs == 2 &&
+        usage->total.tokens.model_turns == 2 && usage->models.size() == 1 &&
+        usage->models.begin()->second.runs == 2, "Incorrect scheduled usage totals");
+  std::uint64_t runs = 0, calls = 0;
+  for (const auto& [day, daily] : usage->days) {
+    Check(day <= usage->today && day >= usage->today - 1, "Wrong date for scheduled usage");
+    runs += daily.runs;
+    calls += daily.tokens.model_turns;
+  }
+  Check(runs == 2 && calls == 2, "Incorrect daily usage totals");
+  Check(state->active.Get() == target, "Usage scan switched sessions");
+  f.Close();
+}
+
 void ProviderTest(const char* path) {
+  Check(ariamist::EffortShortcut("N K B Shift+B L , Shift+K") == ariamist::EffortShortcut("") &&
+        ariamist::EffortShortcut("T K B Shift+B L , Shift+K").empty(),
+        "Effort shortcut conflicted with a legacy binding");
   Fixture f(false, {}, path);
   auto state = f.state;
   auto& ui = f.ui;
@@ -1146,8 +1301,16 @@ void ProviderTest(const char* path) {
   f.Wait([&] { return !state->busy && !state->sessions->empty(); });
   tap("sidebar-settings");
   tap("settings-nav-models");
+  f.Wait([&] { return key("provider-list").Exists(); });
+  Check(key("provider-divider").One().bounds.height > 100, "missing vertical provider divider");
+  const auto list = key("provider-list").One().bounds;
+  Check(list.x > 0 && list.x + list.width <= key("settings-detail").One().bounds.x + 0.5F,
+        "provider navigation overlaps detail pane");
   tap("add-model");
+  tap("model-provider-custom");
   Check(key("settings-page").Find(UiSelector::Key("provider-editor")).Exists(), "Desktop provider not embedded");
+  Check(!key("provider-save").Exists() && !key("provider-close").Exists() && !key("probe").Exists(),
+        "Provider footer is still present");
   tap("model-url");
   key("model-url").ReplaceText(std::string(std::getenv("ARIAMIST_TEST_URL")) + "/catalog/chat/completions");
   tap("model-secret");
@@ -1163,7 +1326,41 @@ void ProviderTest(const char* path) {
   tap("apply-models");
   f.Wait([&] { return key("provider-model/alpha").Exists() && key("provider-model/beta").Exists(); });
   f.Wait([&] { return !key("apply-models").Exists(); });
+  Check(!key("model-context-window").Exists() && !key("model-max-output").Exists() &&
+        !key("model-images").Exists(), "Provider still shows shared model options");
+  auto expand = [&](const std::string& id) {
+    tap("provider-model/" + id);
+    f.Wait([&] { return key("model-options/" + id).Exists(); });
+    const auto row = key("provider-model/" + id).One().bounds;
+    ui.SendScroll({.position = {row.x + 10, row.y + 8}, .delta_y = 420});
+    ui.Pump(std::chrono::milliseconds(400));
+  };
+  auto set_limit = [&](const std::string& field, const std::string& value) {
+    tap(field);
+    key(field).ReplaceText(value);
+    ui.Pump();
+  };
+  tap("model-enabled/alpha");
+  expand("alpha");
+  set_limit("model-context-window", "65536");
+  set_limit("model-max-output", "8192");
+  tap("model-images");
+  tap("provider-model/alpha");
+  expand("beta");
+  Check(key("model-context-window").One().value == "" && key("model-max-output").One().value == "",
+        "New model inherited another model's limits");
+  set_limit("model-context-window", "32768");
+  set_limit("model-max-output", "32768");
   tap("provider-model/beta");
+  f.Wait([&] { return key("model-error/beta").Exists(); });
+  Check(!key("probe/beta").One().enabled && key("probe/alpha").One().enabled, "Invalid limits leaked across rows");
+  tap("settings-nav-general");
+  auto keep = ui.Find(UiSelector::Text("Keep editing"));
+  f.Wait([&] { return keep.Exists(); });
+  keep.Tap();
+  f.Wait([&] { return !keep.Exists() && key("model-error/beta").Exists(); });
+  expand("beta");
+  set_limit("model-max-output", "4096");
   f.Wait([&] { return key("effort-medium").Exists(); });
   Check(!key("effort-xhigh").Exists(), "Wrong model levels");
   tap("effort-medium");
@@ -1171,30 +1368,61 @@ void ProviderTest(const char* path) {
   key("provider-custom-effort").ReplaceText("turbo");
   tap("add-effort");
   f.Wait([&] { return key("effort-turbo").Count() == 1; });
+  tap("provider-model/beta");
+  f.Wait([&] { return !key("model-options/beta").Exists(); });
+  Check(key("probe/beta").One().enabled, "Valid draft probe is disabled");
+  tap("probe/beta");
+  // UiTest lacks a native HTTP transport. The failure belongs to the clicked row.
+  f.Wait([&] { return !state->busy && state->notice.Get() == ariamist::ModelNotice::Failed; });
+  Check(key("probe-result/beta").Exists() && !key("probe-result/alpha").Exists(),
+        "Testing did not target the selected draft");
+  tap("provider-model/beta");
   tap("fetch-models");
   tap("apply-models");
   f.Wait([&] { return !key("apply-models").Exists(); });
   Check(key("effort-turbo").Count() == 1, "Refreshing the catalog lost a custom effort");
-  auto save = ui.Find(UiSelector::Text("Save"));
-  f.Wait([&] { return save.One().enabled && save.One().in_viewport; });
-  ui.Pump(std::chrono::milliseconds(400));
-  save.Tap();
-  f.Wait([&] { return state->busy || !state->Providers().empty() || state->error->has_value(); });
-  f.Wait([&] { return !state->busy && key("provider-edit").Count() == 1 && !key("model-name").Exists(); });
+  ui.Pump(std::chrono::seconds(1));
+  f.Wait([&] { return !state->busy && !state->Providers().empty() &&
+                      state->Providers().front().info.custom_efforts.contains("beta"); });
+  Check(!key("provider-edit").Exists() && key("model-name").Exists(), "Autosave left the editor");
+  tap("settings-nav-general");
+  tap("settings-nav-models");
+  f.Wait([&] { return key("provider-model/alpha").Exists(); });
   Check(state->Providers().size() == 1 && state->Providers().front().models.size() == 2,
         "Multiple IDs did not become one provider");
-  const auto default_id = state->Providers().front().models.front().ref.id.value;
-  tap("make-default/" + default_id);
-  f.Wait([&] { return !state->busy && state->Preference("default_model") == default_id &&
-                      ui.Find(UiSelector::Text("Default provider")).Exists(); });
-  Check(state->next->model->id.value == "ariamist.echo", "Default changed an open chat");
-  tap("provider-balance");
+  const auto saved_models = state->Providers().front().models;
+  for (const auto& model : saved_models) {
+    const bool alpha = model.endpoint.model == "alpha";
+    Check(state->Disabled(model.ref.id) == alpha, "Initial model switch was not saved");
+    if (alpha) {
+      tap("model-enabled/alpha");
+      f.Wait([&] { return !state->busy && !state->Disabled(model.ref.id); });
+      tap("probe/alpha");
+      f.Wait([&] { return !state->busy && state->notice.Get() == ariamist::ModelNotice::Failed &&
+                           key("probe-result/alpha").Exists(); });
+    }
+    Check(model.context_window == (alpha ? 65536U : 32768U) &&
+          model.max_output_tokens == (alpha ? 8192U : 4096U) && model.image_input == alpha,
+          "Provider save mixed model limits or image input");
+  }
+  Check(key("provider-select/" + state->Providers().front().info.id).One().in_viewport,
+        "new provider absent from side list");
+  Check(!key("provider-default").Exists() &&
+        !key("make-default/" + state->Providers().front().models.front().ref.id.value).Exists(),
+        "provider settings still contain default model controls");
+  Check(state->next->model->id.value == "ariamist.echo", "Adding a provider changed the open chat");
+  tap("fetch-balance");
   f.Wait([&] { return ui.Find(UiSelector::Text("10.5 CNY")).Exists(); });
-  tap("provider-edit");
-  f.Wait([&] { return key("model-name").Exists(); });
+  Check(!key("provider-edit").Exists(), "Unexpected intermediate provider page");
   Check(key("provider-model/alpha").Exists() && key("provider-model/beta").Exists(), "Provider editor lost IDs");
   tap("provider-model/beta");
   f.Wait([&] { return key("effort-turbo").Exists() && key("effort-medium").Exists(); });
+  Check(key("model-context-window").One().value == "32768" && key("model-max-output").One().value == "4096",
+        "Reopening provider lost beta limits");
+  tap("provider-model/alpha");
+  f.Wait([&] { return key("model-options/alpha").Exists(); });
+  Check(key("model-context-window").One().value == "65536" && key("model-max-output").One().value == "8192",
+        "Reopening provider lost alpha limits");
   Check(!state->Providers().front().info.EffortEnabled("beta", "medium"), "Disabled level not saved");
   Check(state->Providers().front().info.efforts.size() == 2, "Missing fetched reasoning levels");
   auto text = [&](const std::string& name) { return ui.Find(UiSelector::Text(name)); };
@@ -1206,33 +1434,96 @@ void ProviderTest(const char* path) {
   auto pick = [&](const std::string& label, std::source_location at = std::source_location::current()) {
     choose(label, at);
     f.Wait([&] { return !text("Show flat list").Exists() && !text("Group by provider").Exists() &&
-                        !text("Default (provider)").Exists(); }, at);
+                        !key("effort-popup").Exists(); }, at);
   };
-  tap("provider-close");
-  f.Wait([&] { return !key("model-name").Exists(); });
+  const auto alpha_version = std::ranges::find_if(saved_models, [](const auto& m) {
+    return m.endpoint.model == "alpha";
+  })->ref.version;
+  const auto beta_version = std::ranges::find_if(saved_models, [](const auto& m) {
+    return m.endpoint.model == "beta";
+  })->ref.version;
   tap("settings-back");
   f.Wait([&] { return !key("settings-page").Exists(); });
   tap("model-picker");
   Check(!text("Use default").Exists(), "Default model item still in menu");
   choose(std::string(std::getenv("ARIAMIST_TEST_URL")) + "/catalog");
   pick("alpha");
-  f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha · v1"; });
+  f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha · v" + std::to_string(alpha_version + 0); });
+  f.Wait([&] { return key("effort-picker").Exists(); });
+  const auto send = key("chat-send/Send").One().bounds;
+  for (const auto* action : {"composer-add", "composer-context", "permissions-button", "voice-button", "chat-send/Send"}) {
+    const auto slot = key(action).One().bounds;
+    Check(std::abs(slot.width - ariamist::kComposerActionSize) <= 0.5F &&
+          std::abs(slot.height - ariamist::kComposerActionSize) <= 0.5F &&
+          std::abs(slot.y - send.y) <= 0.5F, "composer icons must occupy equal aligned slots");
+  }
+  for (const auto* picker : {"model-picker", "effort-picker"}) {
+    Check(std::abs(key(picker).One().bounds.height - ariamist::kComposerActionSize) <= 0.5F,
+          "composer picker height differs from action buttons");
+  }
+  auto effort_is = [&](const std::string& name) {
+    return key("effort-value").Exists() && key("effort-value").One().text == name;
+  };
+  auto pick_effort = [&](float fraction, const std::string& name) {
+    ui.Pump(std::chrono::milliseconds(250));
+    const auto bounds = key("effort-slider").One().bounds;
+    ui.TapAt({bounds.x + bounds.width * fraction, bounds.y + bounds.height / 2});
+    f.Wait([&] { return !state->busy && effort_is(name); });
+  };
+  auto close_effort = [&] {
+    Check(key("effort-slider").Exists(), "Switching effort closed the popup");
+    ui.TapAt({760, 320});
+    f.Wait([&] { return !key("effort-popup").Exists(); });
+  };
   tap("effort-picker");
-  f.Wait([&] { return text("Default (provider)").Exists(); });
-  pick("xhigh");
-  f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha · v2"; });
+  f.Wait([&] { return effort_is("Auto"); });
+  Check(key("effort-shortcut").Exists(), "Missing effort shortcut");
+  Check(!text("Custom…").Exists() && !key("custom-effort").Exists(), "Chat offers custom effort editing");
+  ui.Pump(std::chrono::milliseconds(250));
+  const auto track = key("effort-slider").One().bounds;
+  Check(track.height >= 42 && track.width > track.height * 4, "Expected a wide touch slider");
+  const float y = track.y + track.height / 2;
+  PointerEvent drag{.type = PointerEventType::Down, .pointer_id = 7, .position = {track.x + 8, y},
+      .device_kind = PointerDeviceKind::Touch, .changed_button = PointerButton::Primary,
+      .pressed_buttons = PointerButton::Primary};
+  ui.SendPointer(drag);
+  ui.Pump();
+  drag.type = PointerEventType::Move;
+  drag.changed_button = PointerButton::None;
+  drag.position.x = track.x + track.width / 2;
+  ui.SendPointer(drag);
+  f.Wait([&] { return effort_is("Low"); });
+  Check(state->SelectedModel()->reasoning_effort.empty(), "Preview wrote an intermediate effort");
+  drag.type = PointerEventType::Cancel;
+  drag.pressed_buttons = PointerButton::None;
+  ui.SendPointer(drag);
+  f.Wait([&] { return effort_is("Auto"); });
+  ui.Drag({track.x + 8, y}, {track.x + track.width - 8, y});
+  f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha · v" + std::to_string(alpha_version + 1); });
+  Check(state->SelectedModel()->reasoning_effort == "xhigh", "Drag failed to commit the last level");
+#if defined(__APPLE__)
+  ui.PressKey(Key::T, {.meta = true});
+#else
+  ui.PressKey(Key::T, {.control = true});
+#endif
+  f.Wait([&] { return !state->busy && effort_is("Auto"); });
+  Check(state->SelectedModel()->reasoning_effort.empty(), "Auto did not clear effort");
+  pick_effort(0.95F, "xhigh");
+  Check(std::abs(key("effort-slider").One().bounds.x - track.x) <= 0.5F, "Effort slider moved between choices");
+  close_effort();
   tap("model-picker");
   pick("Show flat list");
   f.Wait([&] { return !state->busy && state->Preference("model_layout") == "flat"; });
   tap("model-picker");
   pick("beta");
-  f.Wait([&] { return !state->busy && state->model_label.Get() == "beta · v1"; });
+  f.Wait([&] { return !state->busy && state->model_label.Get() == "beta · v" + std::to_string(beta_version + 0); });
   tap("effort-picker");
-  f.Wait([&] { return text("Default (provider)").Exists(); });
-  Check(!text("xhigh").Exists(), "Other model's effort leaked");
-  Check(!text("Medium").Exists() && text("High").Exists(), "Disabled level still offered");
-  pick("turbo");
-  f.Wait([&] { return !state->busy && state->model_label.Get() == "beta · v2"; });
+  f.Wait([&] { return effort_is("Auto"); });
+  const auto slider = ui.FindSemantics(UiSemanticSelector::Role(SemanticRole::Slider)).One();
+  Check(slider.range && slider.range->maximum == 2, "Disabled or unrelated efforts leaked into the slider");
+  pick_effort(0.95F, "turbo");
+  close_effort();
+  f.Wait([&] { return !state->busy && state->model_label.Get() == "beta · v" + std::to_string(beta_version + 1); });
   for (const auto& model : state->Models()) {
     if (model.endpoint.model == "alpha") Check(model.reasoning_effort == "xhigh", "Changed another model");
     if (model.endpoint.model == "beta") Check(model.reasoning_effort == "turbo", "Custom effort missing");
@@ -1240,6 +1531,51 @@ void ProviderTest(const char* path) {
   tap("model-picker");
   pick("Group by provider");
   f.Wait([&] { return !state->busy && state->Preference("model_layout") == "grouped"; });
+
+  const auto first = state->Providers().front();
+  const auto previous = state->active.Get();
+  const auto original = *state->SelectedModel();
+  auto extra = original;
+  extra.ref = {};
+  extra.credential_ref.clear();
+  extra.reasoning_effort.clear();
+  state->SaveProvider({{.name = "Second provider"}, {extra}}, std::getenv("ARIAMIST_TEST_TOKEN"));
+  f.Wait([&] { return !state->busy && state->Providers().size() == 2; });
+  const auto accounts = state->Providers();
+  const auto& second = accounts[0].info.id == first.info.id ? accounts[1] : accounts[0];
+  state->NewChat();
+  f.Wait([&] { return !state->busy && state->active.Get() != previous; });
+  state->SelectModel(second.models.front().ref.id, "low");
+  f.Wait([&] { return !state->busy; });
+  Check(state->SelectedModel()->credential_ref == second.models.front().credential_ref &&
+        state->SelectedModel()->reasoning_effort == "low", "Same-name model selected the wrong provider");
+  state->Open(previous);
+  f.Wait([&] { return !state->busy && state->active.Get() == previous; });
+  Check(state->next->model == original.ref && state->SelectedModel()->reasoning_effort == "turbo",
+        "A same-name model from another provider changed the original chat");
+  tap("sidebar-settings");
+  tap("settings-nav-models");
+  tap("provider-select/" + first.info.id);
+  tap("remove-model/alpha");
+  tap("provider-select/" + second.info.id);
+  f.Wait([&] { return keep.Exists(); });
+  keep.Tap();
+  f.Wait([&] { return !keep.Exists() && key("provider-model/beta").Exists(); });
+  Check(state->Providers().size() == 2 && state->Models().size() == 4, "Cancel removed a saved model");
+  tap("model-name");
+  key("model-name").ReplaceText("alpha");
+  tap("add-model-id");
+  tap("provider-select/" + second.info.id);
+  f.Wait([&] { return key("provider-account").Exists() && key("provider-account").One().value == "Second provider"; });
+  tap("model-enabled/beta");
+  f.Wait([&] { return !state->busy && state->Disabled(second.models.front().ref.id); });
+  Check(key("provider-model/beta").One().enabled && state->Models().size() == 3,
+        "Disabled provider is not editable or its model is still selectable");
+  Check(!key("provider-model/alpha").Exists(), "another provider leaked into details");
+  ui.SetWindowMetrics({.viewport = {480, 720}});
+  f.Wait([&] { return key("provider-picker").Exists() && !key("provider-list").Exists() &&
+                      key("provider-account").Exists(); });
+  Check(key("provider-account").One().value == "Second provider", "resize lost provider selection");
   f.Close();
 }
 
@@ -1247,7 +1583,19 @@ void ModelTest(std::string_view mode, const char* path) {
   Fixture f(false, {}, path);
   auto state = f.state;
   f.Wait([&] { return state->phase.Get() == ariamist::Phase::Ready && !state->sessions->empty(); });
-  if (mode == "configure") {
+  if (mode == "remembered") {
+    Check(state->SelectedModel() && state->SelectedModel()->reasoning_effort == "high",
+          "restart lost the chat's effort");
+    const auto old = state->active.Get();
+    state->NewProjectChat(state->Projects().nodes.front().id);
+    f.Wait([&] { return !state->busy && state->active.Get() != old; });
+    Check(state->SelectedModel() && state->SelectedModel()->reasoning_effort == "low" &&
+          state->next->model->version == 3, "project effort was not restored from the existing binding");
+    const auto project_chat = state->active.Get();
+    state->NewChat();
+    f.Wait([&] { return !state->busy && state->active.Get() != project_chat; });
+    Check(state->next->model->id.value == "ariamist.echo", "restoring a project overwrote the global choice");
+  } else if (mode == "configure") {
     auto settings = f.ui.Find(UiSelector::Text("Settings"));
     f.Wait([&] { return settings.Exists(); });
     settings.Tap();
@@ -1259,16 +1607,16 @@ void ModelTest(std::string_view mode, const char* path) {
     f.Wait([&] { return add.Exists(); });
     f.ui.Pump(std::chrono::milliseconds(400));
     add.Tap();
-    auto name = f.ui.Find(UiSelector::Key("model-name"));
-    f.Wait([&] { return name.Exists(); });
-    f.ui.Pump(std::chrono::milliseconds(400));
-    name.Tap();
-    name.ReplaceText("model-a");
-    auto provider_select = f.ui.Find(UiSelector::Key("model-provider-select"));
+    auto search = f.ui.Find(UiSelector::Key("provider-search"));
+    f.Wait([&] { return search.Exists(); });
+    f.ui.Pump(std::chrono::milliseconds(350));
+    const auto field = search.One().bounds;
+    const auto gallery = f.ui.Find(UiSelector::Key("provider-gallery-scroll")).One().bounds;
+    Check(std::abs(gallery.y - field.y - field.height) < 1.0F, "Gap outside provider scroll area");
+    search.Tap();
+    search.ReplaceText("DeEpSeEk");
+    f.Wait([&] { return !f.ui.Find(UiSelector::Key("model-provider-openai")).Exists(); });
     auto protocol_select = f.ui.Find(UiSelector::Key("model-protocol-select"));
-    f.Wait([&] { return provider_select.Exists() && protocol_select.Exists() &&
-                         f.ui.Find(UiSelector::Key("model-chat-dialect")).Exists(); });
-    provider_select.Tap();
     auto deepseek_preset = f.ui.Find(UiSelector::Key("model-provider-deepseek"));
     f.Wait([&] { return deepseek_preset.Exists() && deepseek_preset.One().in_viewport; });
     deepseek_preset.Tap();
@@ -1294,17 +1642,23 @@ void ModelTest(std::string_view mode, const char* path) {
     url_field = f.ui.Find(UiSelector::Key("model-url"));
     Check(url_field.One().value.value_or("") == "https://proxy.example.test/v1",
           "protocol change overwrote custom base URL");
-    auto openai_preset = f.ui.Find(UiSelector::Key("model-provider-openai"));
-    for (int i = 0; i < 3 && !(openai_preset.Exists() && openai_preset.One().in_viewport); ++i) {
-      provider_select.Tap();
+    auto chat = f.ui.Find(UiSelector::Key("model-wire-chat-completions"));
+    for (int i = 0; i < 3 && !(chat.Exists() && chat.One().enabled && chat.One().in_viewport); ++i) {
+      protocol_select.Tap();
       f.ui.Pump(std::chrono::milliseconds(200));
     }
-    f.Wait([&] { return openai_preset.Exists() && openai_preset.One().in_viewport; });
-    openai_preset.Tap();
+    f.Wait([&] { return chat.Exists() && chat.One().enabled && chat.One().in_viewport; });
+    chat.Tap();
     f.ui.Pump(std::chrono::milliseconds(300));
-    url_field = f.ui.Find(UiSelector::Key("model-url"));
-    f.Wait([&] { return url_field.One().value.value_or("") == "https://api.openai.com/v1" &&
-                         f.ui.Find(UiSelector::Key("model-chat-dialect")).Exists(); });
+    f.Wait([&] { return f.ui.Find(UiSelector::Key("model-chat-dialect")).Exists(); });
+    auto name = f.ui.Find(UiSelector::Key("model-name"));
+    for (int i = 0; i < 3 && !name.One().focused; ++i) {
+      name.Tap();
+      f.ui.Pump(std::chrono::milliseconds(200));
+    }
+    f.Wait([&] { return name.One().focused; });
+    name.ReplaceText("model-a");
+    Check(!search.Exists() && !deepseek_preset.Exists(), "editor still shows presets");
     auto add_id = f.ui.Find(UiSelector::Key("add-model-id"));
     f.Wait([&] { return add_id.Exists() && add_id.One().enabled; });
     f.ui.Pump(std::chrono::milliseconds(350));
@@ -1333,17 +1687,21 @@ void ModelTest(std::string_view mode, const char* path) {
     f.Wait([&] { return secret.One().value == key; });
     f.ui.TapAt(eye);
     f.Wait([&] { return !secret.One().value.has_value(); });
-    f.ui.Find(UiSelector::Text("Save")).Tap();
+    f.ui.Pump(std::chrono::seconds(1));
     f.Wait([&] { return !state->busy && state->Models().size() == 2; });
-    f.Wait([&] { return !f.ui.Find(UiSelector::Key("model-name")).Exists(); });
+    Check(name.Exists(), "Saving closed the editor");
+    f.ui.Pump(std::chrono::milliseconds(300));
+    const auto stored = secret.One().bounds;
+    const Point reveal{stored.x + stored.width - 20, stored.y + stored.height / 2};
+    f.ui.TapAt(reveal);
+    f.Wait([&] { return secret.One().value == key; });
+    f.ui.TapAt(reveal);
+    f.Wait([&] { return !secret.One().value.has_value(); });
     Check(state->notice.Get() == ariamist::ModelNotice::MemoryOnly, "missing memory-only notice");
     auto edited = state->Models().back();
     Check(edited.ref.version == 1 && edited.endpoint.model == "model-a" && edited.reasoning_effort.empty(),
           "invalid initial model or reasoning effort");
-    state->SelectModel(edited.ref.id, false);
-    f.Wait([&] { return !state->busy && state->Preference("default_model") == edited.ref.id.value; });
-    Check(state->next->model->id.value == "ariamist.echo", "Default changed an open conversation");
-    state->SelectModel(edited.ref.id, true);
+    state->SelectModel(edited.ref.id);
     f.Wait([&] { return !state->busy && state->next->model == edited.ref; });
     Check(state->side_chat_needs_restart, "missing side chat restart notice");
     edited.context_window = 65536;
@@ -1352,28 +1710,32 @@ void ModelTest(std::string_view mode, const char* path) {
     edited.reasoning_effort = "low";
     state->SaveModel(edited, key);
     f.Wait([&] { return !state->busy && state->next->model->version == 2; });
-    Check(state->Describe(edited.ref) == "model-a · v1" && state->Models().back().reasoning_effort == "low",
+    Check(state->Describe(edited.ref) == "DeepSeek / model-a · v1" && state->Models().back().reasoning_effort == "low",
           "old version discarded or reasoning effort lost");
     state->SetPreference("appearance", "light");
     f.Wait([&] { return !state->busy && state->Preference("appearance") == "light"; });
-    state->SelectModel({"ariamist.echo"}, true);
+    state->SelectModel({"ariamist.echo"});
     f.Wait([&] { return !state->busy && state->next->model->id.value == "ariamist.echo"; });
   } else {
     Check(state->Models().size() == 2 && state->Preference("appearance") == "light", "lost settings");
     Check(state->next->model->id.value == "ariamist.echo", "lost session preference");
+    const auto old = state->active.Get();
     state->NewChat();
-    f.Wait([&] { return !state->busy && state->model_label.Get() == "model-b · v2"; });
+    f.Wait([&] { return !state->busy && state->active.Get() != old; });
+    Check(state->next->model->id.value == "ariamist.echo", "lost explicit Echo choice after restart");
+    state->SelectModel(state->Models().back().ref.id);
+    f.Wait([&] { return !state->busy && state->model_label.Get() == "DeepSeek / model-b · v2"; });
     Check(!state->side_chat_needs_restart, "missing selection assistant after restart");
-    Check(state->Describe({state->next->model->id, 1}) == "model-a · v1", "lost historical version");
+    Check(state->Describe({state->next->model->id, 1}) == "DeepSeek / model-a · v1", "lost historical version");
     Check(state->Models().back().reasoning_effort == "low", "lost persisted reasoning effort");
     f.ui.Find(UiSelector::Text("Settings")).Tap();
     auto models_nav = f.ui.Find(UiSelector::Key("settings-nav-models"));
     f.Wait([&] { return models_nav.Exists() && models_nav.One().in_viewport; });
     models_nav.Tap();
-    auto edit = f.ui.Find(UiSelector::Key("provider-edit"));
-    f.Wait([&] { return edit.Exists(); });
-    Check(f.ui.Find(UiSelector::Key("provider-balance")).Exists(), "missing provider balance");
-    edit.Tap();
+    f.Wait([&] { return f.ui.Find(UiSelector::Key("provider-editor")).Exists(); });
+    Check(f.ui.Find(UiSelector::Key("fetch-balance")).Exists(), "missing provider balance");
+    Check(!f.ui.Find(UiSelector::Key("provider-search")).Exists() &&
+          !f.ui.Find(UiSelector::Key("model-provider-select")).Exists(), "Presets on reopen");
     auto reopened_effort = f.ui.Find(UiSelector::Key("model-reasoning-effort"));
     f.Wait([&] { return reopened_effort.Exists() && f.ui.Find(UiSelector::Key("effort-low")).Exists(); });
     auto output = f.ui.Find(UiSelector::Key("model-max-output"));
@@ -1388,12 +1750,12 @@ void ModelTest(std::string_view mode, const char* path) {
     output.Tap();
     output.ReplaceText("65536");
     f.ui.Pump();
-    auto save = f.ui.Find(UiSelector::AllOf(UiSelector::Text("Save"), UiSelector::Enabled(true)));
-    Check(!save.Exists(), "invalid output limit accepted");
+    auto probe = f.ui.Find(UiSelector::Key("probe/model-b"));
+    Check(!probe.One().enabled, "invalid output limit accepted");
     output.ReplaceText("2048");
-    f.Wait([&] { return save.Exists(); });
+    f.Wait([&] { return probe.One().enabled; });
     const auto credential = state->Models().back().credential_ref;
-    save.Tap();
+    f.ui.Find(UiSelector::Key("settings-nav-general")).Tap();
     f.Wait([&] { return !reopened_effort.Exists() && !state->busy; });
     Check(state->Models().back().credential_ref == credential && state->Models().back().max_output_tokens == 2048,
           "limit change failed or replaced credentials");
@@ -1403,11 +1765,16 @@ void ModelTest(std::string_view mode, const char* path) {
     auto effort_menu = f.ui.Find(UiSelector::Key("effort-picker"));
     f.Wait([&] { return effort_menu.Exists(); });
     effort_menu.Tap();
-    auto quick_high = f.ui.Find(UiSelector::AllOf(UiSelector::Text("High"), UiSelector::Enabled(true)));
-    f.Wait([&] { return quick_high.Count() == 1; });
-    quick_high.Tap();
-    f.Wait([&] { return !f.ui.Find(UiSelector::Text("Default (provider)")).Exists(); });
+    auto quick = f.ui.Find(UiSelector::Key("effort-slider"));
+    auto level = f.ui.Find(UiSelector::Key("effort-value"));
+    f.Wait([&] { return quick.Exists() && level.One().text == "Low"; });
+    f.ui.Pump(std::chrono::milliseconds(250));
+    const auto track = quick.One().bounds;
+    f.ui.TapAt({track.x + track.width - 10, track.y + track.height / 2});
     f.Wait([&] { return !state->busy && state->Models().back().ref.version == before_quick_effort.ref.version + 1; });
+    Check(level.One().text == "High", "New effort not shown");
+    f.ui.TapAt({760, 320});
+    f.Wait([&] { return !f.ui.Find(UiSelector::Key("effort-popup")).Exists(); });
     Check(state->Models().back().reasoning_effort == "high" &&
           state->Models().back().credential_ref == before_quick_effort.credential_ref &&
           state->next->model == state->Models().back().ref,
@@ -1428,6 +1795,39 @@ void ModelTest(std::string_view mode, const char* path) {
     f.ui.PressKey(Key::Enter);
     f.Wait([&] { return !enter.Exists() && !state->MissingKey(); });
     Check(state->next->model == ref && state->Models().back().ref == ref, "restored a different revision");
+    const auto high = state->active.Get();
+    auto tree = state->Projects();
+    const auto project = tree.Add({}, "Remember", false);
+    state->SaveProjects(std::move(tree));
+    f.Wait([&] { return !state->busy; });
+    state->NewProjectChat(project);
+    f.Wait([&] { return !state->busy && state->active.Get() != high; });
+    state->SelectModel(ref.id, "low");
+    f.Wait([&] { return !state->busy && state->next->model->version == 3; });
+    state->NewChat();
+    f.Wait([&] { return !state->busy && state->Projects().Of(state->active->value).project.empty(); });
+    state->SelectModel({"ariamist.echo"});
+    f.Wait([&] { return !state->busy; });
+    state->Open(high);
+    f.Wait([&] { return !state->busy && state->next->model == ref; });
+
+    f.ui.SetWindowMetrics({.viewport = {320, 680}});
+    f.ui.Pump();
+    f.Wait([&] {
+      if (!effort_menu.Exists()) return false;
+      const auto bounds = effort_menu.One().bounds;
+      return bounds.x >= 0 && bounds.x + bounds.width <= 320.5F && bounds.y + bounds.height <= 680.5F;
+    });
+    effort_menu.Tap();
+    f.Wait([&] { return quick.Exists() && level.One().text == "High"; });
+    f.Wait([&] {
+      const auto bar = f.ui.Find(UiSelector::Key("effort-popup")).One().bounds;
+      const auto button = quick.One().bounds;
+      return bar.x >= 0 && bar.x + bar.width <= 320.5F && button.width > 0 &&
+             button.x >= bar.x && button.x + button.width <= bar.x + bar.width + 0.5F;
+    });
+    f.ui.PressKey(Key::Escape);
+    f.Wait([&] { return !f.ui.Find(UiSelector::Key("effort-popup")).Exists(); });
   }
   f.Close();
 }
@@ -1633,6 +2033,13 @@ void SideChatTest(std::string_view mode, const char* path) {
     Check(std::abs(main.y - side.y) <= 0.5F &&
           std::abs((main.y + main.height) - (side.y + side.height)) <= 0.5F,
           "main and side chat composers are misaligned");
+    auto side_input = key("right-tab-page-1").Find(UiSelector::Key("composer"));
+    side_input.Tap();
+    side_input.ReplaceText("independent draft");
+    key("toggle-right-sidebar").Tap();
+    f.Wait([&] { return panels.Count() == 1; });
+    key("toggle-right-sidebar").Tap();
+    f.Wait([&] { return panels.Count() == 2 && side_input.One().value == "independent draft"; });
     key("right-tab-close-1").Tap();
     f.Wait([&] { return !key("right-tab-1").Exists() && panels.Count() == 1; });
   }
@@ -1811,19 +2218,20 @@ int main(int argc, char** argv) {
 #endif
     if (argc == 3 && (name == "store" || name == "interrupt")) StoreTest(argv[2], name == "interrupt");
     else if (argc == 4 && name == "shell-log-ui") ShellLogTest(argv[2], argv[3]);
+    else if (argc == 3 && name == "schedules") ScheduleTest(argv[2]);
     else if (argc == 3 && name == "provider-ui") ProviderTest(argv[2]);
     else if (name == "chat-media") ChatMediaTest();
     else if (name == "notifications") NotificationTest();
     else if (name == "switch") SwitchTest();
     else if (name == "queue-reorder" || name == "queue-touch") QueueReorderTest(name == "queue-touch");
     else if (name == "compact-stop") CompactStopTest();
-    else if (name == "commands") CommandsTest();
+    else if (name == "commands") { AutomaticCompactionTest(); CommandsTest(); }
     else if (name == "delete-dialog") DeleteDialogTest();
     else if (argc == 3 && name == "subagent-history") SubagentHistoryTest(argv[2]);
     else if (argc == 3 && (name == "locale" || name == "localized")) LocaleTest(name, argv[2]);
     else if (name == "pagination") PaginationTest();
     else if (name == "sidebar-swipe") SidebarSwipeTest();
-    else if (argc == 3 && (name == "configure" || name == "configured")) ModelTest(name, argv[2]);
+    else if (argc == 3 && (name == "configure" || name == "configured" || name == "remembered")) ModelTest(name, argv[2]);
     else if (argc == 3 && (name == "side-chat" || name == "after-side-chat")) SideChatTest(name, argv[2]);
 #if ARIAMIST_DESKTOP
     else if (argc == 3 && name == "failure-details") FailureTest(argv[2]);

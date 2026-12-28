@@ -172,7 +172,7 @@ Task<void> TestPresets(std::string base, std::string token) {
   else if (mode == "ordinary") {
     host->NewChat();
     co_await Ready(host);
-    host->SelectModel(Find(host, "Review").model, true);
+    host->SelectModel(Find(host, "Review").model);
     co_await Ready(host);
     auto chat = host->conversation.Get();
     auto sub = co_await chat->ObserveAsync([](auto) {});
@@ -187,7 +187,7 @@ Task<void> TestPresets(std::string base, std::string token) {
               child.delegated_task == task && child.state == kit::RunState::Succeeded &&
               child.result && child.result->summary == task + " complete", "Incorrect subagent task or result");
     }
-    host->SelectModel({"ariamist.echo"}, true);
+    host->SelectModel({"ariamist.echo"});
     co_await Ready(host);
   } else if (mode == "save") co_await Save(host, base, token);
   else co_await Run(host, mode);

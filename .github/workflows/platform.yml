@@ -195,7 +195,7 @@ jobs:
           for format in DEB RPM; do
             cpack -G "$format" --config build/huxerui-package/LinuxCPack.cmake -B "$RUNNER_TEMP/package" \
               -D "CPACK_INSTALLED_DIRECTORIES=$RUNNER_TEMP/stage;/" -D "CPACK_PACKAGE_VERSION=$version" \
-              -D "CPACK_PACKAGE_FILE_NAME=org.ariamist.app-$version"
+              -D "CPACK_PACKAGE_FILE_NAME=ariamist-$version"
           done
           cp "$RUNNER_TEMP"/package/*.{rpm,deb} evidence/
           rpm -K evidence/*.rpm

@@ -248,10 +248,10 @@ View PermissionButton() {
                  : app::strings::approval_ask;
 
   return Row {
-    Icon(icon, 14.0F, tint),
+    Icon(icon, kComposerIconSize, tint),
   }.With(anchor, MainAlign(MainAxisAlignment::Center),
-         CrossAlign(CrossAxisAlignment::Center), Frame{.width = 30.0F, .height = 30.0F},
-         CornerRadius(15.0F), CircleHover(theme), Enabled{!state->busy},
+         CrossAlign(CrossAxisAlignment::Center), kComposerActionFrame,
+         CornerRadius(kComposerActionRadius), CircleHover(theme), Enabled{!state->busy},
          Tooltip(tip))
       .OnClick([=] {
         std::vector<CheckPopupEntry> items;

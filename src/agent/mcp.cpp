@@ -15,7 +15,7 @@ namespace kit = huxerui::agentkit;
 bool AgentAppState::McpCapable(const kit::ModelProviderRef& model) const {
   return (phase.Get() == Phase::Ready || phase.Get() == Phase::Starting) && model.id.value.starts_with("user-") &&
          folders_ && folders_->ToolCapable(model) &&
-         std::ranges::any_of(Models(), [&](const auto& current) { return current.ref == model; });
+         CurrentBinding(model);
 }
 
 bool AgentAppState::CanGrantMcp() const {

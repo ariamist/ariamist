@@ -101,9 +101,7 @@ Task<void> TestReview(Host host, std::string mode, std::string base, std::string
   if (mode == "review") {
     host->SaveModel({{}, {"openai", "workspace", "chat-completions", base}, ""}, token);
     co_await Ready(host);
-    host->SelectModel(host->Models().back().ref.id, false);
-    co_await Ready(host);
-    host->SelectModel(host->Models().back().ref.id, true);
+    host->SelectModel(host->Models().back().ref.id);
     co_await Ready(host);
     host->OpenFolder(path);
     co_await Ready(host);

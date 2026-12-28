@@ -10,7 +10,7 @@ Ariamist 是一款跨平台 AI 助手，使用 C++23、[HuxerUI](https://github.
 
 - **多模型与推理控制**：模型设置提供「供应商预设」目录，内置 OpenAI、DeepSeek、GLM（国内/国际）、Anthropic Claude、Google Gemini（原生/OpenAI 兼容）、Kimi（国内/国际）、OpenRouter、SiliconFlow、xAI、Mistral、Groq、本地 Ollama 等预设，选中即填充协议、Chat 方言和默认接口地址；预设只负责首次填充，协议、方言和接口地址之后都可随时修改，也可选「自定义」自由组合 5 个独立线路协议（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini GenerateContent、Gemini Interactions）与任意端点。同一供应商下的模型共用一份密钥。支持获取模型列表、查询余额和自定义查询接口，可设置推理强度与图片输入。
 - **受审批的工作区工具**：逐目录、逐会话、逐模型授权。支持 `read`、`search`、`create`、`edit`、`revert_edit`、`run_command`（`mkdir`、`wc_lines`）和 `shell`。修改与命令默认逐次预览审批，可展开查看命令和输出。前台命令有超时限制，开发服务器等可在后台运行，从会话或终端面板停止。应用在本地保存执行回执与版本历史，支持提议修订或回滚。
-- **多智能体与跨会话协作**：普通聊天可按需调用无工具的分析助手和审阅助手，在「＋ → 智能体任务」查看任务与结果。自定义角色可设置指令、默认模型、目录权限和限额。单层委派最多 2 个并发子任务；跨会话文本请求需明确收发授权、审阅回复和 1–10 分钟时限，不自动共享历史或权限。
+- **多智能体与跨会话协作**：普通聊天可按需调用无工具的分析助手和审阅助手，在「＋ → 智能体任务」查看任务与结果。自定义角色可设置指令、指定模型、目录权限和限额。单层委派最多 2 个并发子任务；跨会话文本请求需明确收发授权、审阅回复和 1–10 分钟时限，不自动共享历史或权限。
 - **工作台工具面板**：右侧标签页包含旁聊（划词追问）、上下文、本地终端、内嵌浏览器和文件浏览预览；支持图片附件、语音输入（平台可用时）、Git 分支显示与本地切换。
 - **命令、规则与技能**：`/new`、`/compact`、`/goal`、`/settings` 斜杠命令，`@目录别名/路径` 多目录引用，按目标路径分层加载 `AGENTS.md` 及全局/项目指令，以及版本化工作区技能（只读说明与参考资料）。
 - **MCP 与插件**：HTTP（HTTPS 或回环地址）与 Linux stdio MCP 服务，按工具白名单授权并逐次审批；桌面端支持本地插件包检查、按摘要安装、启停、卸载和 Prompt 扩展。
@@ -37,7 +37,13 @@ huxerui build linux
 huxerui run linux
 ```
 
-首次启动默认使用**本地回声**，无需密钥。发送一句话即可验证收发。要使用 AI 模型，打开 **设置 → 模型供应商 → 添加供应商**，填写接口地址和 API Key。可逐行添加模型或获取列表后勾选。展开模型行可勾选思考强度、添加自定义档位。设为默认的模型决定新会话使用的供应商。
+桌面开发时，Linux 和 macOS 运行 `./run.sh`，Windows 在 PowerShell 中运行 `.\run.ps1`。默认构建并启动 Debug，支持多开。更多选项见[构建说明](docs/build.md#build-and-run)。
+
+首次启动默认使用**本地回声**，无需密钥。发送一句话即可验证收发。要使用 AI 模型，打开 **设置 → 模型供应商 → 添加供应商**，填写接口地址和 API Key。可逐行添加模型或获取列表后勾选。选择供应商后直接编辑，配置会自动保存。模型行可单独测试连接和启停，展开后设置上下文、最大输出、图片输入与思考强度。接近输入预算时会自动压缩上下文。在聊天输入框选择模型和思考强度。新对话优先继承本项目最近手动选择的模型，再沿用全局最近选择。打开历史对话不会改变这两项记忆。
+
+通过 **右侧栏 → + → 云 Agent** 连接自建 A2A 服务、委派文本任务并查看进度或取消。参见[接入文档和本机示例](docs/cloud-agent.md)。左侧栏布局全局记忆，右侧栏布局按会话保存。**设置 → 使用统计** 可查看本地会话和各模型的调用量及 Token。
+
+通过 **设置 → 定时任务**，可让应用在运行时按计划向指定会话发送提示词，支持单次或按分钟间隔重复。
 
 [使用指南](docs/usage.md) · [构建与测试](docs/build.md) · [平台支持](docs/release-matrix.md) · [桌面更新](docs/updates.md) · [开发计划](docs/development-plan.md)
 
@@ -47,7 +53,7 @@ Ariamist is a cross-platform AI assistant built with C++23, [HuxerUI](https://gi
 
 ### Capabilities
 
-- **Models and reasoning**: a provider preset picker with presets for OpenAI, DeepSeek, GLM (CN/global), Anthropic Claude, Google Gemini (native/OpenAI-compatible), Kimi (CN/global), OpenRouter, SiliconFlow, xAI, Mistral, Groq and local Ollama — picking a preset fills in its protocol, Chat dialect and base URL as defaults only. Protocol, dialect and base URL stay editable afterwards, and Custom lets you freely combine the five wire protocols (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini GenerateContent, Gemini Interactions) with any base URL. Each provider uses one key for multiple model IDs. Fetch models, check the balance, customize the lookup endpoints or adjust reasoning and image input.
+- **Models and reasoning**: a searchable gallery for adding providers including OpenAI, DeepSeek, GLM (CN/global), Anthropic Claude, Google Gemini (native/OpenAI-compatible), Kimi (CN/global), OpenRouter, SiliconFlow, xAI, Mistral, Groq and local Ollama — picking a preset fills in its protocol, Chat dialect and base URL as defaults only. Protocol, dialect and base URL stay editable afterwards, and Custom lets you freely combine the five wire protocols (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini GenerateContent, Gemini Interactions) with any base URL. Each provider uses one key for multiple model IDs. Fetch models, check the balance, customize the lookup endpoints or adjust reasoning and image input.
 - **Approval-gated workspace tools**: per-folder, per-chat and per-model grants for `read`, `search`, `create`, `edit`, `revert_edit`, `run_command` (`mkdir`, `wc_lines`) and `shell`. By default, you approve each edit and command. Expand a command to inspect its output. Foreground commands have timeouts. Run servers and watchers in the background and stop them from chat or the terminal panel. You can review receipts and file history locally and propose a rollback.
 - **Multi-agent delegation and collaboration**: ordinary chats can delegate to tool-free Analyst and Reviewer subagents. Open **+ → Agent activity** for tasks and results. Custom roles support instructions, model, folder permissions and limits; one-level delegation with up to two concurrent children; cross-chat text requests with an allowlist, reviewed replies and 1–10 minute deadlines that never share history or permissions automatically.
 - **Workbench panels**: tabbed right dock with side chat (selection follow-ups), context, local terminal, embedded browser and file browser/preview; image attachments, voice input (where available) and Git branch display/local branch switching.
@@ -76,6 +82,8 @@ huxerui build linux
 huxerui run linux
 ```
 
-Send a message to **Echo (local)** to test the app without a key. To start an AI conversation, open **Settings → Model providers → Add provider**. Enter the API base and key, add model IDs individually or fetch and select them, then choose a default model. Expand a model row to enable or add reasoning levels.
+For desktop development, use `./run.sh` on Linux and macOS or `.\run.ps1` in Windows PowerShell. Both default to Debug and allow multiple instances. See [build options](docs/build.md#build-and-run).
+
+Send a message to **Echo (local)** to test the app without a key. To start an AI conversation, open **Settings → Model providers → Add provider**. Enter the API base and key, add model IDs individually or fetch and select them, then select the model in chat. New chats inherit the last explicit choice in their project, falling back to the last choice across projects. Expand a model row to enable or add reasoning levels.
 
 [User guide](docs/usage.md) · [Build and test](docs/build.md) · [Platform support (中文)](docs/release-matrix.md) · [Desktop updates](docs/updates.md) · [Roadmap (中文)](docs/development-plan.md)

@@ -16,6 +16,11 @@ enum class BadgeTone { Neutral, Accent, Success, Warning, Danger };
 inline constexpr float kHeaderHeight = 44.0F;
 inline constexpr float kCompactHeaderHeight = kHeaderHeight + 8.0F;
 inline constexpr float kChatContentWidth = 840.0F;
+// Match the send/stop slot in the AgentKit composer.
+inline constexpr float kComposerActionSize = 32.0F;
+inline constexpr float kComposerActionRadius = kComposerActionSize / 2.0F;
+inline constexpr float kComposerIconSize = 16.0F;
+inline constexpr huxerui::Frame kComposerActionFrame{.width = kComposerActionSize, .height = kComposerActionSize};
 
 struct SegmentOption {
   huxerui::StringVariant label;
@@ -24,7 +29,7 @@ struct SegmentOption {
   std::string key;
 };
 
-huxerui::ThemeSpec AriamistTheme(bool dark, bool use_ink);
+huxerui::ThemeSpec AriamistTheme(bool dark);
 huxerui::View ApplyWorkbenchStyles(huxerui::View content);
 
 huxerui::Color WithAlpha(huxerui::Color color, float alpha);

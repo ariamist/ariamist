@@ -8,7 +8,7 @@ if (CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "D
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
 endif ()
 
-project(ariamist VERSION 0.1.11 LANGUAGES NONE)
+project(ariamist VERSION 0.1.12 LANGUAGES NONE)
 
 option(ARIAMIST_BUILD_TESTS "Build offline host tests" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/HuxerUIProject.cmake")
@@ -88,6 +88,8 @@ huxerui_add_app(ariamist
             "org.ariamist.app"
 )
 if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+    set_property(SOURCE src/application.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            "ARIAMIST_DEBUG_BUILD=$<CONFIG:Debug>")
     # Older CMake, Makefiles and toolchains without a scanner use the same API via headers.
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_package(PkgConfig REQUIRED)
@@ -173,15 +175,13 @@ huxerui_add_resources(ariamist
 huxerui_configure_project_app(ariamist)
 
 # Select the ecosystem libraries before AgentKit requests its bundled revisions.
-set(ARIAMIST_INK_URL "https://github.com/HuxerUI/Lib-Ink.git")
-ariamist_resolve(Ink "${ARIAMIST_INK_URL}")
-huxerui_use_library(ariamist TARGET Ink::Ink URL "${ARIAMIST_INK_URL}" COMMIT "${Ink_REVISION}")
 ariamist_use_library(Media)
 ariamist_use_library(AlphaVideo)
 ariamist_use_library(Terminal)
 ariamist_use_library(WebView)
 ariamist_adapt_webview()
 ariamist_use_library(CodeEditor)
+ariamist_use_library(Charts)
 if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     target_compile_definitions(ariamist PRIVATE ARIAMIST_ALPHA_VIDEO=1)
 endif ()
@@ -328,8 +328,8 @@ if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     endif ()
     huxerui_enable_codegen(ariamist_tests)
     ariamist_configure_cpp(ariamist_tests)
-    target_link_libraries(ariamist_tests PRIVATE HuxerUI::testing HuxerUI::AgentKit HuxerUI::Markdown
-            HuxerUI::Terminal HuxerUI::WebView HuxerUI::CodeEditor HuxerUI::Speech Ink::Ink nlohmann_json::nlohmann_json)
+    target_link_libraries(ariamist_tests PRIVATE HuxerUI::testing HuxerUI::AgentKit HuxerUI::Charts HuxerUI::Markdown
+            HuxerUI::Terminal HuxerUI::WebView HuxerUI::CodeEditor HuxerUI::Speech nlohmann_json::nlohmann_json)
     if (NOT EMSCRIPTEN)
         target_link_libraries(ariamist_tests PRIVATE HuxerUI::Git)
     endif ()
@@ -378,7 +378,7 @@ if (ARIAMIST_BUILD_TESTS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
                 set_tests_properties(ariamist.${scenario} PROPERTIES TIMEOUT 65 SKIP_RETURN_CODE 77)
             endforeach ()
         endif ()
-        set(storage_tests restart store interrupted migration upgrade metadata models locale side-chat retry-input recovery)
+        set(storage_tests restart store interrupted migration upgrade metadata models locale schedules side-chat retry-input recovery)
         if (ARIAMIST_DESKTOP)
             list(APPEND storage_tests rewind)
         endif ()

@@ -26,11 +26,15 @@ def check(target, files, expected):
 
 for target, files in [
     ("windows", ["ariamist-Setup-1.2.3.exe"]),
-    ("linux", ["org.ariamist.app-1.2.3.deb", "org.ariamist.app-1.2.3.rpm"]),
+    ("linux", ["ariamist-1.2.3.deb", "ariamist-1.2.3.rpm"]),
     ("macos", ["ariamist-1.2.3.dmg"]),
 ]:
     check(target, files + ["application.tar.gz"], {name: name for name in files})
     check(target, files[:-1], None)
+
+legacy = {f"ariamist-1.2.3.{ext}": f"org.ariamist.app-1.2.3.{ext}" for ext in ("deb", "rpm")}
+check("linux", list(legacy.values()), legacy)
+check("linux", list(legacy.values()) + list(legacy), None)
 
 for suffix in ("", "-unsigned"):
     packages = {f"ariamist-1.2.3-android-{abi}{suffix}.apk": f"ariamist-{abi}-release{suffix}.apk"

@@ -13,10 +13,7 @@
 #include <sstream>
 
 namespace ariamist {
-namespace {
-using Json = nlohmann::json;
-
-std::string Origin(const std::string& url) {
+std::string CheckedOrigin(const std::string& url) {
   const auto parsed = huxerui::Uri::Parse(url);
   if (!parsed || parsed->Fragment() || parsed->Query() || url.find_first_of("\\ \r\n\t") != std::string::npos) return {};
   auto host = parsed->Authority().value_or("");
@@ -29,6 +26,9 @@ std::string Origin(const std::string& url) {
   }
   return std::string(parsed->Scheme()) + "://" + std::string(*parsed->Authority());
 }
+
+namespace {
+using Json = nlohmann::json;
 
 const Json* Field(const Json& root, std::string_view path) {
   auto* value = &root;
@@ -276,12 +276,12 @@ std::string ProviderBase(std::string url) {
 
 std::vector<std::string> ProviderUrls(const ProviderQuery& query) {
   const auto base = ProviderBase(query.base_url);
-  const auto origin = Origin(base);
+  const auto origin = CheckedOrigin(base);
   if (origin.empty()) return {};
   const auto& custom = query.balance ? query.info.balance_url : query.info.models_url;
   if (!custom.empty()) {
     const auto url = custom.starts_with('/') ? origin + custom : custom;
-    if (Origin(url) != origin) return {};
+    if (CheckedOrigin(url) != origin) return {};
     return {url};
   }
   std::vector<std::string> urls;
@@ -334,7 +334,7 @@ huxerui::Task<ProviderResponse> InspectProvider(ProviderQuery query, std::string
       HttpRequest request{.url = url, .timeout = std::chrono::seconds(8), .max_response_bytes = 4 * 1024 * 1024,
                           .redirect_policy = HttpRedirectPolicy::Manual};
       request.headers.push_back({"Accept", "application/json"});
-      const auto origin = Origin(url);
+      const auto origin = CheckedOrigin(url);
       if (query.balance && (origin == "https://open.bigmodel.cn" || origin == "https://api.z.ai") &&
           (url == origin + "/api/monitor/usage/quota/limit" || url == origin + "/api/biz/account/query-customer-account-report")) {
         request.headers.push_back({"Authorization", key});

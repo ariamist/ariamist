@@ -49,6 +49,7 @@ struct ProviderResponse {
   bool operator==(const ProviderResponse&) const = default;
 };
 
+std::string CheckedOrigin(const std::string& url);
 std::string ProviderBase(std::string url);
 std::vector<std::string> ProviderUrls(const ProviderQuery& query);
 huxerui::Task<ProviderResponse> InspectProvider(ProviderQuery query, std::string key);

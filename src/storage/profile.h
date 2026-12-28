@@ -19,7 +19,17 @@ struct Profile {
   std::map<std::string, std::string> settings;
   std::map<std::string, std::string> preferences;
   std::function<huxerui::agentkit::Async<void>(std::string, std::string)> insert;
-  std::function<huxerui::agentkit::Async<void>(std::vector<ModelVersion>, std::string, std::set<std::string>)> publish_models;
+  // Persist the selected session, scoped preferences and any new effort binding together.
+  struct Choice {
+    std::string session;
+    std::string model;
+    std::map<std::string, std::string> settings;
+  };
+  std::function<huxerui::agentkit::Async<void>(std::vector<ModelVersion>, std::string, std::set<std::string>, Choice)> commit_models;
+  huxerui::agentkit::Async<void> publish_models(std::vector<ModelVersion> models, std::string options,
+                                                std::set<std::string> removed) {
+    return commit_models(std::move(models), std::move(options), std::move(removed), {});
+  }
   huxerui::agentkit::Async<void> publish(ModelVersion model) {
     std::vector<ModelVersion> batch;
     batch.push_back(std::move(model));

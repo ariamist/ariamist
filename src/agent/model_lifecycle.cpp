@@ -26,13 +26,8 @@ bool AgentAppState::MissingSelection() const {
 
 void AgentAppState::SetModelEnabled(kit::ModelId id, bool enabled) {
   if (!profile_ || !id.value.starts_with("user-") || phase.Get() != Phase::Ready || busy) return;
-  if (!enabled && Preference("default_model") == id.value) {
-    error = kit::AgentError{.code = kit::ErrorCode::Busy, .message = "Change the default model first.",
-                            .provider_code = "default_model"};
-    return;
-  }
   if (std::ranges::none_of(Models(true), [&](const auto& model) { return model.ref.id == id; })) return;
-  StoreSetting("disabled/" + id.value, enabled ? "0" : "1", false);
+  StoreSetting("disabled/" + id.value, enabled ? "0" : "1");
 }
 
 void AgentAppState::DeleteModel(kit::ModelId id) {
@@ -70,9 +65,6 @@ void AgentAppState::RemoveModels(std::set<std::string> ids) {
 
 kit::Async<void> AgentAppState::CheckRemovalAsync(const std::set<std::string>& ids, std::string keep) {
   using Result = kit::AgentResult<void>;
-  if (ids.contains(Preference("default_model")))
-    co_return Result::Failure({.code = kit::ErrorCode::Busy, .message = "Change the default model first.",
-                               .provider_code = "default_model"});
   for (const auto& [agent, preset] : presets_)
     if (ids.contains(preset.model.value)) co_return Result::Failure({.code = kit::ErrorCode::Busy,
         .message = "This model is referenced by an agent preset.", .provider_code = "preset_model"});
@@ -98,9 +90,6 @@ kit::Async<void> AgentAppState::CheckRemovalAsync(const std::set<std::string>& i
             co_return Result::Failure({kit::ErrorCode::Busy, "Resolve the queued input in " + row.title + " first."});
         }
       }
-      auto pref = profile_->preferences.find(row.id.value);
-      if (pref != profile_->preferences.end() && ids.contains(pref->second))
-        co_return Result::Failure({kit::ErrorCode::Busy, "Change the model preference in " + row.title + " first."});
     }
     cursor = std::move(page.Value().next);
   } while (cursor);
@@ -137,8 +126,13 @@ void AgentAppState::ForgetModels(const std::set<std::string>& ids, const std::st
     inaccessible_keys_.erase(model.credential_ref);
     return true;
   });
-  std::erase_if(profile_->preferences, [&](const auto& item) { return ids.contains(item.second); });
-  for (const auto& id : ids) profile_->settings.erase("disabled/" + id);
+  for (const auto& id : ids) {
+    profile_->settings.erase("disabled/" + id);
+    std::erase_if(profile_->settings, [&](const auto& row) {
+      return row.first.starts_with("model/") && (row.second == id ||
+          row.first.starts_with("model/variant/" + id + "/") || row.first.contains("/effort/" + id + "/"));
+    });
+  }
 }
 
 } // namespace ariamist

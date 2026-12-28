@@ -74,11 +74,17 @@ public:
         }
       for (const auto& entry : state_.at("commits"))
         if (!entry.at(0).is_number_unsigned() || !entry.at(1).is_string()) co_return Status::Failure(storage_error);
+      auto& settings = state_["settings"];
+      if (settings.contains("default_model")) {
+        if (!settings.contains("model/last")) settings["model/last"] = settings.at("default_model");
+        settings.erase("default_model");
+        co_return co_await Save(state_);
+      }
       co_return Status::Success();
     }
     if (bytes.Error().code != huxerui::IoErrorCode::NotFound) co_return Status::Failure(storage_error);
     Json initial{{"format", 1}, {"revision", Revision{0}}, {"data", Json::object()}, {"commits", Json::object()},
-        {"models", Json::array({Encode(model)})}, {"settings", {{"default_model", model.ref.id.value}}},
+        {"models", Json::array({Encode(model)})}, {"settings", Json::object()},
         {"preferences", Json::object()}, {"images", Json::object()}};
     co_return co_await Save(std::move(initial));
   }
@@ -212,9 +218,14 @@ kit::Async<std::shared_ptr<Profile>> OpenWebProfileAsync(huxerui::File file, Mod
   profile->remember = [set = profile->set](kit::SessionId session) {
     return set("last_session", std::move(session.value), false);
   };
-  profile->publish_models = [db](std::vector<ModelVersion> batch, std::string options,
-                                 std::set<std::string> removed) {
-    return db->Update([batch = std::move(batch), options = std::move(options), removed = std::move(removed)](Json& state) {
+  profile->commit_models = [db](std::vector<ModelVersion> batch, std::string options,
+                                 std::set<std::string> removed, Profile::Choice choice) {
+    return db->Update([batch = std::move(batch), options = std::move(options), removed = std::move(removed),
+                       choice = std::move(choice)](Json& state) {
+      if (!choice.session.empty()) {
+        state["preferences"][choice.session] = choice.model;
+      }
+      for (const auto& [key, value] : choice.settings) state["settings"][key] = value;
       for (const auto& id : removed) {
         auto& models = state["models"].get_ref<Json::array_t&>();
         for (const auto& row : models) {
@@ -223,9 +234,11 @@ kit::Async<std::shared_ptr<Profile>> OpenWebProfileAsync(huxerui::File file, Mod
               })) state["settings"].erase("provider/" + row.at("credential").get<std::string>());
         }
         std::erase_if(models, [&](const Json& row) { return row.at("id") == id; });
-        auto& prefs = state["preferences"].get_ref<Json::object_t&>();
-        std::erase_if(prefs, [&](const auto& row) { return row.second == id; });
         state["settings"].erase("disabled/" + id);
+        std::erase_if(state["settings"].get_ref<Json::object_t&>(), [&](const auto& row) {
+          return row.first.starts_with("model/") && (row.second == id ||
+              row.first.starts_with("model/variant/" + id + "/") || row.first.contains("/effort/" + id + "/"));
+        });
       }
       for (const auto& model : batch) {
         if (!model.credential_ref.empty() && !model.credential_ref.starts_with("memory-")) return false;
@@ -259,6 +272,10 @@ kit::Async<std::shared_ptr<Profile>> OpenWebProfileAsync(huxerui::File file, Mod
   };
   profile->erase_receipts = [db](kit::SessionId session) {
     return db->Update([session = std::move(session)](Json& state) {
+      state["preferences"].erase(session.value);
+      std::erase_if(state["settings"].get_ref<Json::object_t&>(), [&](const auto& row) {
+        return row.first.starts_with("model/session/" + session.value + "/");
+      });
       auto& images = state["images"].get_ref<Json::object_t&>();
       std::erase_if(images, [&](const auto& row) { return row.second.at(0) == session.value; });
       return true;

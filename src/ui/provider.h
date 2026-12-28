@@ -22,6 +22,5 @@ huxerui::View ProviderSecret(ProviderText token, std::string credential, std::st
                              std::string key, std::function<void()> submit = {});
 huxerui::View ProviderLookup(ProviderQuery query, std::string credential, ProviderText token,
                              ProviderModels names, huxerui::State<EffortCatalog> catalog);
-huxerui::View BalanceButton(ProviderQuery query, std::string credential);
 
 } // namespace ariamist

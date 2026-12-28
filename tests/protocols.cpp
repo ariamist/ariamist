@@ -1,3 +1,4 @@
+#include "config/cloud.h"
 #include "config/discovery.h"
 #include "config/providers.h"
 #include "updates/updates.h"
@@ -228,11 +229,14 @@ Task<void> TestReasoningEfforts(const std::string& base, const std::string& toke
 
   ariamist::ModelVersion invalid{{}, {"openai", "fixture-model", "chat-completions", base + "/openai/invalid"}, ""};
   invalid.ref = {{"ariamist.limits"}, 1};
+  auto automatic = ariamist::BuildProvider(invalid, token_source);
+  if (!automatic.Succeeded() || automatic.Value().context_limits.max_input_tokens != 117965)
+    throw std::runtime_error("An unknown context window disabled automatic compaction");
   invalid.context_window = 65536;
   invalid.max_output_tokens = 4096;
   auto limited = ariamist::BuildProvider(invalid, token_source);
   if (!limited.Succeeded() || limited.Value().context_limits.context_window != 65536 ||
-      limited.Value().context_limits.max_input_tokens != 61440 || limited.Value().context_limits.max_output_tokens != 4096)
+      limited.Value().context_limits.max_input_tokens != 55296 || limited.Value().context_limits.max_output_tokens != 4096)
     throw std::runtime_error("Model limits did not reach the runtime");
   invalid.max_output_tokens = invalid.context_window;
   if (ariamist::BuildProvider(invalid, token_source).Succeeded())
@@ -301,6 +305,25 @@ Task<void> TestDiscovery(const std::string& base, const std::string& token) {
   if (result.balance != "12.25") throw std::runtime_error("Custom balance request");
 }
 
+Task<void> TestCloud(std::string base, std::string token) {
+  using namespace ariamist;
+  if (!CheckedOrigin("http://remote.invalid").empty() || !CheckedOrigin("https://user@host").empty() ||
+      !CheckedOrigin("https://host/?token=1").empty()) throw std::runtime_error("Unsafe cloud URL");
+  auto agent = co_await DiscoverAgent(base);
+  if (agent.endpoint != base + "/agent" || agent.name != "Fixture") throw std::runtime_error("Agent Card discovery");
+  auto skipped = co_await DiscoverAgent(base + "/different-origin");
+  if (!skipped.endpoint.empty()) throw std::runtime_error("Cross-origin Agent Card");
+  auto response = co_await RequestAgent(agent, token, CloudAction::Send, "test");
+  if (response.status != CloudStatus::Working || response.id != "fixture" || response.text != "started")
+    throw std::runtime_error("A2A submission");
+  response = co_await RequestAgent(agent, token, CloudAction::Poll, "fixture");
+  if (response.status != CloudStatus::Completed || response.text != "done") throw std::runtime_error("A2A poll");
+  response = co_await RequestAgent(agent, token, CloudAction::Cancel, "fixture");
+  if (response.status != CloudStatus::Canceled) throw std::runtime_error("A2A cancellation");
+  response = co_await RequestAgent(agent, token, CloudAction::Poll, "wrong-id");
+  if (response.status != CloudStatus::Error) throw std::runtime_error("Unrelated A2A result accepted");
+}
+
 Task<void> TestProtocols() {
   std::string base = std::getenv("ARIAMIST_TEST_URL");
   std::string token = std::getenv("ARIAMIST_TEST_TOKEN");
@@ -317,6 +340,7 @@ Task<void> TestProtocols() {
     status = 0;
     co_return;
   }
+  co_await TestCloud(base, token);
   for (const auto& adapter : adapters) {
     for (std::string scenario : {"success", "auth", "limit", "cancel", "truncated"}) {
       std::string path = std::string(adapter.protocol) + "/" + adapter.provider + "/" + scenario;

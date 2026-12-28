@@ -1,3 +1,4 @@
+#include "config/context.h"
 #include "agent/models.h"
 
 #include <huxerui/agentkit/providers.h>
@@ -40,7 +41,7 @@ kit::AgentResult<kit::ModelRegistration> RestoreEnvironmentModel(kit::ModelProvi
   if (url.empty()) url = "https://api.openai.com/v1";
   const bool matches = endpoint.base_url == url && endpoint.model == ReadEnv("ARIAMIST_MODEL");
   const std::string api_key = matches ? ReadEnv("ARIAMIST_API_KEY") : "";
-  return kit::MakeChatCompletionsModel({
+  auto result = kit::MakeChatCompletionsModel({
       .ref = std::move(ref),
       .model = endpoint.model,
       .base_url = endpoint.base_url.value_or(""),
@@ -53,6 +54,8 @@ kit::AgentResult<kit::ModelRegistration> RestoreEnvironmentModel(kit::ModelProvi
       .tool_calls = false,
       .multi_tool_calls = false,
   });
+  if (result.Succeeded()) SetCompactionBudget(result.Value().context_limits);
+  return result;
 }
 
 } // namespace ariamist

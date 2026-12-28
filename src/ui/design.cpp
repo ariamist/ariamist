@@ -1,7 +1,6 @@
 #include "ui/design.h"
 
 #include <app_resources.h>
-#include <ink/ink.h>
 
 #include <algorithm>
 #include <utility>
@@ -15,53 +14,53 @@ Color WithAlpha(Color color, float alpha) {
 }
 
 Indication CircleHover(const ThemeSpec& theme) {
-  const Color ink = theme.colors.on_surface;
+  const Color foreground = theme.colors.on_surface;
   return {
       .geometry = {.clip_corner_radii = CornerRadii{theme.shapes.full}},
       .focus = IndicationLayer{
-          .fill = VisualFill{WithAlpha(ink, theme.brightness == ThemeBrightness::Dark ? 0.10F : 0.07F)},
+          .fill = VisualFill{WithAlpha(foreground, theme.brightness == ThemeBrightness::Dark ? 0.10F : 0.07F)},
           .placement = IndicationPlacement::BehindContent,
       },
       .hover = IndicationLayer{
-          .fill = VisualFill{WithAlpha(ink, theme.brightness == ThemeBrightness::Dark ? 0.10F : 0.07F)},
+          .fill = VisualFill{WithAlpha(foreground, theme.brightness == ThemeBrightness::Dark ? 0.10F : 0.07F)},
           .placement = IndicationPlacement::BehindContent,
       },
       .press = IndicationLayer{
-          .fill = VisualFill{WithAlpha(ink, theme.brightness == ThemeBrightness::Dark ? 0.16F : 0.12F)},
+          .fill = VisualFill{WithAlpha(foreground, theme.brightness == ThemeBrightness::Dark ? 0.16F : 0.12F)},
           .placement = IndicationPlacement::BehindContent,
       },
   };
 }
 
 Indication SurfaceHover(const ThemeSpec& theme, float radius) {
-  const Color ink = theme.colors.on_surface;
+  const Color foreground = theme.colors.on_surface;
   return {
       .geometry = {.clip_corner_radii = CornerRadii{radius}},
       .focus = IndicationLayer{
-          .fill = VisualFill{WithAlpha(ink, theme.brightness == ThemeBrightness::Dark ? 0.08F : 0.055F)},
+          .fill = VisualFill{WithAlpha(foreground, theme.brightness == ThemeBrightness::Dark ? 0.08F : 0.055F)},
           .placement = IndicationPlacement::BehindContent,
       },
       .hover = IndicationLayer{
-          .fill = VisualFill{WithAlpha(ink, theme.brightness == ThemeBrightness::Dark ? 0.08F : 0.055F)},
+          .fill = VisualFill{WithAlpha(foreground, theme.brightness == ThemeBrightness::Dark ? 0.08F : 0.055F)},
           .placement = IndicationPlacement::BehindContent,
       },
       .press = IndicationLayer{
-          .fill = VisualFill{WithAlpha(ink, theme.brightness == ThemeBrightness::Dark ? 0.13F : 0.10F)},
+          .fill = VisualFill{WithAlpha(foreground, theme.brightness == ThemeBrightness::Dark ? 0.13F : 0.10F)},
           .placement = IndicationPlacement::BehindContent,
       },
   };
 }
 
 Indication SurfaceFocusPress(const ThemeSpec& theme, float radius) {
-  const Color ink = theme.colors.on_surface;
+  const Color foreground = theme.colors.on_surface;
   return {
       .geometry = {.clip_corner_radii = CornerRadii{radius}},
       .focus = IndicationLayer{
-          .fill = VisualFill{WithAlpha(ink, theme.brightness == ThemeBrightness::Dark ? 0.08F : 0.055F)},
+          .fill = VisualFill{WithAlpha(foreground, theme.brightness == ThemeBrightness::Dark ? 0.08F : 0.055F)},
           .placement = IndicationPlacement::BehindContent,
       },
       .press = IndicationLayer{
-          .fill = VisualFill{WithAlpha(ink, theme.brightness == ThemeBrightness::Dark ? 0.13F : 0.10F)},
+          .fill = VisualFill{WithAlpha(foreground, theme.brightness == ThemeBrightness::Dark ? 0.13F : 0.10F)},
           .placement = IndicationPlacement::BehindContent,
       },
   };
@@ -98,9 +97,8 @@ constexpr WorkspaceSurfaces dark_surfaces{
 };
 } // namespace
 
-ThemeSpec AriamistTheme(bool dark, bool use_ink) {
-  const auto brightness = dark ? ThemeBrightness::Dark : ThemeBrightness::Light;
-  auto theme = use_ink ? ink::InkThemeSpec(brightness) : dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec();
+ThemeSpec AriamistTheme(bool dark) {
+  auto theme = dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec();
   // Share HuxerUI's color roles with AgentKit, overlays and native window chrome.
   const auto& surfaces = dark ? dark_surfaces : light_surfaces;
   auto& colors = theme.colors;
@@ -118,7 +116,6 @@ ThemeSpec AriamistTheme(bool dark, bool use_ink) {
   theme.typography.label_large = 12.5F;
   theme.typography.title_large = 15.0F;
   theme.typography.headline_small = 20.0F;
-  if (use_ink) return theme;
   theme.typography.title_weight = FontWeight::SemiBold;
   theme.typography.label_weight = FontWeight::Medium;
   theme.shapes.extra_small = 4.0F;

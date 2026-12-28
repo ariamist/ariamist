@@ -23,16 +23,17 @@ enum class CommandAction { NewChat, Compact, Goal, Settings };
 struct SlashCommand {
   const char* name;
   StringResource description;
+  ImageResource icon;
   CommandAction action;
   bool takes_args = false;
 };
 
 const std::vector<SlashCommand>& Commands() {
   static const std::vector<SlashCommand> commands{
-      {"new", app::strings::command_new, CommandAction::NewChat},
-      {"compact", app::strings::command_compact, CommandAction::Compact},
-      {"goal", app::strings::command_goal, CommandAction::Goal, true},
-      {"settings", app::strings::command_settings, CommandAction::Settings},
+      {"new", app::strings::command_new, app::images::ic_plus, CommandAction::NewChat},
+      {"compact", app::strings::command_compact, app::images::ic_compact, CommandAction::Compact},
+      {"goal", app::strings::command_goal, app::images::ic_goal, CommandAction::Goal, true},
+      {"settings", app::strings::command_settings, app::images::ic_settings, CommandAction::Settings},
   };
   return commands;
 }
@@ -165,43 +166,29 @@ View CommandSuggestionMenu() {
   const auto query = Lower(std::string_view(text).substr(1));
   const auto& theme = UseTheme();
   const auto& colors = theme.colors;
-  std::vector<const SlashCommand*> commands;
-  std::vector<std::string> descriptions;
-  commands.reserve(Commands().size());
-  descriptions.reserve(Commands().size());
-  for (const auto& command : Commands()) {
-    descriptions.push_back(UseString(command.description));
-    if (query.empty() || std::string_view(command.name).starts_with(query)) commands.push_back(&command);
-  }
   std::vector<View> rows;
-  if (commands.empty()) {
-    rows.push_back(Text(UseString(app::strings::command_unknown), TextRole::Label)
-        .With(Padding(EdgeInsets::Symmetric(10.0F, 6.0F)), Foreground(colors.on_surface_variant)));
-  } else {
-    for (const auto* command : commands) {
-      const auto index = static_cast<std::size_t>(command - Commands().data());
-      rows.push_back(Row {
-        Text("/" + std::string(command->name), TextRole::Label)
-            .With(Frame{.min_width = 86.0F}, Foreground(colors.on_surface)),
-        Text(descriptions[index], TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-            .With(Grow(), Foreground(colors.on_surface_variant)),
-      }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center),
-             Padding(EdgeInsets::Symmetric(10.0F, 6.0F)),
-             Background(theme.colors.surface_container),
-             Border{theme.colors.outline, 1.0F},
-             CornerRadius(theme.shapes.small),
-             SurfaceHover(theme, theme.shapes.small))
+  for (const auto& command : Commands()) {
+    if (!std::string_view(command.name).starts_with(query)) continue;
+    const std::string label = "/" + std::string(command.name);
+    rows.push_back(Row {
+      Icon(command.icon, 16.0F),
+      Text(label).LineLimit(1).With(Foreground(colors.on_surface)),
+      Text(command.description, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+          .With(Grow(), Foreground(colors.on_surface_variant)),
+    }.With(Spacing(9.0F), CrossAlign(CrossAxisAlignment::Center),
+           Padding(EdgeInsets::Symmetric(10.0F, 7.0F)),
+           CornerRadius(13.0F), SurfaceHover(theme, 13.0F))
         .OnClick([state, workspace, session, command] {
-          if (command->takes_args) {
-            FillCommand(workspace, session, *command);
-            return;
-          }
-          RunCommand(state, workspace, session, *command, {});
-        }).Key("slash-command-" + std::string(command->name)));
-    }
+          RunCommand(state, workspace, session, command, {});
+        }).Key("slash-command-" + std::string(command.name)));
   }
-  return Column(std::move(rows)).With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch))
-      .Key("slash-command-menu");
+  if (rows.empty()) {
+    rows.push_back(Text(app::strings::command_unknown, TextRole::Label)
+        .With(Padding(EdgeInsets::Symmetric(10.0F, 7.0F)), Foreground(colors.on_surface_variant)));
+  }
+  return Column(std::move(rows)).With(Spacing(0.0F), CrossAlign(CrossAxisAlignment::Stretch),
+      Padding(5.0F), Background(colors.surface_container_low), Border{colors.outline, 1.0F},
+      CornerRadius(18.0F)).Key("slash-command-menu");
 }
 
 } // namespace
@@ -216,6 +203,9 @@ View ComposerHeader() {
   const auto error = workspace->command_error.Get();
   const auto error_text = UseString(error.message);
   std::vector<View> parts;
+  // Keep folder and branch chips inset, but align the menu with the entire composer.
+  if (auto context = ChatContextBar())
+    parts.push_back(Row{std::move(context).With(Grow())}.With(Padding(EdgeInsets::Symmetric(18.0F, 0.0F))));
   if (!error_text.empty() && error.draft == text) {
     parts.push_back(Row {
       Icon(app::images::ic_warning, 12.0F, theme.colors.error),
@@ -225,11 +215,10 @@ View ComposerHeader() {
            Background(theme.colors.surface_container),
            Border{theme.colors.outline, 1.0F},
            CornerRadius(theme.shapes.small)).Key("slash-command-error"));
+  } else if (auto menu = CommandSuggestionMenu()) {
+    parts.push_back(std::move(menu));
   }
-  if (auto menu = CommandSuggestionMenu()) parts.push_back(std::move(menu));
-  if (auto context = ChatContextBar()) parts.push_back(std::move(context));
   if (parts.empty()) return View{};
-  if (parts.size() == 1) return parts.front();
   return Column(std::move(parts)).With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 

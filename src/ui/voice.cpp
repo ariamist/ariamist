@@ -127,11 +127,11 @@ View VoiceButton() {
   else tip = StringVariant(active ? app::strings::voice_stop : app::strings::voice_input);
 
   return Row {
-    Icon(app::images::ic_mic, 14.0F, active ? theme.colors.on_primary : theme.colors.on_surface_variant),
+    Icon(app::images::ic_mic, kComposerIconSize, active ? theme.colors.on_primary : theme.colors.on_surface_variant),
   }.With(MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
-         Frame{.width = 30.0F, .height = 30.0F},
+         kComposerActionFrame,
          Background(active ? theme.colors.error : Color::Transparent()),
-         CornerRadius(15.0F), CircleHover(theme), Enabled{usable}, Tooltip(std::move(tip)))
+         CornerRadius(kComposerActionRadius), CircleHover(theme), Enabled{usable}, Tooltip(std::move(tip)))
       .OnClick([=] {
         if (listening.Get()) stop();
         else start();

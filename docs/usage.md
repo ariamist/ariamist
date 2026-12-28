@@ -50,7 +50,7 @@ Ariamist writes local diagnostics to `%LOCALAPPDATA%\ariamist\logs` on Windows a
 
 ## Sessions and settings
 
-Hover over the ring in the main composer to see estimated input tokens for the latest model request. When a model supplies a budget, the ring uses the remaining input capacity after output reserves as its scale. When the limit is unknown, the tooltip labels the 131,072-token reference scale. This display does not change the model limit or trigger compaction.
+Hover over the ring in the main composer to see the estimated input tokens in the latest request. For configured providers, the ring shows the input budget used by automatic compaction. An unknown window uses 131,072 tokens as a reference. Set a smaller actual limit in the model row if needed.
 
 Turn on **Settings → General → Task notifications** to receive a local alert when a task completes successfully while Ariamist is in the background. This is off by default. Grant notification access when prompted. Alerts contain only the app name and a completion message. Canceled and failed tasks are silent.
 
@@ -76,19 +76,50 @@ In a native build, select text in a message and choose **Quote** or **Side chat*
 
 Native builds use `ariamist.sqlite3` in the application data directory. AgentKit owns its session records. The host stores model versions, credential references, the last session, model preferences and appearance separately. An existing version-zero database is backed up before migration. Startup errors expose **Retry** and never silently create a replacement history. Web uses a browser-local profile in IndexedDB and retains API keys only in page memory. Re-enter the key after reloading. Keep sensitive text out of prompts, filenames and endpoint URLs.
 
-**Settings** saves the theme, language and default model. An ordinary conversation takes its model ID from the default the first time it opens. Changing the global default leaves existing conversations on their own selections. Preset conversations retain their configured model. Active runs keep their original model revision.
+Choose a model in the composer. A manual model or reasoning selection updates the current chat, its project (if any) and the last choice across projects. Each model has a separate effort preference, including models with the same name from different providers. Opening history or moving a chat leaves both shared choices unchanged.
+
+- Existing chats restore their own selections. When a model is removed or disabled, select a replacement before continuing.
+- New project chats try the project's last choice, then the global choice. Chats outside projects start with the global choice. If neither is available, Ariamist tries a configured model and falls back to local Echo when no AI connection is available. Use **Add provider** to configure one.
+- Forks, rewinds and new side chats inherit the source selection. A new agent preset conversation starts with its configured model.
+- On upgrade the previous default becomes the initial global choice. Existing session preferences remain in place.
 
 Open the model selector beside the composer to choose a provider and then a model. **Show flat list** puts all models in a single list and adds provider labels for duplicate IDs. **Group by provider** restores submenus. The app remembers the layout across restarts.
 
+### Sidebar preferences and usage
+
+Use the title bar buttons in chat to show or hide each sidebar. The left sidebar visibility and width are shared across the app. Each conversation remembers its own right sidebar visibility, width, tab order and selected tab. Within the same process, each side chat tab keeps its conversation and draft while the sidebar is hidden or you switch sessions. Closing the tab, switching its model or quitting the app clears that temporary chat. On restart, tabs reopen without browser URLs, local file paths or live terminal processes. The settings page has its own navigation and hides both sidebar toggles.
+
+Open **Settings → Usage** for totals and a breakdown by model version. The report reads local AgentKit sessions, including archived ones, and counts each run ID once. Refresh to include recent activity.
+
+The daily chart shows model and tool calls or input and output tokens over the last 7 or 30 local calendar days, including today. Runs without a start time still count toward all-time totals. The ring shows the share of runs by model version across the full history. When there are more than five versions, it groups all but the four most used under Other models. The detailed list includes every version.
+
+Empty side chats, deleted sessions and external cloud tasks are excluded. Token counts depend on provider reporting and may understate actual billing.
+
+### Cloud agent
+
+Open **+ → Cloud agent** in the right sidebar. Connect to an A2A 1.0 service origin or a public Agent Card URL, verify the same-origin JSON-RPC endpoint, and enter an optional Bearer token. Submit an explicit text task, check progress or request cancellation. Local chat history and tools are private. Closing the tab loses the task reference and may leave work running remotely. See the [protocol guide](cloud-agent.md) and [local demo](../examples/cloud_agent.py).
+
+### Scheduled tasks
+
+Open **Settings → Scheduled tasks → New scheduled task**. Choose a conversation, enter the prompt, and set the first local date and time. Leave the repeat interval blank for one run or enter a whole number of minutes. For example, 60 repeats hourly and 1440 repeats every 24 hours. Repeats use elapsed time, so the local hour may shift across daylight-saving changes.
+
+Keep the app running. The scheduler waits for an idle conversation, including any pending approvals or queued messages, and uses that conversation’s saved model and permissions. It leaves your foreground conversation in place. Scheduled prompts can incur provider charges. They are stored with local settings, so keep secrets out of them.
+
+A missed schedule runs once when the app resumes. Repeating tasks then return to their original cadence. You can edit, pause, resume or delete tasks in settings. **Sent** means the prompt was accepted. Open the conversation to see the result or handle approvals. An unavailable conversation, disabled model or rejected send pauses delivery. If the application stops during dispatch, the occurrence remains unconfirmed and is not replayed automatically.
+
 ### Model providers
 
-In **Settings → Model providers**, choose **Add provider** or the gear beside an account. On desktop the editor opens inside the settings page. The bottom actions stay visible while the form scrolls. Back and Close discard the draft. On mobile the same form opens in a dialog.
+In **Settings → Model providers**, select an account in the second sidebar to edit it directly. Choose **Add provider** to start a new account. Narrow screens use a picker above the form. Valid changes save after a 750 ms pause. Navigating away also saves pending changes. Incomplete drafts prompt you to keep editing or discard changes. If saving fails, the editor stays open.
 
-Pick a preset or choose **Custom**, check the protocol, base URL and Chat dialect, then enter one API key for the account. Use the eye button to show or hide the key. Give the account a name to identify it in model menus. Accounts with the same address stay separate. Each existing credential becomes a separate provider on upgrade.
+Search the cards by provider name or endpoint. Pick a preset or choose **Custom**, check the protocol, base URL and Chat dialect, then enter one API key for the account. The password field masks the saved key. The eye button toggles visibility without changing the key. If the key is unavailable on this device, enter it again. Give the account a name to identify it in model menus. Accounts with the same address stay separate. Each existing credential becomes a separate provider on upgrade.
 
-Each model has its own row. Enter an ID and press Enter or **+**, add a suggested ID, or use **Fetch models** to filter and select multiple IDs. Suggestions are examples and may require a different plan. Pasting comma-separated IDs also works. **Save** includes pending IDs and applies the complete list. **Test connection** sends a short `Reply with OK.` prompt to the first listed model without chat history. This can incur a charge.
+Each model has its own row. Enter an ID and press Enter or **+**, add a suggested ID, or use **Fetch models** to filter and select multiple IDs. Suggestions are examples and may require a different plan. Pasting comma-separated IDs also works. Leaving the editor saves the complete list, including pending IDs.
 
-The check button beside a model makes it the default for new chats. Its account shows **Default provider**. Existing chats keep their choices. Selecting a template, editing settings or checking quota does not switch providers.
+Use the switch on a model row to show or hide that model in the chat picker. Changes to existing switches take effect immediately. New models start enabled and their switch states are saved with the provider. Disabling a model keeps its configuration.
+
+Use the plug icon on a model row to test just that model with its current settings. The result appears under the row. Click the icon again during the test to cancel. The test sends a short `Reply with OK.` prompt without chat history and can incur a charge.
+
+Selecting a template, editing settings or checking quota leaves the chat’s provider selection unchanged.
 
 **Fetch models** tries the base URL with `/models` and common `/v1/models` paths. A pasted endpoint such as `/v1/chat/completions` is normalized to its API base. **Check quota** makes an on-demand request. Supported formats include numeric balances, currency buckets, credits minus usage, and remaining percentages for GLM Coding Plan, MiniMax, Kimi Code and OpenCode Go. A missing or incompatible API leaves the result unknown. Time windows, units and account scope depend on the provider.
 
@@ -108,13 +139,15 @@ The [provider catalog notes](provider-catalog.md) cover the source versions, sup
 | OpenRouter / SiliconFlow / xAI / Mistral / Groq | `chat-completions` | `compatible` | `https://openrouter.ai/api/v1`, `https://api.siliconflow.cn/v1`, `https://api.x.ai/v1`, `https://api.mistral.ai/v1` or `https://api.groq.com/openai/v1` |
 | Ollama (Local) | `chat-completions` | `compatible` | `http://127.0.0.1:11434/v1` (loopback HTTP allowed; enter any non-empty placeholder API key) |
 
-When reopening an existing provider, an exact match on protocol, provider tag and base URL selects its provider preset; any other combination opens as **Custom** with its saved values intact. Changing the wire protocol resets the image-input toggle.
+The preset copies the name, protocol, Chat dialect and base URL once. Reopening a provider shows your saved settings directly. Changing the wire protocol resets the image-input toggles for all models on this provider.
 
-Use the gear on a provider to edit its settings and model IDs together. Rotating a key keeps the provider ID and publishes new model revisions. Changing the connection requires re-entering the key. Before removing IDs or deleting a provider, change affected global and session selections, check agent presets and resolve outstanding work. Removal deletes all revisions for the removed IDs, including those needed to retry old requests. Credentials shared by remaining revisions stay available.
+Rotating a key keeps the provider ID and publishes new model revisions. Changing the connection requires re-entering the key. Before removing IDs or deleting a provider, check agent presets and resolve outstanding work. Removing saved models requires confirmation. Removal deletes all revisions for the removed IDs, including those needed to retry old requests. Credentials shared by remaining revisions stay available.
 
 ### Token limits
 
-In **Add provider** or **Edit provider**, set **Context window** to the combined input and output capacity and **Max output** to the maximum generated tokens per request. Use positive whole token counts, for example 65536 and 4096. Leave either field blank to keep its adapter default. With both values set, the input budget reserves the requested output space, so the output must be smaller than the window.
+In the provider editor, expand a model ID to set its token limits and image support independently. New models start with blank limits and image input off. Set **Context window** to the combined input and output capacity and **Max output** to the maximum generated tokens per request. Use positive whole token counts, for example 65536 and 4096. Leave the output blank to use the adapter default. If no context window is specified or reported, Ariamist uses a 131,072-token estimate. With both values set, the input budget reserves the requested output space, so the output must be smaller than the window.
+
+After subtracting the configured output allowance, Ariamist reserves another 10% of the remaining input space. AgentKit can reserve additional space for tools. Before a request exceeds the input budget it shortens older tool output and, if needed, asks the same model to summarize earlier turns. The original messages stay in the conversation. Summary calls consume model tokens. You can still use `/compact` manually.
 
 The context meter and automatic compaction use the saved budget. Ariamist sends the output limit with each model request, including connection tests. The provider may enforce a smaller limit. Editing only these values or reasoning effort can reuse the saved credential. Changes create a new model revision for subsequent requests.
 
@@ -122,11 +155,11 @@ The context meter and automatic compaction use the saved budget. Ariamist sends 
 
 Expand a model row in the provider editor to check the levels available in chat. **Fetch models** reads per-model lists such as `supported_reasoning_efforts`, `reasoning_efforts` and `capabilities.effort`. When the API supplies no information, the initial choices are **Off / Minimal**, **Low**, **Medium** and **High**. An explicit unsupported flag starts with no levels.
 
-Type a custom value such as `xhigh` or `max` and press Enter or **+** to add a checked box. Values may contain up to 48 ASCII letters, digits, underscores or hyphens. Custom levels and unchecked choices are saved per model across catalog refreshes. Re-adding a level checks its existing box. Disabling the active level restores **Default (provider)** when saved.
+Type a custom value such as `xhigh` or `max` and press Enter or **+** to add a checked box. Values may contain up to 48 ASCII letters, digits, underscores or hyphens. Custom levels and unchecked choices are saved per model across catalog refreshes. Re-adding a level checks its existing box. Disabling the active level restores **Auto** when saved.
 
-The control beside the chat model selector selects one active level or a custom value. **Default (provider)** omits the field. Availability depends on the model and protocol. The Gemini GenerateContent adapter uppercases level names. **Test connection** uses the active effort. Local echo and environment models do not send an effort field.
+Click the effort control beside the model selector. Drag the slider to preview a level and release to save it, or click the track to jump to a level. Ctrl+T (⌘T on macOS) cycles through the enabled levels. Change or clear this binding in Keyboard shortcuts. The panel stays open as you switch levels. Click outside or press Escape to close it. Add custom levels in the provider editor in Settings. **Auto** omits the field. Availability depends on the model and protocol. The Gemini GenerateContent adapter uppercases level names. **Test connection** uses the active effort. Local echo and environment models do not send an effort field.
 
-Saving an effort change publishes a new model revision, following the same rules as endpoint or image-capability edits. Changing it from the composer reuses the saved credential reference without asking for the API key again. New turns that resolve the model use the latest selected revision; active or already queued runs, retries and historical runs keep their pinned model version and therefore its original effort. Both SQLite profiles and browser profiles store the setting per revision. Deleting a model also deletes its stored effort values. Default omits effort and thinking fields from the request body.
+Selecting an effort reuses a matching revision of the current provider configuration or creates one using the same credential. Each conversation keeps its own effort. Active and queued requests, retries and historical runs keep the model revision they started with. SQLite and browser profiles persist the choice.
 
 | Protocol / dialect | Off / Minimal (`none`) | Low / Medium / High |
 | --- | --- | --- |
@@ -138,7 +171,7 @@ Saving an effort change publishes a new model revision, following the same rules
 | Gemini GenerateContent | `generationConfig.thinkingConfig.thinkingLevel: "MINIMAL"` | `thinkingLevel` = `"LOW"`, `"MEDIUM"` or `"HIGH"` |
 | Gemini Interactions | `generation_config.thinking_level: "minimal"` | `generation_config.thinking_level` = `"low"`, `"medium"` or `"high"` |
 
-If the model rejects a chosen effort, select **Default (provider)** to omit the effort and thinking fields.
+If the model rejects a chosen effort, select **Auto** to omit the effort and thinking fields.
 
 The OS vault stores API keys on supported systems. If saving fails, the app warns you and retains the key in memory until exit. After restarting, enter the key again on the chat screen. After an authentication failure, **Update key** applies to the failed revision for this process. Choose **Retry** explicitly to send the request again. On native targets, conversation text and endpoint metadata live in ordinary SQLite, so keep credentials out of prompts and URLs.
 
@@ -154,7 +187,7 @@ Open **+ → Agent activity** or use the entry in the context panel to see task 
 
 ## Agent presets
 
-Open **Settings → Model providers → Agent presets** on a native build. Set the name, instructions, default model, folder permissions, permitted delegates and per-task model and tool limits. Use a saved model with tool support for folder access or delegation. Restart to register new versions. Choose **Start chat**, or open a folder chat first and choose **Start in current folder** to create an independent conversation. Grant folder access separately in each chat. Select the agent name by the composer to inspect parent and child runs, approvals, usage and completion status.
+In **Settings → Model providers**, click the **Agent presets** icon in the header on a native build. Set the name, instructions, model, folder permissions, permitted delegates and per-task model and tool limits. Use a saved model with tool support for folder access or delegation. Restart to register new versions. Choose **Start chat**, or open a folder chat first and choose **Start in current folder** to create an independent conversation. Grant folder access separately in each chat. Select the agent name by the composer to inspect parent and child runs, approvals, usage and completion status.
 
 Existing chats and delegate links keep their original preset version. The current model revision is resolved for new work. A model referenced by a preset cannot be deleted. Only one level of delegation is allowed, with up to two concurrent children. Delegates use the same model ID and a subset of the parent’s tools. Custom agents can read, search and optionally propose file creation, edits and reverts. They cannot use commands, skills or MCP. Folder permissions expire at exit. Reject pending edits from an earlier launch and request a fresh preview.
 
@@ -162,7 +195,7 @@ Existing chats and delegate links keep their original preset version. The curren
 
 Create a recipient agent with **Allow text requests between chats** enabled. Create a second collaboration agent and select the recipient under **Allowed recipients**. Restart, start a chat with each role, then use **Collaboration** in the sending chat. Choose the destination chat, review the exact text and set a reply deadline of 1, 5 or 10 minutes. A quoted passage pre-fills the editable text. Sharing does not send history, files, attachments or tool permissions. A waiting request can be withdrawn before acceptance.
 
-In the receiving chat, open **Collaboration** to check the source and deadline. **Accept** runs the recipient agent’s default model with the shared text and the recipient chat’s own history. Use **Review reply** to edit and confirm the response or decline. Only confirmed text returns to the original request. The sender can check the status and request ID under **Collaboration**. Both conversations and held requests use the local profile. Stopping the sender’s wait does not cancel independent work that the recipient already accepted.
+In the receiving chat, open **Collaboration** to check the source and deadline. **Accept** runs the recipient agent’s configured model with the shared text and the recipient chat’s own history. Use **Review reply** to edit and confirm the response or decline. Only confirmed text returns to the original request. The sender can check the status and request ID under **Collaboration**. Both conversations and held requests use the local profile. Stopping the sender’s wait does not cancel independent work that the recipient already accepted.
 
 ## Projects and folders
 
@@ -252,7 +285,7 @@ For the latest version, **Propose revision** replaces the approved fragment and 
 
 ## Image attachments
 
-When saving a Chat Completions, Gemini GenerateContent or Gemini Interactions model, enable **Model accepts images** only if the specific endpoint accepts vision requests. This setting is off by default and belongs to the saved model revision. The text-only connection probe cannot verify image support.
+Expand a Chat Completions, Gemini GenerateContent or Gemini Interactions model in the provider editor. Enable **Model accepts images** only if the specific endpoint accepts vision requests. This setting is off by default and belongs to the saved model revision. The text-only connection probe cannot verify image support.
 
 Use **Add image**, paste an image or drop PNG and JPEG files into the main composer. Each image must be at most 2 MiB and 16 megapixels. Each message accepts up to four images totaling at most 3 MiB. Other input and history count toward the model context budget. Click a thumbnail before or after sending to view the full image and copy it. Switching to a text-only model keeps the draft until you remove the images or select a compatible model.
 

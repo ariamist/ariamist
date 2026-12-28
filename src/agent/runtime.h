@@ -64,6 +64,31 @@ struct FolderAccess {
 /// Only installed adapters may advertise a capability.
 enum class HostCapability { Storage, Credentials, Workspace, Process, McpStdio };
 
+struct UsageTotals {
+  std::uint64_t runs = 0;
+  huxerui::agentkit::Usage tokens{};
+};
+
+struct UsageReport {
+  std::size_t sessions = 0;
+  bool incomplete = false;
+  UsageTotals total;
+  std::int64_t today = 0;
+  std::map<std::int64_t, UsageTotals> days;
+  std::map<huxerui::agentkit::ModelProviderRef, UsageTotals> models;
+};
+
+struct ScheduledPrompt {
+  std::string id;
+  std::string session;
+  std::string prompt;
+  std::int64_t due = 0; // UTC epoch seconds
+  std::uint32_t interval_minutes = 0;
+  bool enabled = true;
+  std::string status;
+  std::int64_t last_attempt = 0;
+};
+
 struct ProviderAccount {
   ProviderInfo info;
   std::vector<ModelVersion> models;
@@ -75,7 +100,8 @@ struct HostOptions {
 
   std::optional<huxerui::File> database;
   Credentials credentials;
-  std::function<void(std::shared_ptr<huxerui::agentkit::AgentRuntime>, huxerui::agentkit::AgentId)> bind_selection;
+  std::function<void(std::shared_ptr<huxerui::agentkit::AgentRuntime>, huxerui::agentkit::AgentId,
+                     huxerui::agentkit::UserRunOptions)> bind_selection;
 
   /// Check the same capability at request time as at presentation time.
   huxerui::agentkit::AgentResult<void> Require(HostCapability capability) const;
@@ -94,6 +120,9 @@ public:
   void Start();
   void NewChat();
   void CompactContext();
+  std::vector<ScheduledPrompt> Schedules() const;
+  void SaveSchedule(ScheduledPrompt item);
+  void RemoveSchedule(const std::string& id);
   void StartGoal(std::string objective);
   huxerui::agentkit::Async<std::shared_ptr<huxerui::agentkit::Conversation>> CreateSideChatAsync();
   huxerui::Task<bool> CanRestartAsync() const;
@@ -149,7 +178,7 @@ public:
   huxerui::State<bool> side_chat_needs_restart{false};
   void SaveModel(ModelVersion model, std::string key);
   std::vector<ProviderAccount> Providers() const;
-  void SaveProvider(ProviderAccount account, std::string key);
+  void SaveProvider(ProviderAccount account, std::string key, std::set<std::string> initially_disabled = {});
   huxerui::agentkit::Async<std::string> ProviderKeyAsync(std::string credential, std::string base_url);
   void SetReasoningEffort(ModelVersion model, std::string effort);
   void SetModelEnabled(huxerui::agentkit::ModelId id, bool enabled);
@@ -160,8 +189,11 @@ public:
   std::optional<ModelVersion> MissingKey() const;
   std::optional<ModelVersion> RejectedKey() const;
   bool UseTemporaryKey(const huxerui::agentkit::ModelProviderRef& ref, std::string key);
-  void SelectModel(huxerui::agentkit::ModelId id, bool for_session);
+  void SelectModel(huxerui::agentkit::ModelId id, std::optional<std::string> effort = {});
+  std::optional<ModelVersion> SelectedModel() const;
   std::function<void()> on_task_completed;
+  huxerui::Task<UsageReport> ReadUsage() const;
+  void SaveLayout(std::string key, std::string value);
   void SetPreference(std::string key, std::string value);
   std::string Preference(const std::string& key) const;
   huxerui::Task<std::optional<ShellLog>> CommandLog(huxerui::agentkit::SessionId session, std::string call) const;
@@ -209,21 +241,33 @@ private:
   huxerui::agentkit::Async<void> StartAsync();
   huxerui::agentkit::Async<Chat> RestoreAsync();
   huxerui::agentkit::Async<Chat> CreateConversationAsync(
-      std::optional<huxerui::agentkit::WorkspaceId> folder = {}, std::optional<huxerui::agentkit::AgentId> agent = {}, std::string project = {});
-  huxerui::agentkit::Async<Chat> OpenAsync(huxerui::agentkit::SessionId session);
+      std::optional<huxerui::agentkit::WorkspaceId> folder = {}, std::optional<huxerui::agentkit::AgentId> agent = {}, std::string project = {}, std::string source = {});
+  huxerui::agentkit::Async<Chat> OpenAsync(huxerui::agentkit::SessionId session, std::string source = {});
   huxerui::agentkit::Async<void> ObserveDirectoryAsync();
   std::set<huxerui::agentkit::SessionId> running_sessions_;
   void RefreshDirectory();
   huxerui::Task<void> RefreshDirectoryAsync();
   huxerui::agentkit::AgentResult<huxerui::agentkit::ModelRegistration> Configured(const ModelVersion& model);
-  void SaveBindings(std::vector<ModelVersion> models, std::string key, std::string options);
-  huxerui::agentkit::Async<void> PublishAsync(std::vector<ModelVersion> models, std::string key, std::string options);
+  void SaveBindings(std::vector<ModelVersion> models, std::string key, std::string options,
+                    std::set<std::string> initially_disabled);
+  huxerui::agentkit::Async<void> PublishAsync(std::vector<ModelVersion> models, std::string key, std::string options,
+                    std::set<std::string> initially_disabled);
   void RemoveModels(std::set<std::string> ids);
   huxerui::agentkit::Async<void> CheckRemovalAsync(const std::set<std::string>& ids, std::string keep = {});
   void ForgetModels(const std::set<std::string>& ids, const std::string& keep = {});
+  huxerui::agentkit::ModelId startup_model_;
+  bool CurrentBinding(const huxerui::agentkit::ModelProviderRef& ref) const;
+  huxerui::agentkit::Async<void> RememberModel(std::string session, std::string id, bool manual,
+                                              std::optional<std::string> effort = {}, std::string source = {});
   void RefreshSelection();
-  void BindSideChat(const huxerui::agentkit::ModelId& model);
-  void StoreSetting(std::string key, std::string value, bool session);
+  std::optional<huxerui::agentkit::ModelProviderRef> SessionModel(const std::string& session) const;
+  huxerui::TaskHandle schedule_timer_;
+  void ChangeSchedules(std::vector<ScheduledPrompt> items);
+  void StartScheduleTimer();
+  huxerui::Task<void> DeliverScheduled(std::vector<ScheduledPrompt> items);
+  huxerui::Task<bool> PersistSchedules(const std::vector<ScheduledPrompt>& items);
+  void BindSideChat(const huxerui::agentkit::ModelProviderRef& ref);
+  void StoreSetting(std::string key, std::string value);
   void Switch(std::optional<huxerui::agentkit::SessionId> session);
   void FinishOperation();
   huxerui::Task<void> ReleaseAsync();
@@ -250,6 +294,8 @@ private:
   std::optional<huxerui::agentkit::SessionId> pending_open_;
   std::size_t directory_limit_ = 50;
   bool refreshing_ = false;
+  bool writing_layout_ = false;
+  std::map<std::string, std::string> pending_layout_;
   bool dirty_ = false;
   std::function<void()> finish_close_;
 };

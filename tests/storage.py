@@ -15,8 +15,8 @@ executable, scenario = sys.argv[1:]
 
 
 def run(mode, path):
-    # The model forms exercise several animated menus in a single process.
-    timeout = 20 if mode in ("configure", "configured") else 10
+    # These flows exercise several settings pages and animated menus in a single process.
+    timeout = 20 if mode in ("configure", "configured", "schedules", "after-side-chat") else 10
     if mode == "rewind":
         timeout = 90
     return subprocess.check_output([executable, mode, str(path)], text=True, timeout=timeout).strip()
@@ -49,11 +49,22 @@ with tempfile.TemporaryDirectory() as directory:
     elif scenario == "locale":
         run("locale", db)
         run("localized", db)
+    elif scenario == "schedules":
+        run("schedules", db)
+        with closing(sqlite3.connect(db)) as conn:
+            tasks = json.loads(conn.execute(
+                "SELECT value FROM ariamist_settings WHERE key='scheduled-prompts/v1'").fetchone()[0])
+            panes = [json.loads(value) for value, in conn.execute(
+                "SELECT value FROM ariamist_settings WHERE key LIKE 'right_sidebar/%'")]
+            assert len(panes) == 2 and all(p["shown"] for p in panes), panes
+            assert sorted(p["tabs"] for p in panes) == [[0, 1], [1]], panes
+            assert len(tasks) == 1 and tasks[0]["prompt"] == "repeat" and not tasks[0]["enabled"]
     elif scenario == "models":
         token = secrets.token_hex(32)
         os.environ["ARIAMIST_TEST_TOKEN"] = token
         output = run("configure", db)
         output += run("configured", db)
+        output += run("remembered", db)
         del os.environ["ARIAMIST_TEST_TOKEN"]
         assert token not in output
         assert all(token.encode() not in path.read_bytes() for path in root.iterdir() if path.is_file())
@@ -146,7 +157,7 @@ with tempfile.TemporaryDirectory() as directory:
             for table in additions:
                 conn.execute(f"DROP TABLE {table}")
             conn.executemany("INSERT OR REPLACE INTO ariamist_settings VALUES (?,?)",
-                             [("appearance", "light"), ("language", "zh")])
+                             [("appearance", "light"), ("language", "zh"), ("default_model", "ariamist.echo")])
             conn.execute("PRAGMA user_version=0")  # Deliberate schema/version mismatch.
         run("invalid", db)
         backup, = root.glob("*.bak")
@@ -161,7 +172,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert session == run("read", db) == run("read", db)
         with closing(sqlite3.connect(db)) as conn:
             settings = dict(conn.execute("SELECT key,value FROM ariamist_settings"))
-            assert settings["last_session"] == session and settings["default_model"] == "ariamist.echo"
+            assert settings["last_session"] == session and settings["model/last"] == "ariamist.echo" and "default_model" not in settings
             assert settings["language"] == "zh" and settings["appearance"] == "light"
             assert set(additions) <= {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     elif scenario == "migration":

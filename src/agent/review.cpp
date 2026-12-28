@@ -172,7 +172,7 @@ void AgentAppState::ForkFrom(kit::MessageRef ref, kit::Sequence sequence) {
       auto saved = co_await self->StoreProjects(std::move(tree));
       if (!saved.Succeeded()) self->error = saved.Error();
     }
-    auto opened = co_await self->OpenAsync(created->session);
+    auto opened = co_await self->OpenAsync(created->session, source_session.value);
     if (!opened.Succeeded()) self->error = opened.Error();
     else if (self->phase.Get() == Phase::Ready && !self->pending_open_) self->conversation = opened.Value();
     self->FinishOperation();
@@ -246,9 +246,9 @@ void AgentAppState::RewindTo(kit::Message message, bool revert_files,
         auto saved = co_await self->StoreProjects(std::move(tree));
         if (!saved.Succeeded()) self->error = saved.Error();
       }
-      opened = co_await self->OpenAsync(created->session);
+      opened = co_await self->OpenAsync(created->session, source_session.value);
     } else {
-      opened = co_await self->CreateConversationAsync(workspace, agent, project);
+      opened = co_await self->CreateConversationAsync(workspace, agent, project, source_session.value);
     }
     if (!opened.Succeeded()) self->error = opened.Error();
     else if (self->phase.Get() == Phase::Ready && !self->pending_open_) {

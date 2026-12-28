@@ -1,8 +1,12 @@
 #include <app_resources.h>
 #include <algorithm>
 #include <charconv>
+#include <cctype>
 #include <map>
+#include <set>
+#include <utility>
 #include "ui/design.h"
+#include "ui/effort_track.h"
 #include "ui/notifications.h"
 #include "ui/provider.h"
 #include "ui/workspace.h"
@@ -25,7 +29,6 @@ StringResource HostError(const kit::AgentError& error) {
   if (error.provider_code == "project_invalid") return app::strings::project_invalid;
   if (error.provider_code == "invalid_preset") return app::strings::preset_invalid;
   if (error.provider_code == "preset_model") return app::strings::preset_model;
-  if (error.provider_code == "default_model") return app::strings::switch_default;
   if (error.provider_code == "keyring_locked") return app::strings::unlock_keyring;
   if (error.provider_code == "awaiting_approval") return app::strings::await_approval;
   switch (error.code) {
@@ -213,6 +216,44 @@ constexpr ProviderPreset provider_presets[] = {
     {"custom", "", "", "", "", app::images::ic_agents, "", true},
 };
 
+// Keep the single-color symbols for navigation. Gallery artwork must bypass
+// Icon's automatic foreground tint, including the two Kimi theme variants.
+[[huxerui::composable]]
+View ProviderCardLogo(const ImageResource& logo) {
+  using namespace app::images;
+  struct Pair {
+    const ImageResource& symbol;
+    const ImageResource& artwork;
+  };
+  static constexpr Pair brands[] = {
+    {brand_anthropic, brand_claude_color},
+    {brand_deepseek, brand_deepseek_color},
+    {brand_fireworks, brand_fireworks_color},
+    {brand_gemini, brand_gemini_color},
+    {brand_kimi, brand_kimi_color},
+    {brand_minimax, brand_minimax_color},
+    {brand_mistral, brand_mistral_color},
+    {brand_modelscope, brand_modelscope_color},
+    {brand_moonshot, brand_kimi_color},
+    {brand_openrouter, brand_openrouter_color},
+    {brand_qwen, brand_qwen_color},
+    {brand_siliconcloud, brand_siliconcloud_color},
+    {brand_stepfun, brand_stepfun_color},
+    {brand_tencent, brand_tencent_color},
+    {brand_together, brand_together_color},
+    {brand_volcengine, brand_volcengine_color},
+    {brand_zhipu, brand_zhipu_color},
+  };
+  const auto& theme = UseTheme();
+  for (const auto& brand : brands) {
+    if (logo != brand.symbol) continue;
+    const bool dark_kimi = brand.artwork == brand_kimi_color && theme.brightness == ThemeBrightness::Dark;
+    return Image(dark_kimi ? brand_kimi_color_dark : brand.artwork)
+        .Fit(ImageFit::Contain).With(Frame{.width = 22.0F, .height = 22.0F});
+  }
+  return Icon(logo, 22.0F, theme.colors.on_surface);
+}
+
 const ProviderPreset& PresetFor(const std::string& base) {
   for (const auto& preset : provider_presets)
     if (!preset.custom && base == preset.base_url) return preset;
@@ -233,12 +274,15 @@ int ChatDialectIndex(std::string_view provider) {
   return std::size(chat_dialects) - 1;
 }
 
-std::string EffortText(const std::string& effort) {
-  if (effort.empty()) return "Default (provider)";
-  if (effort == "none") return "Off / Minimal";
-  if (effort == "low") return "Low";
-  if (effort == "medium") return "Medium";
-  if (effort == "high") return "High";
+StringVariant EffortText(const std::string& effort, std::string_view protocol) {
+  if (effort.empty()) return app::strings::effort_auto;
+  if (effort == "none") {
+    const bool minimal = protocol == "generate-content" || protocol == "interactions";
+    return minimal ? app::strings::effort_minimal : app::strings::effort_none;
+  }
+  if (effort == "low") return app::strings::effort_low;
+  if (effort == "medium") return app::strings::effort_medium;
+  if (effort == "high") return app::strings::effort_high;
   return effort;
 }
 
@@ -247,6 +291,20 @@ std::string ProviderLabel(const ProviderInfo& info, const std::string& base) {
   const auto& preset = PresetFor(base);
   if (!preset.custom) return std::string(preset.label);
   return base;
+}
+
+std::map<std::string, std::string> ProviderLabels(const std::vector<ProviderAccount>& providers) {
+  std::map<std::string, std::string> labels;
+  std::map<std::string, int> counts;
+  for (const auto& provider : providers) {
+    auto& label = labels[provider.info.id];
+    label = ProviderLabel(provider.info, provider.models.front().endpoint.base_url.value_or(""));
+    ++counts[label];
+  }
+  for (auto& [id, label] : labels) {
+    if (counts[label] > 1) label += " · " + id.substr(id.size() > 6 ? id.size() - 6 : 0);
+  }
+  return labels;
 }
 
 } // namespace
@@ -267,6 +325,28 @@ std::optional<std::uint32_t> TokenLimit(std::string_view text) {
   return value;
 }
 
+struct ModelDraft {
+  TextEditingValue context;
+  TextEditingValue output;
+  bool images = false;
+  bool enabled = true;
+
+  bool Valid() const {
+    const auto window = TokenLimit(context.text);
+    const auto cap = TokenLimit(output.text);
+    return window && cap && (!*window || *cap < *window);
+  }
+  bool operator==(const ModelDraft&) const = default;
+};
+
+using ModelDrafts = std::map<std::string, ModelDraft>;
+
+void ResetImageInputs(State<ModelDrafts> drafts) {
+  drafts.Update([](ModelDrafts& entries) {
+    for (auto& [id, draft] : entries) draft.images = false;
+  });
+}
+
 void ToggleEffort(State<ModelEfforts> disabled, const std::string& id, const std::string& level, bool enabled) {
   auto next = disabled.Get();
   auto& list = next[id];
@@ -277,13 +357,13 @@ void ToggleEffort(State<ModelEfforts> disabled, const std::string& id, const std
 }
 
 [[huxerui::composable]]
-View EffortChecks(std::string id, const ProviderInfo& info, const std::string& active,
+View EffortChecks(std::string id, const ProviderInfo& info, std::string_view protocol, const std::string& active,
                   State<ModelEfforts> custom, State<ModelEfforts> disabled) {
   auto field = UseState(TextEditingValue{});
   const auto levels = info.EffortLevels(id, active);
   std::vector<View> checks;
   for (const auto& level : levels) {
-    checks.push_back(Checkbox(EffortText(level), info.EffortEnabled(id, level))
+    checks.push_back(Checkbox(EffortText(level, protocol), info.EffortEnabled(id, level))
         .OnChanged([disabled, id, level](bool on) { ToggleEffort(disabled, id, level, on); })
         .Key("effort-" + level));
   }
@@ -309,39 +389,54 @@ View EffortChecks(std::string id, const ProviderInfo& info, const std::string& a
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
     field->text.empty() || ValidEffort(field->text) ? View{} :
         Text(app::strings::effort_hint, TextRole::Label).With(Foreground(UseTheme().colors.error)),
-  }.With(Spacing(6.0F), Padding(EdgeInsets{.bottom = 8.0F, .left = 20.0F}), CrossAlign(CrossAxisAlignment::Stretch))
-      .Key("model-reasoning-effort");
+  }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)).Key("model-reasoning-effort");
 }
 
 [[huxerui::composable]]
-View ProviderEditor(ProviderAccount account_data, std::function<void()> close, bool embedded) {
+View ModelControls(std::string id, State<std::string> probed, bool ready, std::function<void()> test,
+                   bool enabled, std::function<void(bool)> toggle) {
+  auto state = UseService<AgentAppState>();
+  const bool testing = state->testing && probed.Get() == id;
+  return Row {
+    ActionIcon(testing ? app::images::ic_window_close : app::images::ic_plug,
+               testing ? app::strings::cancel_test : app::strings::test_connection,
+               [state, probed, id, test, testing] {
+                 if (testing) return state->CancelTest();
+                 probed = id;
+                 test();
+               }, false, testing || (ready && !state->busy), "probe/" + id, 28.0F),
+    Switch(enabled).OnChanged(std::move(toggle))
+        .With(Enabled{!state->busy}, Tooltip(enabled ? app::strings::disable : app::strings::enable))
+        .Key("model-enabled/" + id),
+  }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center));
+}
+
+[[huxerui::composable]]
+View ProviderEditor(ProviderAccount account_data, View navigation, std::function<void()> reload,
+                    std::function<void()> discard) {
   const auto& models = account_data.models;
   const bool adding = models.empty();
   const ModelVersion input = adding ? ModelVersion{} : models.front();
   std::vector<std::string> initial_names;
-  for (const auto& model : models) initial_names.push_back(model.endpoint.model);
+  ModelDrafts initial_drafts;
+  std::map<std::string, const ModelVersion*> existing;
+  for (const auto& model : models) {
+    existing.emplace(model.endpoint.model, &model);
+    initial_names.push_back(model.endpoint.model);
+    initial_drafts[model.endpoint.model] = {
+        TextEditingValue::FromText(model.context_window ? std::to_string(model.context_window) : ""),
+        TextEditingValue::FromText(model.max_output_tokens ? std::to_string(model.max_output_tokens) : ""),
+        model.image_input};
+  }
+  auto drafts = UseState(std::move(initial_drafts));
   auto ids = UseState(initial_names);
   auto expanded = UseState(initial_names.size() == 1 ? initial_names.front() : std::string{});
   auto state = UseService<AgentAppState>();
   constexpr int custom_index = static_cast<int>(std::size(provider_presets)) - 1;
-  int initial_provider = 0;
-  if (!input.endpoint.protocol.empty()) {
-    initial_provider = custom_index;
-    for (int i = 0; i < custom_index; ++i) {
-      const auto& preset = provider_presets[i];
-      if (input.endpoint.protocol == preset.protocol && input.endpoint.provider == preset.provider &&
-          input.endpoint.base_url.value_or("") == preset.base_url) {
-        initial_provider = i;
-        break;
-      }
-    }
-  }
-  auto selected_preset = UseState(initial_provider);
-  auto selected_protocol = UseState(WireProtocolIndex(input.endpoint.protocol.empty()
-      ? provider_presets[initial_provider].protocol : input.endpoint.protocol));
-  auto selected_dialect = UseState(ChatDialectIndex(input.endpoint.protocol == "chat-completions"
-      ? input.endpoint.provider : provider_presets[initial_provider].provider));
-  auto images = UseState(input.image_input);
+  auto selected_preset = UseState(-1);
+  auto search = UseState(TextEditingValue{});
+  auto selected_protocol = UseState(WireProtocolIndex(input.endpoint.protocol));
+  auto selected_dialect = UseState(ChatDialectIndex(input.endpoint.provider));
   auto custom = UseState(account_data.info.custom_efforts);
   auto disabled = UseState(account_data.info.disabled_efforts);
   auto catalog = UseState(EffortCatalog{input.endpoint.base_url.value_or(""), account_data.info.efforts});
@@ -355,11 +450,6 @@ View ProviderEditor(ProviderAccount account_data, std::function<void()> close, b
   auto name = UseState(TextEditingValue{});
   auto url = UseState(TextEditingValue::FromText(input.endpoint.base_url.value_or(std::string(wire.default_url))));
   auto token = UseState(TextEditingValue{});
-  auto context = UseState(TextEditingValue::FromText(input.context_window ? std::to_string(input.context_window) : ""));
-  auto output = UseState(TextEditingValue::FromText(input.max_output_tokens ? std::to_string(input.max_output_tokens) : ""));
-  const auto window = TokenLimit(context->text);
-  const auto cap = TokenLimit(output->text);
-  const bool limits_valid = window && cap && (!*window || *cap < *window);
   const auto base = ProviderBase(url->text);
   const bool reuse = !input.credential_ref.empty() && input.endpoint.provider == provider_tag &&
       input.endpoint.protocol == protocol && input.endpoint.base_url == base;
@@ -377,6 +467,10 @@ View ProviderEditor(ProviderAccount account_data, std::function<void()> close, b
   auto names = ids.Get();
   for (const auto& id : SplitModels(name->text))
     if (std::ranges::find(names, id) == names.end()) names.push_back(id);
+  const bool limits_valid = std::ranges::all_of(names, [&](const auto& id) {
+    auto it = drafts->find(id);
+    return it == drafts->end() || it->second.Valid();
+  });
   for (const auto& id : names) {
     if (catalog->base == base)
       if (auto it = catalog->models.find(id); it != catalog->models.end()) info.efforts.emplace(*it);
@@ -389,7 +483,7 @@ View ProviderEditor(ProviderAccount account_data, std::function<void()> close, b
     name = TextEditingValue{};
   };
   std::vector<View> suggestions;
-  if (base == provider_presets[selected_preset.Get()].base_url) {
+  if (adding && selected_preset.Get() >= 0 && base == provider_presets[selected_preset.Get()].base_url) {
     for (const auto& id : SplitModels(provider_presets[selected_preset.Get()].suggestions)) {
       if (std::ranges::find(names, id) != names.end()) continue;
       suggestions.push_back(CompactPillButton(id, [ids, expanded, id] {
@@ -400,13 +494,71 @@ View ProviderEditor(ProviderAccount account_data, std::function<void()> close, b
       }, app::images::ic_plus, false, true, "suggest/" + id));
     }
   }
+  auto probed = UseState(std::string{});
+  const auto notice = state->notice.Get();
+  const bool probe_feedback = notice == ModelNotice::Testing || notice == ModelNotice::Connected ||
+                              notice == ModelNotice::Failed || notice == ModelNotice::Cancelled;
+  const bool has_key = reuse || !token->text.empty();
+  const bool valid = limits_valid && urls_valid && has_key && !names.empty();
+  const auto options = info.Encode();
+  auto initial_info = saved;
+  if (adding && selected_preset.Get() >= 0) initial_info.name = provider_presets[selected_preset.Get()].label;
+  bool dirty = !token->text.empty() || names.size() != models.size() || options != initial_info.Encode() ||
+               (adding ? selected_preset.Get() >= 0 && url->text != provider_presets[selected_preset.Get()].base_url : !reuse);
+  std::vector<ModelVersion> batch;
+  std::set<std::string> initially_disabled;
   std::vector<View> model_rows;
-  for (const auto& id : ids.Get()) {
+  for (const auto& id : names) {
+    View details;
+    const auto it = drafts->find(id);
+    const bool valid_limits = it == drafts->end() || it->second.Valid();
+    const auto draft = it == drafts->end() ? ModelDraft{} : it->second;
+    const auto found = existing.find(id);
+    auto& model = batch.emplace_back(found == existing.end() ? ModelVersion{} : *found->second);
+    model.endpoint = {provider_tag, id, protocol, base};
+    model.credential_ref = input.credential_ref;
+    model.context_window = TokenLimit(draft.context.text).value_or(0);
+    model.max_output_tokens = TokenLimit(draft.output.text).value_or(0);
+    model.image_input = supports_images && draft.images;
+    if (!info.EffortEnabled(id, model.reasoning_effort)) model.reasoning_effort.clear();
+    if (found == existing.end()) {
+      dirty = true;
+      if (!draft.enabled) initially_disabled.insert(id);
+    } else {
+      const auto& old = *found->second;
+      dirty |= !valid_limits || model.context_window != old.context_window ||
+               model.max_output_tokens != old.max_output_tokens || model.image_input != old.image_input;
+      existing.erase(found);
+    }
+    // Pending IDs in the text field are saved too, but only accepted IDs have rows.
+    if (batch.size() > ids->size()) continue;
+    const auto& ref = model.ref.id;
     const bool open = expanded.Get() == id;
-    View levels;
     if (open) {
-      auto existing = std::ranges::find_if(models, [&](const auto& m) { return m.endpoint.model == id; });
-      levels = EffortChecks(id, info, existing == models.end() ? "" : existing->reasoning_effort, custom, disabled);
+      auto limits = Row {
+        TextField(draft.context).Variant(TextFieldVariant::Outlined).Label(app::strings::model_context_window)
+            .OnChanged([drafts, id](const TextEditingValue& value) {
+              drafts.Update([&](ModelDrafts& rows) { rows[id].context = value; });
+            }).With(Grow()).Key("model-context-window"),
+        TextField(draft.output).Variant(TextFieldVariant::Outlined).Label(app::strings::model_output_tokens)
+            .OnChanged([drafts, id](const TextEditingValue& value) {
+              drafts.Update([&](ModelDrafts& rows) { rows[id].output = value; });
+            }).With(Grow()).Key("model-max-output"),
+      }.With(Spacing(8.0F));
+      details = Column {
+        std::move(limits),
+        Text(valid_limits ? app::strings::model_limits_hint : app::strings::model_limits_error, TextRole::Label)
+            .With(Foreground(valid_limits ? UseTheme().colors.on_surface_variant : UseTheme().colors.error)),
+        supports_images ? SettingRow(app::strings::image_capability, Switch(draft.images)
+            .OnChanged([drafts, id](bool on) {
+              drafts.Update([&](ModelDrafts& rows) { rows[id].images = on; });
+            }).Key("model-images")) : View{},
+        EffortChecks(id, info, wire.id, model.reasoning_effort, custom, disabled),
+      }.With(Spacing(8.0F), Padding(EdgeInsets{.bottom = 8.0F, .left = 20.0F}),
+             CrossAlign(CrossAxisAlignment::Stretch)).Key("model-options/" + id);
+    } else if (!valid_limits) {
+      details = Text(app::strings::model_limits_error, TextRole::Label)
+          .With(Foreground(UseTheme().colors.error)).Key("model-error/" + id);
     }
     model_rows.push_back(Column {
       Row {
@@ -415,14 +567,22 @@ View ProviderEditor(ProviderAccount account_data, std::function<void()> close, b
           Text(id).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis).With(Grow()),
         }.With(Spacing(6.0F), Grow(), Frame{.height = 34.0F}, CrossAlign(CrossAxisAlignment::Center))
             .OnClick([expanded, id, open] { expanded = open ? std::string{} : id; }).Key("provider-model/" + id),
+        ModelControls(id, probed, has_key && urls_valid && valid_limits,
+            [state, token, model] { state->TestConnection(model, token->text); },
+            ref.value.empty() ? draft.enabled : !state->Disabled(ref),
+            [state, drafts, id, ref](bool on) {
+              if (!ref.value.empty()) return state->SetModelEnabled(ref, on);
+              drafts.Update([&](ModelDrafts& rows) { rows[id].enabled = on; });
+            }),
         ActionIcon(app::images::ic_trash, app::strings::provider_model_remove, [ids, expanded, id] {
           auto next = ids.Get();
           std::erase(next, id);
           ids = std::move(next);
           if (expanded.Get() == id) expanded = std::string{};
-        }, false, true, "remove-model/" + id, 28.0F),
-      }.With(CrossAlign(CrossAxisAlignment::Center)),
-      std::move(levels),
+        }, false, !state->busy, "remove-model/" + id, 28.0F),
+      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+      probe_feedback && probed.Get() == id ? ModelFeedback().Key("probe-result/" + id) : View{},
+      std::move(details),
     }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)).Key("model-row/" + id));
   }
   View dialect_field;
@@ -438,80 +598,132 @@ View ProviderEditor(ProviderAccount account_data, std::function<void()> close, b
     }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch));
   }
 
+  auto workspace = UseService<Workspace>();
+  auto dialogs = UseDialog();
   auto saving = UseState(false);
-  const bool valid = !state->busy && limits_valid && urls_valid && (reuse || !token->text.empty()) &&
-                     !names.empty();
-  auto submit = [=](bool test) {
-    if (!valid) return;
-    std::vector<ModelVersion> batch;
-    for (const auto& id : names) {
-      auto found = std::ranges::find_if(models, [&](const auto& m) { return m.endpoint.model == id; });
-      ModelVersion model = found == models.end() ? ModelVersion{} : *found;
-      model.endpoint = {provider_tag, id, protocol, base};
-      model.credential_ref = input.credential_ref;
-      model.image_input = supports_images && images.Get();
-      if (!info.EffortEnabled(id, model.reasoning_effort)) model.reasoning_effort.clear();
-      model.context_window = *window;
-      model.max_output_tokens = *cap;
-      batch.push_back(std::move(model));
-    }
-    if (test) {
-      state->TestConnection(std::move(batch.front()), token->text);
+  auto pending = UseState(std::make_shared<std::function<void()>>()).Get();
+  auto exit = UseState(std::make_shared<Workspace::ProviderExit>()).Get();
+  std::string removed;
+  for (const auto& [id, _] : existing) {
+    if (!removed.empty()) removed += ", ";
+    removed += id;
+  }
+  auto save_failed = UseState(false);
+  Lifecycle([save_failed] { save_failed = false; },
+            options, protocol, provider_tag, url->text, token->text, ids.Get(), drafts.Get());
+  auto confirm_removal = UseState(false);
+  auto tasks = UseTaskScope();
+  *exit = [=](std::function<void()> next) {
+    if (saving.Get() || state->busy) return;
+    if (!dirty) {
+      if (next) next();
       return;
     }
-    saving = true;
-    state->SaveProvider({info, std::move(batch)}, token->text);
-    token = TextEditingValue{};
+    if (!valid) {
+      if (next) dialogs.Show(app::strings::provider_discard_title, app::strings::provider_discard_reason,
+                             app::strings::provider_discard, app::strings::provider_continue, next);
+      return;
+    }
+    auto save = [=] {
+      if (saving.Get() || state->busy) return;
+      *pending = [reload, next, token, submitted = token->text] {
+        if (token->text == submitted) token = TextEditingValue{};
+        reload();
+        if (next) next();
+      };
+      save_failed = false;
+      saving = true;
+      state->SaveProvider({info, batch}, token->text, initially_disabled);
+    };
+    if (removed.empty()) return save();
+    confirm_removal = true;
+    dialogs.Show(app::strings::provider_model_remove, StringVariant::Format(app::strings::provider_remove_reason, removed),
+                 app::strings::delete_action, app::strings::provider_continue, save);
   };
-  Lifecycle([state] { return [state] { state->CancelTest(); }; });
-  Lifecycle([close, saving, busy = state->busy.Get(), notice = state->notice.Get(), failed = state->error->has_value()] {
+  Lifecycle([state, workspace, exit] {
+    workspace->provider_exit = exit;
+    return [state, workspace, exit] {
+      if (workspace->provider_exit.lock() == exit) workspace->provider_exit.reset();
+      state->CancelTest();
+    };
+  });
+  // Only complete model IDs leave the editor automatically. Navigation also accepts pending text.
+  const bool can_save = dirty && valid && name->text.empty() && !saving.Get() && !save_failed.Get() && !state->busy;
+  Lifecycle([=] {
+    if (!can_save || (confirm_removal.Get() && !removed.empty())) return std::function<void()>{[] {}};
+    auto worker = tasks.Launch([exit]() -> Task<void> {
+      co_await Delay(std::chrono::milliseconds(750));
+      (*exit)({});
+    });
+    return std::function<void()>{[worker] { worker.Cancel(); }};
+  }, can_save, options, protocol, provider_tag, url->text, token->text, ids.Get(), drafts.Get());
+  Lifecycle([pending, saving, save_failed, confirm_removal,
+             busy = state->busy.Get(), notice = state->notice.Get(),
+             failed = state->error->has_value()] {
     if (!saving.Get() || busy) return;
+    auto finish = std::exchange(*pending, {});
+    saving = false;
     if (!failed && (notice == ModelNotice::Saved || notice == ModelNotice::MemoryOnly)) {
-      saving = false;
-      close();
+      confirm_removal = false;
+      if (finish) finish();
     } else {
-      saving = false;
+      save_failed = true;
     }
   }, saving.Get(), state->busy.Get(), state->notice.Get(), state->error->has_value());
 
+  if (adding && selected_preset.Get() < 0) {
+    const auto& theme = UseTheme();
+    auto lower = [](std::string text) {
+      for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      return text;
+    };
+    const auto term = lower(search->text);
+    std::vector<View> cards;
+    for (int i = -1; i < custom_index; ++i) {
+      const int idx = i < 0 ? custom_index : i;
+      const auto& item = provider_presets[idx];
+      const auto label = item.custom ? UseString(app::strings::model_provider_custom) : std::string(item.label);
+      if (!lower(label + " " + std::string(item.id) + " " + std::string(item.base_url)).contains(term)) continue;
+      cards.push_back(Row {
+        ProviderCardLogo(item.logo),
+        Text(label, TextRole::Label).LineLimit(2).Overflow(TextOverflow::Ellipsis).With(Grow()),
+      }.With(Frame{.width = 178.0F, .height = 60.0F}, Padding(10.0F), Spacing(10.0F),
+             CrossAlign(CrossAxisAlignment::Center), Background(theme.colors.surface_container),
+             CornerRadius(theme.shapes.medium), SurfaceHover(theme, theme.shapes.medium), Semantics{.label = label})
+          .OnClick([=] {
+            selected_protocol = WireProtocolIndex(item.protocol);
+            selected_dialect = ChatDialectIndex(item.provider);
+            url = TextEditingValue::FromText(std::string(item.base_url));
+            account = TextEditingValue::FromText(std::string(item.label));
+            selected_preset = idx;
+          }).Key("model-provider-" + std::string(item.id)));
+    }
+    return Column {
+      std::move(navigation),
+      Column {
+        TextField(search).Variant(TextFieldVariant::Outlined).Placeholder(app::strings::search_providers)
+            .OnChanged([search](const TextEditingValue& value) { search = value; }).Key("provider-search"),
+        ScrollView(Column {
+          Spacer().With(Frame{.height = 12.0F}),
+          cards.empty() ? View(Text(app::strings::provider_no_results)) : Flow(std::move(cards)).With(Spacing(10.0F)),
+        }.With(Spacing(0.0F), CrossAlign(CrossAxisAlignment::Stretch)))
+            .With(Grow(), ScrollBar()).Key("provider-gallery-scroll"),
+      }.With(Grow(), Spacing(0.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    }.With(Grow(), Padding(18.0F), Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch)).Key("provider-gallery");
+  }
   std::vector<View> fields{
-    embedded ? View{} : DialogHeader(adding ? app::strings::provider_new : app::strings::provider_edit),
-    Column {
-      Text(app::strings::model_provider, TextRole::Label)
-          .With(Foreground(UseTheme().colors.on_surface_variant)),
-      Select(provider_presets, static_cast<std::size_t>(selected_preset.Get()),
-             [custom_label = UseString(app::strings::model_provider_custom)](const ProviderPreset& item) {
-        const auto label = item.custom ? custom_label : std::string(item.label);
-        return Row {
-          Icon(item.logo, 18.0F),
-          Text(label).LineLimit(1).Overflow(TextOverflow::Ellipsis),
-        }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center), Semantics{.label = label})
-            .Key("model-provider-" + std::string(item.id));
-      }).OnChanged([selected_preset, selected_protocol, selected_dialect, url, images](std::size_t next) {
-        const int idx = static_cast<int>(next);
-        if (selected_preset.Get() == idx) return;
-        const auto& next_preset = provider_presets[idx];
-        const auto previous = provider_presets[selected_preset.Get()].base_url;
-        selected_preset = idx;
-        if (next_preset.custom) {
-          if (url->text == previous) url = TextEditingValue{};
-          return;
-        }
-        const int next_protocol = WireProtocolIndex(next_preset.protocol);
-        if (next_protocol != selected_protocol.Get()) images = false;
-        selected_protocol = next_protocol;
-        if (next_preset.protocol == "chat-completions") selected_dialect = ChatDialectIndex(next_preset.provider);
-        url = TextEditingValue::FromText(std::string(next_preset.base_url));
-      }).Key("model-provider-select"),
-    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    std::move(navigation),
+    adding && UseCompactWorkspace() ? SecondaryButton(app::strings::model_provider, [workspace, discard] {
+      workspace->LeaveProvider(discard);
+    }, !state->busy, "back-to-providers") : View{},
     Column {
       Text(app::strings::model_protocol, TextRole::Label)
           .With(Foreground(UseTheme().colors.on_surface_variant)),
       Select(wire_protocols, static_cast<std::size_t>(selected_protocol.Get()), [](const WireProtocol& item) {
         return Text(StringVariant(item.label)).Key("model-wire-" + std::string(item.id));
-      }).OnChanged([selected_protocol, images](std::size_t next) {
+      }).OnChanged([selected_protocol, drafts](std::size_t next) {
         const int next_index = static_cast<int>(next);
-        if (next_index != selected_protocol.Get()) images = false;
+        if (next_index != selected_protocol.Get()) ResetImageInputs(drafts);
         selected_protocol = next_index;
       }).Key("model-protocol-select"),
     }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
@@ -551,51 +763,22 @@ View ProviderEditor(ProviderAccount account_data, std::function<void()> close, b
       Text(app::strings::provider_origin, TextRole::Label).With(Foreground(UseTheme().colors.on_surface_variant)),
     }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch)) : View{},
     urls_valid ? View{} : Text(app::strings::provider_invalid, TextRole::Label).With(Foreground(UseTheme().colors.error)),
-    Row {
-      TextField(context).Variant(TextFieldVariant::Outlined).Label(app::strings::model_context_window)
-          .OnChanged([context](const TextEditingValue& value) { context = value; })
-          .With(Grow()).Key("model-context-window"),
-      TextField(output).Variant(TextFieldVariant::Outlined).Label(app::strings::model_output_tokens)
-          .OnChanged([output](const TextEditingValue& value) { output = value; })
-          .With(Grow()).Key("model-max-output"),
-    }.With(Spacing(8.0F)),
-    Text(limits_valid ? app::strings::model_limits_hint : app::strings::model_limits_error, TextRole::Label)
-        .With(Foreground(limits_valid ? UseTheme().colors.on_surface_variant : UseTheme().colors.error)),
-    supports_images ? SectionCard({
-      SettingRow(app::strings::image_capability, Switch(images.Get()).OnChanged([images](bool on) {
-        images = on;
-      }).Key("model-images")),
-    }, 8.0F, 0.0F) : View{},
-    state->error->has_value() ? StatusBanner(BannerTone::Error, HostError(state->error->value())) : View{},
-    ModelFeedback(),
+    state->notice.Get() == ModelNotice::MemoryOnly ? ModelFeedback() : View{},
+    (dirty || saving.Get() || state->notice.Get() == ModelNotice::Saved) ?
+        Text(saving.Get() || can_save ? app::strings::provider_saving : dirty ? app::strings::provider_pending :
+             app::strings::provider_autosaved, TextRole::Label)
+            .With(Foreground(UseTheme().colors.on_surface_variant)) : View{},
   };
-  View actions = Row {
-    state->testing ? SecondaryButton(app::strings::cancel_test, [state] { state->CancelTest(); })
-                   : SecondaryButton(app::strings::test_connection, [submit] { submit(true); }, valid, "probe"),
-    Spacer(),
-    SecondaryButton(app::strings::close, close, !saving.Get(), "provider-close"),
-    Button(app::strings::save).OnClick([submit] { submit(false); }).With(Enabled{valid}).Key("provider-save"),
-  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center));
-  if (!embedded) return DialogFrame(DialogSize::Standard, std::move(fields), std::move(actions));
   return Column {
+    state->error->has_value() ? StatusBanner(BannerTone::Error, HostError(state->error->value())) : View{},
+    save_failed.Get() ? SecondaryButton(app::strings::provider_discard, discard, !state->busy, "discard-provider") : View{},
     ScrollView {
       Row {
         Column(std::move(fields)).With(Grow(), Frame{.max_width = 640.0F}, Padding(18.0F),
             CrossAlign(CrossAxisAlignment::Stretch), Spacing(10.0F)),
       }.With(MainAlign(MainAxisAlignment::Center)),
-    }.With(Grow(), ScrollBar()),
-    Divider(),
-    Row {
-      Column { std::move(actions) }.With(Grow(), Frame{.max_width = 640.0F},
-          Padding(EdgeInsets::Symmetric(18.0F, 10.0F)), CrossAlign(CrossAxisAlignment::Stretch)),
-    }.With(MainAlign(MainAxisAlignment::Center)),
+    }.With(Grow(), ScrollBar()).Key("provider-scroll"),
   }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch)).Key("provider-editor");
-}
-
-void ShowProviderDialog(DialogHandle dialogs, ProviderAccount provider) {
-  dialogs.Show([provider](DialogContext context) {
-    return ProviderEditor(provider, [context] { context.Dismiss(); }, false);
-  });
 }
 
 } // namespace
@@ -658,8 +841,6 @@ std::optional<View> RunFeedback() {
 
 namespace {
 
-enum SettingsSection { kGeneral = 0, kModels = 1, kInstructions = 2, kMcp = 3, kAbout = 4, kPlugins = 5, kTerminal = 6 };
-
 struct ChoiceItem {
   std::string key;
   StringResource label;
@@ -674,20 +855,32 @@ View ChoiceText(const ChoiceItem& item) {
 [[huxerui::composable]]
 View GeneralSection(bool show_header = true) {
   auto state = UseService<AgentAppState>();
-  auto workspace = UseService<Workspace>();
   const auto notifications = UseApplication().LocalNotifications();
   const auto tasks = UseTaskScope();
   auto requesting = UseState(false);
   auto denied = UseState(false);
-  const auto theme_pref = state->Preference("theme");
   const auto appearance = state->Preference("appearance");
   const auto language = state->Preference("language");
-  const std::vector<ChoiceItem> themes{
-      {"theme-ink", app::strings::theme_ink, ""},
-      {"theme-modern", app::strings::theme_modern, ""},
+  const auto transition = UseSceneTransition();
+  const auto system = UseSystemThemeBrightness();
+  const auto brightness = UseTheme().brightness;
+  const auto motion = UseTheme().motion;
+  const auto changing = UseState(false);
+  const auto change_theme = [=](std::size_t index) {
+    if (changing.Get()) return;
+    const auto target = index == 1 ? ThemeBrightness::Light : index == 2 ? ThemeBrightness::Dark : system;
+    const auto apply = [state, index] {
+      state->SetPreference("appearance", index == 1 ? "light" : index == 2 ? "dark" : "system");
+    };
+    if (brightness == target || motion.reduced_motion) return apply();
+    changing = true;
+    tasks.Launch([changing, duration = motion.slow + motion.fast]() -> Task<void> {
+      co_await Delay(std::chrono::duration<double>{duration});
+      changing = false;
+    });
+    transition.RunFromCurrentInteraction(
+        Transition{CircularRevealTransition{}, TweenSpec{.duration = motion.slow, .easing = Easing::EaseInOut}}, apply);
   };
-  const std::size_t theme_index = theme_pref == "modern" ? 1 : 0;
-
   const std::vector<ChoiceItem> appearances{
       {"appearance-system", app::strings::system, ""},
       {"appearance-light", app::strings::light, ""},
@@ -702,8 +895,6 @@ View GeneralSection(bool show_header = true) {
   };
   const std::size_t lang_index = language == "en" ? 1 : language == "zh" ? 2 : 0;
 
-  const bool sidebar_shown = state->Preference("sidebar") != "hidden";
-  const bool right_shown = state->Preference("right_sidebar") == "visible";
   const bool queue_default = state->Preference("send_mode") == "queue";
   const std::vector<ChoiceItem> send_modes{
       {"send-mode-steer", app::strings::send_mode_steer, ""},
@@ -713,17 +904,9 @@ View GeneralSection(bool show_header = true) {
   std::vector<View> items;
   if (show_header) items.push_back(DialogHeader(app::strings::settings_general));
   items.push_back(SettingsList({
-      SettingRow(app::strings::theme,
-          Select(themes, theme_index, ChoiceText)
-              .OnChanged([state](std::size_t idx) {
-                state->SetPreference("theme", idx == 1 ? "modern" : "ink");
-              }).With(Frame{.width = 176.0F}).Key("setting-theme"),
-          app::strings::settings_theme_desc),
       SettingRow(app::strings::appearance,
           Select(appearances, app_index, ChoiceText)
-              .OnChanged([state](std::size_t idx) {
-                state->SetPreference("appearance", idx == 1 ? "light" : idx == 2 ? "dark" : "system");
-              }).With(Frame{.width = 176.0F}).Key("setting-appearance"),
+              .OnChanged(change_theme).With(Frame{.width = 176.0F}).Key("setting-appearance"),
           app::strings::settings_appearance_desc),
       SettingRow(app::strings::language,
           Select(languages, lang_index, ChoiceText)
@@ -758,18 +941,6 @@ View GeneralSection(bool show_header = true) {
             });
           }).With(Enabled{!requesting.Get() && !state->busy}).Key("setting-notifications"),
           denied.Get() ? app::strings::settings_notifications_error : app::strings::settings_notifications_desc),
-    }));
-  items.push_back(SectionTitle(app::strings::settings_layout_section).With(Padding(EdgeInsets{.top = 12.0F})));
-  items.push_back(SettingsList({
-      SettingRow(app::strings::settings_show_sidebar,
-          Switch(sidebar_shown).OnChanged([state](bool on) {
-            state->SetPreference("sidebar", on ? "visible" : "hidden");
-          }).Key("setting-sidebar")),
-      SettingRow(app::strings::settings_show_right,
-          Switch(right_shown).OnChanged([state, workspace](bool on) {
-            state->SetPreference("right_sidebar", on ? "visible" : "hidden");
-            workspace->show_right_sidebar = on;
-          }).Key("setting-right-sidebar")),
     }));
 
 #if ARIAMIST_DESKTOP
@@ -807,98 +978,6 @@ View GeneralSection(bool show_header = true) {
   }));
 #endif
   return Column(std::move(items)).With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
-}
-
-[[huxerui::composable]]
-View ModelsSection(bool show_header = true, std::function<void(ProviderAccount)> open = {}) {
-  auto state = UseService<AgentAppState>();
-  auto dialogs = UseDialog();
-  auto echo = UseString(app::strings::local_echo);
-  std::vector<View> rows;
-  const auto available = state->Models();
-  const auto current = state->Preference("default_model");
-  std::size_t selected = 0;
-  for (std::size_t i = 0; i < available.size(); ++i)
-    if (available[i].ref.id.value == current) selected = i;
-  if (!available.empty()) {
-    rows.push_back(SettingRow(app::strings::default_model,
-        Select(available, selected, [state, echo](const ModelVersion& model) {
-          return Text(model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref))
-              .LineLimit(1).Overflow(TextOverflow::MiddleEllipsis).Key("default/" + model.ref.id.value);
-        }).OnChanged([state, available](std::size_t index) {
-          state->SelectModel(available.at(index).ref.id, false);
-        }).Key("provider-default")));
-  }
-  for (const auto& provider : state->Providers()) {
-    const auto& models = provider.models;
-    const auto& first = models.front();
-    const auto& credential = first.credential_ref;
-    const auto& info = provider.info;
-    const auto base = first.endpoint.base_url.value_or("");
-    const auto label = ProviderLabel(info, base);
-    const auto& theme = UseTheme();
-    auto edit = [dialogs, state, provider, open] {
-      state->notice = ModelNotice::None;
-      state->error = std::nullopt;
-      if (open) open(provider);
-      else ShowProviderDialog(dialogs, provider);
-    };
-    auto remove = [dialogs, state, id = info.id, label] {
-      dialogs.Show(app::strings::delete_provider, StringVariant::Format(app::strings::delete_provider_reason, label),
-                   app::strings::delete_action, app::strings::cancel, [state, id] {
-        state->DeleteProvider(id);
-      });
-    };
-    std::vector<View> model_rows;
-    bool is_default = false;
-    for (const auto& model : models) {
-      const bool selected_model = model.ref.id.value == current;
-      is_default |= selected_model;
-      model_rows.push_back(Row {
-        Text(model.endpoint.model, TextRole::Label).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis).With(Grow()),
-        selected_model ? Badge(app::strings::default_model, BadgeTone::Accent) :
-            ActionIcon(app::images::ic_check, app::strings::provider_use_default, [state, id = model.ref.id] {
-              state->SelectModel(id, false);
-            }, false, !state->busy && !state->Disabled(model.ref.id), "make-default/" + model.ref.id.value, 28.0F),
-      }.With(CrossAlign(CrossAxisAlignment::Center), Spacing(6.0F), Frame{.height = 30.0F})
-          .Key("account-model/" + model.ref.id.value));
-    }
-    rows.push_back(Column {
-      Row {
-        Icon(PresetFor(base).logo, 22.0F, theme.colors.on_surface),
-        Text(label, TextRole::Title).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
-        is_default ? Badge(app::strings::provider_default, BadgeTone::Accent) :
-            Badge(std::to_string(models.size()), BadgeTone::Neutral),
-        ActionIcon(app::images::ic_settings, app::strings::provider_edit, edit, false,
-                   !state->busy && !state->Disabled(first.ref.id), "provider-edit", 30.0F),
-        ActionIcon(app::images::ic_trash, app::strings::delete_provider, remove, false, !state->busy, "provider-delete", 30.0F),
-      }.With(CrossAlign(CrossAxisAlignment::Center), Spacing(6.0F)),
-      label == base ? View{} : Text(base, TextRole::Label).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis)
-          .With(Foreground(theme.colors.on_surface_variant)),
-      Column(std::move(model_rows)).With(CrossAlign(CrossAxisAlignment::Stretch)),
-      // Old single-model accounts can be disabled in profiles created before provider settings.
-      models.size() == 1 && state->Disabled(first.ref.id) ?
-          SecondaryButton(app::strings::enable, [state, model = first.ref.id] {
-            state->SetModelEnabled(model, true);
-          }, !state->busy, "provider-enable") : View{},
-      BalanceButton({base, first.endpoint.protocol, info, true}, credential)
-          .Key("balance/" + credential + "/" + info.balance_url + "/" + info.balance_field + (info.post ? "/POST" : "/GET")),
-    }.With(Spacing(5.0F), Padding(EdgeInsets{.top = 12.0F}), CrossAlign(CrossAxisAlignment::Stretch))
-        .Key("provider-group/" + info.id));
-  }
-  if (rows.empty()) {
-    rows.push_back(Text(state->next->model && state->next->model->id.value == "ariamist.echo" ?
-        echo : state->model_label.Get(), TextRole::Label));
-  }
-  if (!state->Models().empty()) {
-    rows.push_back(NavRow(app::images::ic_agents, app::strings::presets,
-        [dialogs] { dialogs.Show(PresetsDialog); }, true, "settings-presets"));
-  }
-  return Column {
-    show_header ? DialogHeader(app::strings::settings_models) : View{},
-    state->error->has_value() ? StatusBanner(BannerTone::Error, HostError(state->error->value())) : View{},
-    SettingsList(std::move(rows)),
-  }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
 [[huxerui::composable]]
@@ -1006,6 +1085,9 @@ View AboutSection(bool show_header = true) {
 
 StringResource SettingsSectionTitle(int section) {
   switch (section) {
+    case kUsage: return app::strings::usage_title;
+    case kSchedules: return app::strings::settings_schedules;
+    case kShortcuts: return app::strings::settings_shortcuts;
     case kModels: return app::strings::settings_models;
     case kInstructions: return app::strings::settings_instructions;
     case kMcp: return app::strings::mcp_servers;
@@ -1080,9 +1162,12 @@ View TerminalSection(bool show_header = true) {
 #endif
 
 [[huxerui::composable]]
-View SettingsSectionBody(int section, std::function<void(ProviderAccount)> open) {
+View SettingsSectionBody(int section) {
   switch (section) {
-    case kModels: return ModelsSection(false, open);
+    case kModels: return View{};
+    case kUsage: return UsageSettings();
+    case kSchedules: return ScheduleSettings();
+    case kShortcuts: return ShortcutSettings();
     case kInstructions: return InstructionsSection(false);
     case kMcp: return McpSection(false);
 #if ARIAMIST_DESKTOP
@@ -1101,15 +1186,21 @@ View SettingsNav() {
   auto workspace = UseService<Workspace>();
   const int current = workspace->settings_section.Get();
   auto item = [&](int idx, ImageResource icon, StringResource label, std::string key) {
-    return NavRow(icon, label, [workspace, idx] { workspace->settings_section = idx; },
-                  true, std::move(key), current == idx);
+    return NavRow(icon, label, [workspace, idx] {
+      if (workspace->settings_section.Get() == idx) return;
+      workspace->LeaveProvider([workspace, idx] { workspace->settings_section = idx; });
+    }, true, std::move(key), current == idx);
   };
   return Column {
     NavRow(app::images::ic_arrow_left, app::strings::back_to_chats,
-           [workspace] { workspace->show_settings = false; }, true, "settings-back"),
-    Column {
+           [workspace] { workspace->LeaveProvider([workspace] { workspace->show_settings = false; }); },
+           true, "settings-back"),
+    ScrollView(Column {
       item(kGeneral, app::images::ic_settings, app::strings::settings_general, "settings-nav-general"),
+      item(kShortcuts, app::images::ic_keyboard, app::strings::settings_shortcuts, "settings-nav-shortcuts"),
+      item(kSchedules, app::images::ic_clock, app::strings::settings_schedules, "settings-nav-schedules"),
       item(kModels, app::images::ic_agents, app::strings::settings_models, "settings-nav-models"),
+      item(kUsage, app::images::ic_usage, app::strings::usage_title, "settings-nav-usage"),
       item(kInstructions, app::images::ic_file_text, app::strings::settings_instructions, "settings-nav-instructions"),
       item(kMcp, app::images::ic_plug, app::strings::mcp_servers, "settings-nav-mcp"),
 #if ARIAMIST_DESKTOP
@@ -1119,8 +1210,7 @@ View SettingsNav() {
       item(kPlugins, app::images::ic_plugin, app::strings::plugins, "settings-nav-plugins"),
 #endif
       item(kAbout, app::images::ic_info, app::strings::settings_about, "settings-nav-about"),
-    }.With(Spacing(3.0F), CrossAlign(CrossAxisAlignment::Stretch)),
-    Spacer(),
+    }.With(Spacing(3.0F), CrossAlign(CrossAxisAlignment::Stretch))).With(Grow(), ScrollBar()),
   }.With(
       CrossAlign(CrossAxisAlignment::Stretch),
       Spacing(8.0F),
@@ -1132,7 +1222,6 @@ View SettingsNav() {
 View SettingsPage() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
-  auto dialogs = UseDialog();
   const bool compact = UseCompactWorkspace();
   const auto& theme = UseTheme();
   const int section = workspace->settings_section.Get();
@@ -1143,20 +1232,92 @@ View SettingsPage() {
   select.corner_radii = CornerRadii{8.0F};
   select.minimum_height = 36.0F;
   auto editor = UseState(std::shared_ptr<ProviderAccount>{});
+  auto dialogs = UseDialog();
+  auto selected = workspace->selected_provider;
+  const auto providers = section == kModels ? state->Providers() : std::vector<ProviderAccount>{};
+  const float available = UseWindow().ClientSize().width - workspace->left_sidebar_width.Get();
+  const bool split = section == kModels && !compact && available >= 620.0F;
+  const auto labels = ProviderLabels(providers);
+  std::vector<ChoiceItem> entries;
+  std::size_t current = 0;
+  for (const auto& provider : providers) {
+    if (provider.info.id == selected.Get() || (!labels.contains(selected.Get()) &&
+        std::ranges::any_of(provider.models, [&](const auto& m) {
+          return state->next->model && m.ref.id == state->next->model->id;
+        }))) current = entries.size();
+    entries.push_back({provider.info.id, app::strings::settings_models, labels.at(provider.info.id)});
+  }
+  const auto adding = providers.empty() || selected.Get() == "+";
+  const auto target = adding ? std::string{"+"} : entries[current].key;
   const bool editing = section == kModels && editor.Get() != nullptr;
-  Lifecycle([editor, section] {
-    if (section != kModels) editor = std::shared_ptr<ProviderAccount>{};
-  }, section);
-  auto open = [dialogs, state, editor](ProviderAccount provider) {
+  auto discard = [editor, state] {
     state->notice = ModelNotice::None;
     state->error = std::nullopt;
-#if ARIAMIST_DESKTOP
-    editor = std::make_shared<ProviderAccount>(std::move(provider));
-#else
-    ShowProviderDialog(dialogs, std::move(provider));
-#endif
+    editor = std::shared_ptr<ProviderAccount>{};
   };
-  auto close = [editor] { editor = std::shared_ptr<ProviderAccount>{}; };
+  auto choose = [workspace, selected, discard, target](std::string id) {
+    if (id == target && id != "+") return;
+    workspace->LeaveProvider([selected, discard, id] {
+      discard();
+      selected = id;
+    });
+  };
+  // Unmount the previous form before initializing another account's controlled fields.
+  Lifecycle([=] {
+    if (section != kModels) {
+      if (selected.Get() == "+") selected = std::string{};
+      editor = std::shared_ptr<ProviderAccount>{};
+      return;
+    }
+    if (!editor.Get()) {
+      state->notice = ModelNotice::None;
+      state->error = std::nullopt;
+      selected = target;
+      editor = std::make_shared<ProviderAccount>(adding ? ProviderAccount{} : providers[current]);
+    } else if (!editor.Get()->models.empty() && !labels.contains(editor.Get()->info.id)) {
+      discard();
+    }
+  }, section, target, editing);
+  auto reload = [state, editor, selected, labels] {
+    const auto original = editor.Get();
+    if (!original) return;
+    for (const auto& refreshed : state->Providers()) {
+      if (original->models.empty() ? !labels.contains(refreshed.info.id) : refreshed.info.id == original->info.id) {
+        selected = refreshed.info.id;
+        editor = std::make_shared<ProviderAccount>(refreshed);
+        return;
+      }
+    }
+  };
+  View provider_nav;
+  if (section == kModels) {
+    if (split) {
+      std::vector<View> rows;
+      for (std::size_t i = 0; i < entries.size(); ++i) {
+        const auto& entry = entries[i];
+        const auto& preset = PresetFor(providers[i].models.front().endpoint.base_url.value_or(""));
+        rows.push_back(NavRow(preset.logo, entry.literal, [choose, id = entry.key] { choose(id); },
+                              !state->busy, "provider-select/" + entry.key, target == entry.key));
+      }
+      provider_nav = Column {
+        Row {
+          Text(app::strings::settings_models, TextRole::Title).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+        }.With(Frame{.height = kHeaderHeight}, CrossAlign(CrossAxisAlignment::Center),
+               Padding(EdgeInsets::Symmetric(8.0F, 0.0F))),
+        NavRow(app::images::ic_plus, app::strings::provider_new, [choose] { choose("+"); },
+               !state->busy, "add-model", adding),
+        ScrollView(Column(std::move(rows)).With(Spacing(3.0F), CrossAlign(CrossAxisAlignment::Stretch)))
+            .With(Grow(), ScrollBar()),
+      }.With(Frame{.width = std::clamp(available * 0.24F, 172.0F, 236.0F)},
+             CrossAlign(CrossAxisAlignment::Stretch), Padding(EdgeInsets::Symmetric(8.0F, 0.0F)),
+             Background(theme.colors.surface)).Key("provider-list");
+    } else if (!entries.empty()) {
+      entries.push_back({"+", app::strings::provider_new, UseString(app::strings::provider_new)});
+      provider_nav = Select(entries, adding ? entries.size() - 1 : current, ChoiceText)
+          .OnChanged([choose, entries](std::size_t i) { choose(entries.at(i).key); })
+          .With(Enabled{!state->busy}).Key("provider-picker");
+    }
+  }
   View compact_nav;
   if (compact) {
     auto style = UseEnvironment<ChipStyle>();
@@ -1169,11 +1330,17 @@ View SettingsPage() {
     style.padding = EdgeInsets::Symmetric(10.0F, 6.0F);
     const auto tab = [workspace, section](int id, std::string key) {
       return Chip(SettingsSectionTitle(id), section == id)
-          .OnChanged([workspace, id](bool) { workspace->settings_section = id; }).Key(std::move(key));
+          .OnChanged([workspace, id](bool) {
+            if (workspace->settings_section.Get() == id) return;
+            workspace->LeaveProvider([workspace, id] { workspace->settings_section = id; });
+          }).Key(std::move(key));
     };
     compact_nav = ProvideEnvironment(std::move(style), Flow {
       tab(kGeneral, "settings-nav-general"),
+      tab(kShortcuts, "settings-nav-shortcuts"),
+      tab(kSchedules, "settings-nav-schedules"),
       tab(kModels, "settings-nav-models"),
+      tab(kUsage, "settings-nav-usage"),
       tab(kInstructions, "settings-nav-instructions"),
       tab(kMcp, "settings-nav-mcp"),
 #if ARIAMIST_DESKTOP
@@ -1187,14 +1354,18 @@ View SettingsPage() {
   }
   View body;
   if (editing) {
-    body = ProvideEnvironment(std::move(select), ProviderEditor(*editor.Get(), close, true));
+    auto navigation = split ? View{} : View(Column {
+      std::move(compact_nav), std::move(provider_nav),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch)));
+    body = ProvideEnvironment(std::move(select), ProviderEditor(*editor.Get(), std::move(navigation), reload, discard));
   } else {
     body = ScrollView {
       Row {
         Column {
           compact ? std::move(compact_nav) : View{},
+          split ? View{} : std::move(provider_nav),
           ProvideEnvironment(DividerStyle{theme.colors.outline, 1.0F},
-              ProvideEnvironment(std::move(select), SettingsSectionBody(section, open))),
+              ProvideEnvironment(std::move(select), SettingsSectionBody(section))),
         }.With(
             Frame{.max_width = 640.0F},
             Grow(),
@@ -1205,20 +1376,22 @@ View SettingsPage() {
       }.With(MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Start)),
     }.With(Grow(1.0F), ScrollBar());
   }
-  return Column {
+  auto detail = Column {
     Row {
-      editing ? ActionIcon(app::images::ic_arrow_left, app::strings::close, close, false, !state->busy, "back-to-providers", 28.0F) :
-      compact ? ActionIcon(app::images::ic_arrow_left, app::strings::back_to_chats,
-                           [workspace] { workspace->show_settings = false; }, false, true, "settings-back", 28.0F)
-              : View{},
-      Text(editing ? (editor.Get()->models.empty() ? app::strings::provider_new : app::strings::provider_edit)
-                   : SettingsSectionTitle(section), TextRole::Title)
-          .LineLimit(1)
-          .Overflow(TextOverflow::Ellipsis)
-          .With(Grow(), Foreground(theme.colors.on_surface)),
-      section == kModels && !editing && !state->Models().empty()
-          ? SecondaryButton(app::strings::provider_new, [open] { open({}); }, true, "add-model")
-          : View{},
+      compact ? ActionIcon(app::images::ic_arrow_left, app::strings::back_to_chats, [workspace] {
+        workspace->LeaveProvider([workspace] { workspace->show_settings = false; });
+      }, false, true, "settings-back", 28.0F) : View{},
+      Text(section != kModels ? StringVariant(SettingsSectionTitle(section)) :
+           adding ? StringVariant(app::strings::provider_new) : StringVariant(entries[current].literal), TextRole::Title)
+          .LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow(), Foreground(theme.colors.on_surface)),
+      section == kModels ? ActionIcon(app::images::ic_agents, app::strings::presets, [dialogs, workspace] {
+        workspace->LeaveProvider([dialogs] { dialogs.Show(PresetsDialog); });
+      }, false, !state->busy, "settings-presets", 30.0F) : View{},
+      section == kModels && !adding ? ActionIcon(app::images::ic_trash, app::strings::delete_provider,
+          [dialogs, state, target, labels] {
+            dialogs.Show(app::strings::delete_provider, StringVariant::Format(app::strings::delete_provider_reason, labels.at(target)),
+                         app::strings::delete_action, app::strings::cancel, [state, target] { state->DeleteProvider(target); });
+          }, false, !state->busy, "provider-delete", 30.0F) : View{},
     }.With(
         Frame{.height = kHeaderHeight},
         Spacing(8.0F),
@@ -1227,84 +1400,126 @@ View SettingsPage() {
         Background(theme.colors.surface)
     ),
     std::move(body),
-  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface)).Key("settings-page");
-}
-
-[[huxerui::composable]]
-View SettingsDialog(DialogContext dialog) {
-  auto state = UseService<AgentAppState>();
-  auto dialogs = UseDialog();
-  auto edit = [dialogs, state] {
-    state->notice = ModelNotice::None;
-    state->error = std::nullopt;
-    ShowProviderDialog(dialogs, {});
-  };
-  return DialogFrame(DialogSize::Wide, {
-    GeneralSection(),
-    ModelsSection(),
-    McpSection(),
-    AboutSection(),
-  }, Row {
-    state->Models().empty() ? View{} : SecondaryButton(app::strings::provider_new, edit),
-    Spacer(),
-    Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }),
-  }.With(CrossAlign(CrossAxisAlignment::Center)));
+  }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface)).Key("settings-detail");
+  return Row {
+    split ? std::move(provider_nav) : View{},
+    split ? Divider(Axis::Vertical).Key("provider-divider") : View{},
+    std::move(detail),
+  }.With(CrossAlign(CrossAxisAlignment::Stretch)).Key("settings-page");
 }
 
 namespace {
 
 [[huxerui::composable]]
-View CustomEffort(DialogContext dialog, ModelVersion model) {
+View ComposerPicker(StringVariant label, std::function<void()> on_click, ViewHandle anchor, bool enabled, const char* key) {
+  const auto& theme = UseTheme();
+  return Row {
+    Text(std::move(label), TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+        .With(Foreground(theme.colors.on_surface)),
+    Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
+  }.With(anchor, Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
+         Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.height = kComposerActionSize},
+         CornerRadius(kComposerActionRadius), SurfaceHover(theme, kComposerActionRadius), Enabled{enabled})
+      .OnClick(std::move(on_click)).Key(key);
+}
+
+std::vector<std::string> ChatEfforts(const AgentAppState& state, const ModelVersion& model) {
+  const auto info = ProviderInfo::Decode(state.Preference("provider/" + model.credential_ref));
+  const auto& id = model.endpoint.model;
+  auto levels = info.EffortLevels(id, model.reasoning_effort);
+  std::erase_if(levels, [&](const auto& level) { return !info.EffortEnabled(id, level); });
+  levels.insert(levels.begin(), std::string{});
+  return levels;
+}
+
+[[huxerui::composable]]
+View EffortBar(ModelVersion initial) {
   auto state = UseService<AgentAppState>();
-  auto field = UseState(TextEditingValue::FromText(model.reasoning_effort));
-  auto apply = [state, model, dialog, field] {
-    if (state->busy || !ValidEffort(field->text)) return;
-    state->SetReasoningEffort(model, field->text);
-    dialog.Dismiss();
+  const auto& theme = UseTheme();
+  const auto& colors = theme.colors;
+  const auto levels = ChatEfforts(*state, initial);
+  // A saved change can bind a new model revision while the same popup stays open.
+  const auto model = state->SelectedModel();
+  if (!model || model->ref.id != initial.ref.id) return {};
+  const auto found = std::ranges::find(levels, model->reasoning_effort);
+  const auto saved = found == levels.end() ? 0U : static_cast<std::size_t>(found - levels.begin());
+  auto preview = UseState(std::optional<std::size_t>{});
+  const auto selected = preview.Get().value_or(saved);
+  const auto& current = levels.at(selected);
+  const bool busy = state->busy.Get();
+  Lifecycle([preview, busy] {
+    if (!busy) preview = std::nullopt;
+  }, busy, saved);
+  auto commit = [state, preview, id = initial.ref.id](std::size_t index, const std::string& effort) {
+    auto active = state->SelectedModel();
+    if (state->busy || !active || active->ref.id != id || active->reasoning_effort == effort) {
+      preview = std::nullopt;
+      return;
+    }
+    preview = index;
+    state->SetReasoningEffort(*active, effort);
   };
-  return DialogFrame(DialogSize::Compact, {
-    DialogHeader(app::strings::effort_edit, model.endpoint.model),
-    TextField(field).Variant(TextFieldVariant::Outlined).Placeholder("xhigh")
-        .OnChanged([field](const TextEditingValue& value) { field = value; })
-        .OnSubmitted(apply).Key("custom-effort"),
-    Text(app::strings::effort_hint, TextRole::Label).With(Foreground(UseTheme().colors.on_surface_variant)),
-  }, Row {
-    Spacer(),
-    SecondaryButton(app::strings::cancel, [dialog] { dialog.Dismiss(); }),
-    Button(app::strings::save).OnClick(apply).With(Enabled{!state->busy && ValidEffort(field->text)})
-        .Key("apply-effort"),
-  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+
+  const float last = static_cast<float>(levels.size() - 1);
+  const auto title = EffortText(current, initial.endpoint.protocol);
+  const float width = std::clamp(UseWindow().ClientSize().width - 24.0F, 120.0F, 432.0F);
+  const auto shortcut = EffortShortcut(state->Preference("shortcuts"));
+  auto style = UseEnvironment<SliderStyle>();
+  style.height = 48.0F;
+  style.track_height = 0.0F;
+  style.thumb_width = style.thumb_height = EffortTrack::thumb;
+  style.hovered_thumb_width = style.hovered_thumb_height = EffortTrack::thumb;
+  style.pressed_thumb_width = style.pressed_thumb_height = EffortTrack::thumb - 2.0F;
+  style.inactive_track = style.disabled_inactive_track = Color::Transparent();
+  style.active_track = style.disabled_active_track = Color::Transparent();
+  style.tick_size = style.stop_indicator_size = 0.0F;
+  style.thumb = style.disabled_thumb = Color::White();
+  style.thumb_border = Border{WithAlpha(Color::Black(), 0.06F), 1.0F};
+  style.thumb_shadow = Shadow{WithAlpha(Color::Black(), 0.18F), {0.0F, 1.5F}, 4.0F};
+  auto slider = Slider(static_cast<float>(selected)).Range(0.0F, std::max(1.0F, last)).Step(1.0F)
+      .OnChanged([preview](float value) { preview = static_cast<std::size_t>(value); })
+      .OnCanceled([preview] { preview = std::nullopt; })
+      .OnCommitted([commit, levels](float value) {
+        const auto index = static_cast<std::size_t>(value);
+        commit(index, levels.at(index));
+      })
+      .With(Enabled{last > 0}, Semantics{.label = app::strings::effort_title, .value = title})
+      .Key("effort-slider");
+  const EffortTrack rail{static_cast<float>(selected) / std::max(1.0F, last),
+                         colors.surface_container_highest, colors.outline, WithAlpha(colors.on_surface, 0.3F)};
+  return Column {
+    Row {
+      Text(app::strings::effort_title, TextRole::Body).With(Foreground(colors.on_surface_variant)),
+      Text(title, TextRole::Title).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+          .With(Grow(), Foreground(colors.on_surface), Tooltip(title)).Key("effort-value"),
+      shortcut.empty() ? View{} : Text(shortcut, TextRole::Label)
+          .With(Padding(EdgeInsets::Symmetric(8.0F, 3.0F)), Foreground(colors.on_surface_variant),
+                Background(colors.surface_container_high), CornerRadius(theme.shapes.medium)).Key("effort-shortcut"),
+    }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
+    Column {
+      ProvideEnvironment(std::move(style), std::move(slider)),
+    }.With(rail, CrossAlign(CrossAxisAlignment::Stretch)),
+  }.With(Frame{.width = width}, Padding(EdgeInsets::Symmetric(18.0F, 14.0F)), Spacing(10.0F),
+         CrossAlign(CrossAxisAlignment::Stretch), Background(colors.surface_container),
+         Border{colors.outline, 1.0F}, CornerRadius(theme.shapes.extra_large)).Key("effort-popup");
 }
 
 [[huxerui::composable]]
 View EffortPicker(ModelVersion model) {
   auto state = UseService<AgentAppState>();
   auto anchor = UseViewHandle();
-  auto menu = UseMenu();
-  auto dialogs = UseDialog();
-  const auto label = model.reasoning_effort.empty() ? UseString(app::strings::effort_title)
-                                                   : EffortText(model.reasoning_effort);
-  return CompactPillButton(label, [=] {
-    auto info = ProviderInfo::Decode(state->Preference("provider/" + model.credential_ref));
-    std::vector<MenuEntry> entries;
-    const auto& id = model.endpoint.model;
-    auto levels = info.EffortLevels(id, model.reasoning_effort);
-    levels.insert(levels.begin(), std::string{});
-    for (const auto& effort : levels) {
-      if (!info.EffortEnabled(id, effort)) continue;
-      entries.emplace_back(MenuItem(EffortText(effort), [state, model, effort] {
-        state->SetReasoningEffort(model, effort);
-      }).Checked(model.reasoning_effort == effort));
-    }
-    entries.emplace_back(MenuSection{});
-    entries.emplace_back(MenuItem(app::strings::effort_custom, [dialogs, model] {
-      dialogs.Show([model](DialogContext dialog) { return CustomEffort(dialog, model); });
-    }));
-    menu.Show(anchor, std::move(entries), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
-  }, app::images::ic_chevron_down, false, !state->busy, "effort-picker").With(anchor);
+  auto popup = UsePopup();
+  auto label = model.reasoning_effort.empty() ? StringVariant(app::strings::effort_title)
+                                              : EffortText(model.reasoning_effort, model.endpoint.protocol);
+  return ComposerPicker(std::move(label), [popup, anchor, model] {
+    // The trigger changes width with its label. Keep the track still between selections.
+    popup.ShowAtAnchor(anchor, {0, 0, kComposerActionSize, kComposerActionSize}, [model] { return EffortBar(model); },
+                       {.placement = {AnchorSide::Above, AnchorAlignment::Center}, .gap = 6.0F, .trap_focus = true});
+  }, anchor, !state->busy, "effort-picker");
 }
 
-std::vector<MenuEntry> ModelMenu(const std::shared_ptr<AgentAppState>& state, const std::string& echo) {
+std::vector<MenuEntry> ModelMenu(const std::shared_ptr<AgentAppState>& state, const std::string& echo,
+                                 const std::shared_ptr<Workspace>& workspace) {
   const bool grouped = state->Preference("model_layout") != "flat";
   std::vector<MenuEntry> entries;
   entries.emplace_back(MenuItem(grouped ? app::strings::models_flat : app::strings::models_group, [state, grouped] {
@@ -1312,23 +1527,18 @@ std::vector<MenuEntry> ModelMenu(const std::shared_ptr<AgentAppState>& state, co
   }));
   entries.emplace_back(MenuSection{});
   auto item = [state](const ModelVersion& model, const std::string& label) {
-    return MenuItem(label, [state, id = model.ref.id] { state->SelectModel(id, true); })
-        .Checked(state->next->model == model.ref);
+    return MenuItem(label, [state, id = model.ref.id] { state->SelectModel(id); })
+        .Checked(state->next->model && state->next->model->id == model.ref.id);
   };
   auto providers = state->Providers();
-  std::map<std::string, int> counts;
+  const auto labels = ProviderLabels(providers);
   std::map<std::string, int> model_counts;
   for (const auto& provider : providers) {
-    ++counts[ProviderLabel(provider.info, provider.models.front().endpoint.base_url.value_or(""))];
     for (const auto& model : provider.models) ++model_counts[model.endpoint.model];
   }
   std::vector<std::pair<std::string, MenuEntry>> flat;
   for (auto& provider : providers) {
-    std::string label = ProviderLabel(provider.info, provider.models.front().endpoint.base_url.value_or(""));
-    if (counts[label] > 1) {
-      const auto& id = provider.info.id;
-      label += " · " + id.substr(id.size() > 6 ? id.size() - 6 : 0);
-    }
+    const auto& label = labels.at(provider.info.id);
     std::vector<MenuEntry> children;
     std::ranges::sort(provider.models, {}, [](const auto& m) { return m.endpoint.model; });
     for (const auto& model : provider.models) {
@@ -1345,10 +1555,27 @@ std::vector<MenuEntry> ModelMenu(const std::shared_ptr<AgentAppState>& state, co
     if (!model.ref.id.value.starts_with("user-") || model.credential_ref.empty())
       entries.emplace_back(item(model, model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref)));
   }
+  if (providers.empty()) {
+    entries.emplace_back(MenuSection{});
+    entries.emplace_back(MenuItem(app::strings::provider_new, [workspace] {
+      workspace->settings_section = kModels;
+      workspace->show_settings = true;
+    }));
+  }
   return entries;
 }
 
 } // namespace
+
+bool CycleEffort(AgentAppState& state) {
+  const auto model = state.SelectedModel();
+  if (state.busy || state.MissingSelection() || !model || !model->ref.id.value.starts_with("user-")) return false;
+  const auto levels = ChatEfforts(state, *model);
+  if (levels.size() < 2) return false;
+  const auto found = std::ranges::find(levels, model->reasoning_effort);
+  state.SetReasoningEffort(*model, found == levels.end() || found + 1 == levels.end() ? levels.front() : *(found + 1));
+  return true;
+}
 
 [[huxerui::composable]]
 View ModelPicker(std::optional<kit::RunStartBinding>) {
@@ -1359,26 +1586,14 @@ View ModelPicker(std::optional<kit::RunStartBinding>) {
   const auto echo = UseString(app::strings::local_echo);
   const auto next = state->MissingSelection() ? UseString(app::strings::choose_model)
                     : state->next->model && state->next->model->id.value == "ariamist.echo" ? echo : state->model_label.Get();
-  const auto& theme = UseTheme();
   const auto& draft = workspace->drafts[state->active->value];
-  std::optional<ModelVersion> selected_model;
-  if (state->next->model) {
-    for (const auto& model : state->Models()) {
-      if (model.ref.id == state->next->model->id && model.ref.id.value.starts_with("user-")) selected_model = model;
-    }
-  }
+  auto selected_model = state->MissingSelection() ? std::nullopt : state->SelectedModel();
+  if (selected_model && !selected_model->ref.id.value.starts_with("user-")) selected_model.reset();
   return Flow {
     ComposerAddMenu(),
-    Row {
-      Text(next, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-          .With(Foreground(theme.colors.on_surface)),
-      Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
-    }.With(anchor, Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
-           Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.min_height = 26.0F},
-           CornerRadius(13.0F), SurfaceHover(theme, 13.0F), Enabled{!state->busy})
-        .OnClick([state, anchor, menu, echo] {
-          menu.Show(anchor, ModelMenu(state, echo), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
-        }).Key("model-picker"),
+    ComposerPicker(next, [state, anchor, menu, echo, workspace] {
+      menu.Show(anchor, ModelMenu(state, echo, workspace), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
+    }, anchor, !state->busy, "model-picker"),
     selected_model ? EffortPicker(*selected_model) : View{},
     !draft.skills->empty() ? Badge("skills/" + draft.skills->front().id.value, BadgeTone::Accent) : View{},
   }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center));

@@ -46,7 +46,7 @@ View EditPreset(DialogContext dialog, Preset initial) {
         .LineLimits(TextFieldLineLimits::MultiLine(2, 5))
         .OnChanged([instructions](const TextEditingValue& v) { instructions = v; }).Key("preset-instructions"),
     SectionCard({
-      SettingRow(app::strings::default_model,
+      SettingRow(app::strings::model,
           Row {
             Text(label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
                 .With(Foreground(theme.colors.on_surface)),

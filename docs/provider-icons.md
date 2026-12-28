@@ -1,6 +1,16 @@
 # Provider icons
 
-The monochrome SVGs in `resources/images/brand_*.svg` come from [Lobe Icons](https://github.com/lobehub/lobe-icons), package `@lobehub/icons-static-svg` version 1.107.0. The resource build uses fixed 24-unit dimensions, monochrome paths and expanded arc commands for HuxerUI compatibility. Brand names and trademarks belong to their respective owners.
+The monochrome SVGs in `resources/images/brand_*.svg` come from [Lobe Icons](https://github.com/lobehub/lobe-icons), package `@lobehub/icons-static-svg` version 1.107.0. The resource build uses fixed 24-unit dimensions, monochrome paths and expanded arc commands for HuxerUI compatibility.
+The add-provider gallery uses the color variants from the same [Lobe Icons SVG package](https://www.npmjs.com/package/@lobehub/icons-static-svg/v/1.107.0). The gallery uses the Claude and Kimi product marks for their respective presets. Kimi uses separate light and dark foregrounds. Brands without a color variant use the monochrome mark in the theme foreground. Brand names and trademarks belong to their respective owners.
+
+To regenerate the checked-in 22 px and 44 px PNGs, run the following from the repository root with Node.js, npm and the CairoSVG CLI. Normal builds use the packaged assets offline.
+
+```sh
+icons_dir=$(mktemp -d)
+npm pack --ignore-scripts --pack-destination "$icons_dir" @lobehub/icons-static-svg@1.107.0
+tar -xzf "$icons_dir"/lobehub-icons-static-svg-1.107.0.tgz -C "$icons_dir"
+node tools/provider-icons.mjs "$icons_dir/package"
+```
 
 MIT License
 

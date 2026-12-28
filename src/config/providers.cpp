@@ -1,3 +1,4 @@
+#include "config/context.h"
 #include "config/providers.h"
 #include "config/discovery.h"
 
@@ -94,8 +95,7 @@ kit::AgentResult<kit::ModelRegistration> BuildProvider(const ModelVersion& model
     auto& limits = result.Value().context_limits;
     if (model.context_window) limits.context_window = model.context_window;
     if (model.max_output_tokens) limits.max_output_tokens = model.max_output_tokens;
-    if (model.context_window && model.max_output_tokens)
-      limits.max_input_tokens = model.context_window - model.max_output_tokens;
+    SetCompactionBudget(limits);
   }
   return result;
 }

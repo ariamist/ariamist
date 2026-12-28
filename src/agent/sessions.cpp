@@ -1,6 +1,8 @@
 #include "storage/diagnostics.h"
 #include "agent/runtime.h"
 
+#include <chrono>
+#include <ctime>
 #include <set>
 
 #if ARIAMIST_USE_MODULES
@@ -61,6 +63,73 @@ huxerui::Task<bool> AgentAppState::CanRestartAsync() const {
     cursor = std::move(page.Value().next);
   } while (cursor);
   co_return true;
+}
+
+namespace {
+// Count local calendar days, so DST changes do not shift the chart boundaries.
+std::int64_t LocalDay(std::chrono::system_clock::time_point point) {
+  using namespace std::chrono;
+  const auto time = system_clock::to_time_t(point);
+  std::tm tm{};
+#ifdef _WIN32
+  if (localtime_s(&tm, &time) != 0) return 0;
+#else
+  if (!localtime_r(&time, &tm)) return 0;
+#endif
+  return sys_days{year{tm.tm_year + 1900} / (tm.tm_mon + 1) / tm.tm_mday}.time_since_epoch().count();
+}
+
+void AddUsage(UsageTotals& group, const kit::Usage& usage) {
+  ++group.runs;
+  group.tokens.input_tokens += usage.input_tokens;
+  group.tokens.output_tokens += usage.output_tokens;
+  group.tokens.model_turns += usage.model_turns;
+  group.tokens.tool_calls += usage.tool_calls;
+}
+} // namespace
+
+huxerui::Task<UsageReport> AgentAppState::ReadUsage() const {
+  UsageReport report;
+  report.today = LocalDay(std::chrono::system_clock::now());
+  auto runtime = runtime_;
+  if (!runtime || phase.Get() != Phase::Ready) co_return UsageReport{.incomplete = true};
+  kit::SessionFilter filter{.include_archived = true, .include_ephemeral = true};
+  std::optional<kit::PageCursor> cursor;
+  std::set<kit::SessionId> visited;
+  std::set<kit::RunId> counted;
+  do {
+    auto page = co_await runtime->Sessions().ListAsync(filter, std::move(cursor));
+    if (!page.Succeeded()) {
+      report.incomplete = true;
+      break;
+    }
+    for (const auto& row : page.Value().sessions) {
+      if (phase.Get() != Phase::Ready) co_return report;
+      if (!visited.insert(row.id).second) continue;
+      auto opened = co_await runtime->Sessions().OpenAsync(row.id);
+      auto snapshot = opened.Succeeded() ? opened.Value()->Snapshot() : nullptr;
+      if (!snapshot) {
+        report.incomplete = true;
+        continue;
+      }
+      // Mounting the tools panel creates a temporary selection chat, even if
+      // the user only opens a file. Count that chat once it has actually run.
+      if (snapshot->runs.empty() && row.agent.id.value.starts_with("ariamist.selection.")) continue;
+      ++report.sessions;
+      for (const auto& run : snapshot->runs) {
+        if (!counted.insert(run.id).second) continue;
+        AddUsage(report.total, run.usage);
+        AddUsage(report.models[run.model], run.usage);
+        if (run.timing) {
+          const auto day = LocalDay(std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+              run.timing->started_at));
+          if (day <= report.today && day > report.today - 30) AddUsage(report.days[day], run.usage);
+        }
+      }
+    }
+    cursor = std::move(page.Value().next);
+  } while (cursor);
+  co_return report;
 }
 
 void AgentAppState::LoadMore() {
@@ -137,6 +206,12 @@ void AgentAppState::Update(const kit::SessionSummary& session, kit::SessionMetad
         self->images_->Forget(id);
         auto removed = co_await self->profile_->erase_receipts(id);
         if (!removed.Succeeded()) self->error = removed.Error();
+        else {
+          self->profile_->preferences.erase(id.value);
+          std::erase_if(self->profile_->settings, [&](const auto& row) {
+            return row.first.starts_with("model/session/" + id.value + "/");
+          });
+        }
       }
     }
     if (self->phase.Get() == Phase::Ready) {

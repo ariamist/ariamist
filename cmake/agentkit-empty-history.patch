@@ -1,0 +1,19 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -376,2 +376,4 @@
+   std::optional<AgentChatTextSelection::Binding> selection;
++  /// Host-provided empty state for the full chat history, above the composer.
++  std::function<View()> empty_history;
+ };
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -2964,3 +2964,9 @@
+   const auto count = rows + (feedback.empty() ? 0 : 1);
++  if (count == 0 && part == ChatPart::Full && !side_chat && options.empty_history &&
++      current->messages.empty() && current->runs.empty() && !active && !sending.Get() && !history_loading.Get()) {
++    const float bottom = overlay_chat ? overlay_footer_height.Get() : 0.0F;
++    return Column{options.empty_history()}.With(Grow(), Padding(EdgeInsets{.bottom = bottom}),
++        MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center));
++  }
+ 
+   auto history_row_builder =

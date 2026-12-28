@@ -94,14 +94,16 @@ struct Actions {
       dialogs.Show(app::strings::files_tab, app::strings::files_need_grant, app::strings::close);
       return;
     }
-    auto tabs = workspace->right_tabs.Get();
+    if (state->active->value != session) return;
+    auto pane = workspace->Pane(*state);
+    auto tabs = pane->tabs.Get();
     const auto id = workspace->next_right_tab_id++;
     tabs.push_back({id, target.web ? RightTabKind::Browser : RightTabKind::Files,
                     target.path, target.web ? "" : session, target.web ? "" : root});
-    workspace->right_tabs = std::move(tabs);
-    workspace->active_right_tab = id;
+    pane->tabs = std::move(tabs);
+    pane->active = id;
     if (compact) workspace->compact_pane = CompactPane::Tools;
-    else workspace->show_right_sidebar = true;
+    else pane->shown = true;
   }
 
   void External(Target target) const {

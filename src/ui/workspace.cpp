@@ -4,6 +4,7 @@
 #include <set>
 #include "ui/design.h"
 #include "ui/shell.h"
+#include "ui/side_chats.h"
 #include "ui/workspace.h"
 
 #if ARIAMIST_USE_MODULES
@@ -804,9 +805,11 @@ View SessionSearch(std::optional<DialogContext> dialog) {
             if (!text || !Lower(text->text).contains(needle)) continue;
             const auto snippet = text->text.size() > 96 ? text->text.substr(0, 96) + "…" : text->text;
             auto open_current = [dialog, workspace] {
-              workspace->show_settings = false;
-              workspace->compact_pane = CompactPane::Chat;
               if (dialog) dialog->Dismiss();
+              workspace->LeaveProvider([workspace] {
+                workspace->show_settings = false;
+                workspace->compact_pane = CompactPane::Chat;
+              });
             };
             if (!first_action) first_action = open_current;
             results.push_back(Row {
@@ -835,11 +838,13 @@ View SessionSearch(std::optional<DialogContext> dialog) {
       if (!needle.empty() && !Lower(title + " " + path).contains(needle)) continue;
       const bool archived = row.lifecycle == kit::SessionLifecycle::Archived;
       auto open = [dialog, state, workspace, row, archived] {
-        workspace->show_settings = false;
-        workspace->compact_pane = CompactPane::Chat;
-        if (archived) state->Update(row, kit::UnarchiveSession{});
-        else state->Open(row.id);
         if (dialog) dialog->Dismiss();
+        workspace->LeaveProvider([workspace, state, row, archived] {
+          workspace->show_settings = false;
+          workspace->compact_pane = CompactPane::Chat;
+          if (archived) state->Update(row, kit::UnarchiveSession{});
+          else state->Open(row.id);
+        });
       };
       if (!first_action) first_action = open;
       results.push_back(Row {
@@ -896,7 +901,6 @@ View Sidebar() {
     Row {
       NavRow(app::images::ic_settings, app::strings::settings, [workspace] {
         workspace->compact_pane = CompactPane::Chat;
-        workspace->show_right_sidebar = false;
         workspace->show_settings = true;
       }, true, "sidebar-settings").With(Grow()),
     }.With(Padding(EdgeInsets{.top = compact ? 8.0F : 0.0F, .right = 8.0F, .bottom = 8.0F, .left = 8.0F})),
@@ -939,14 +943,14 @@ View ComposerAddMenu() {
 
   return Row {
     Row {
-      Icon(app::images::ic_plus, 14.0F, theme.colors.on_surface_variant),
+      Icon(app::images::ic_plus, kComposerIconSize, theme.colors.on_surface_variant),
     }.With(
         anchor,
         MainAlign(MainAxisAlignment::Center),
         CrossAlign(CrossAxisAlignment::Center),
-        Frame{.width = 26.0F, .height = 26.0F},
+        kComposerActionFrame,
         Background(Color::Transparent()),
-        CornerRadius(13.0F),
+        CornerRadius(kComposerActionRadius),
         CircleHover(theme),
         Enabled{!state->busy},
         Tooltip(app::strings::composer_add)
@@ -1012,32 +1016,36 @@ View ComposerAddMenu() {
 namespace {
 
 [[huxerui::composable]]
-View SideChatPanel() {
+View SideChatPanel(std::uint64_t id) {
   auto state = UseService<AgentAppState>();
   auto tasks = UseTaskScope();
   const auto& theme = UseTheme();
   auto epoch = UseState(0);
-  auto chat = UseState(std::shared_ptr<kit::Conversation>{});
-  auto side_options = UseState(kit::UserRunOptions{});
+  auto& entry = UseService<SideChats>()->entries[{state->active->value, id}];
+  const auto chat = entry.chat;
+  const auto side_options = entry.options;
+  const auto draft = entry.draft;
   auto failed = UseState(false);
-  auto draft = UseState(TextEditingValue{});
-  const auto model_key = state->next->model ? state->next->model->id.value : std::string{};
+  const auto model = state->next->model;
   const auto restart_needed = state->side_chat_needs_restart.Get();
 
-  Lifecycle([state, tasks, chat, failed, draft, restart_needed] {
+  Lifecycle([state, tasks, chat, failed, draft, restart_needed, side_options, model] {
+    if (!restart_needed && model && chat.Get() && side_options->model == model)
+      return std::function<void()>{[] {}};
     chat = nullptr;
     failed = false;
     draft = TextEditingValue{};
     if (restart_needed || state->phase.Get() != Phase::Ready || !state->next->model) {
       return std::function<void()>{[] {}};
     }
+    side_options = kit::UserRunOptions{.model = state->next->model};
     auto worker = tasks.Launch([state, chat, failed]() -> Task<void> {
       auto created = co_await state->CreateSideChatAsync();
       if (created.Succeeded()) chat = std::move(created).Value();
       else failed = true;
     });
     return std::function<void()>{[worker] { worker.Cancel(); }};
-  }, epoch.Get(), model_key, restart_needed);
+  }, epoch.Get(), model, restart_needed);
 
   View body;
   if (restart_needed) {
@@ -1194,23 +1202,24 @@ View ContextPanel() {
   }.With(ScrollBar());
 }
 
-void AddRightTab(const std::shared_ptr<Workspace>& workspace, RightTabKind kind) {
+void AddRightTab(const std::shared_ptr<Workspace>& workspace, const std::shared_ptr<ToolPane>& pane, RightTabKind kind) {
   const auto id = workspace->next_right_tab_id++;
-  auto tabs = workspace->right_tabs.Get();
+  auto tabs = pane->tabs.Get();
   tabs.push_back({id, kind});
-  workspace->right_tabs = std::move(tabs);
-  workspace->active_right_tab = id;
+  pane->tabs = std::move(tabs);
+  pane->active = id;
 }
 
-void CloseRightTab(const std::shared_ptr<Workspace>& workspace, std::uint64_t id) {
-  auto tabs = workspace->right_tabs.Get();
+void CloseRightTab(const std::shared_ptr<Workspace>& workspace, const std::shared_ptr<ToolPane>& pane, std::uint64_t id) {
+  auto tabs = pane->tabs.Get();
   auto it = std::ranges::find_if(tabs, [&](const auto& tab) { return tab.id == id; });
   if (it == tabs.end()) return;
   const auto index = static_cast<std::size_t>(it - tabs.begin());
+  if (it->kind == RightTabKind::Cloud) workspace->cloud_tabs.erase({pane->session, id});
   tabs.erase(it);
-  workspace->right_tabs = tabs;
-  if (workspace->active_right_tab.Get() != id) return;
-  workspace->active_right_tab = tabs.empty() ? 0 : tabs[std::min(index, tabs.size() - 1)].id;
+  pane->tabs = tabs;
+  if (pane->active.Get() != id) return;
+  pane->active = tabs.empty() ? 0 : tabs[std::min(index, tabs.size() - 1)].id;
 }
 
 } // namespace
@@ -1225,8 +1234,9 @@ View RightSidebarHeader() {
   auto menu = UseMenu();
   auto anchor = UseViewHandle();
   const auto& theme = UseTheme();
-  const auto tabs = workspace->right_tabs.Get();
-  const auto active_id = workspace->active_right_tab.Get();
+  auto pane = workspace->Pane(*UseService<AgentAppState>());
+  const auto tabs = pane->tabs.Get();
+  const auto active_id = pane->active.Get();
   const auto corners = CornerRadii::Top(9.0F);
   auto tab_hover = SurfaceHover(theme, corners.top_left);
   tab_hover.geometry.clip_corner_radii = corners;
@@ -1236,6 +1246,7 @@ View RightSidebarHeader() {
   for (const auto& tab : tabs) {
     const bool active = tab.id == active_id;
     auto label = tab.kind == RightTabKind::SideChat ? app::strings::side_chat_tab
+               : tab.kind == RightTabKind::Cloud ? app::strings::cloud_agent
                : tab.kind == RightTabKind::Context ? app::strings::context_tab
                : tab.kind == RightTabKind::Terminal ? app::strings::terminal_tab
                : tab.kind == RightTabKind::Browser ? app::strings::browser_tab
@@ -1245,13 +1256,16 @@ View RightSidebarHeader() {
       Text(label, TextRole::Label).LineLimit(1)
           .With(Grow(), Padding(EdgeInsets::Symmetric(9.0F, compact ? 11.0F : 8.0F)),
                 Foreground(active ? theme.colors.on_surface : theme.colors.on_surface_variant), Indication{})
-          .OnClick([workspace, id = tab.id] { workspace->active_right_tab = id; }),
+          .OnClick([pane, id = tab.id] { pane->active = id; }),
       Row {
         Text("×", TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
       }.With(MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
              Frame{.width = close_size, .height = close_size}, CornerRadius(close_size * 0.5F), CircleHover(theme),
              Tooltip(app::strings::close))
-          .OnClick([workspace, id = tab.id] { CloseRightTab(workspace, id); })
+          .OnClick([workspace, pane, side = UseService<SideChats>(), id = tab.id] {
+            side->entries.erase({pane->session, id});
+            CloseRightTab(workspace, pane, id);
+          })
           .Key("right-tab-close-" + std::to_string(tab.id)),
     }.With(Frame{.height = height - top_inset}, Padding(EdgeInsets{.right = 4.0F}),
            CrossAlign(CrossAxisAlignment::Center),
@@ -1264,16 +1278,17 @@ View RightSidebarHeader() {
     ScrollView {
       Row(std::move(tab_items)).With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center)),
     }.ScrollAxis(Axis::Horizontal).With(Grow(), Padding(EdgeInsets{.top = top_inset})),
-    ActionIcon(app::images::ic_plus, app::strings::right_tab_add, [workspace, menu, anchor] {
+    ActionIcon(app::images::ic_plus, app::strings::right_tab_add, [workspace, pane, menu, anchor] {
       menu.Show(anchor, {
-          MenuItem(app::strings::side_chat_tab, [workspace] { AddRightTab(workspace, RightTabKind::SideChat); }),
-          MenuItem(app::strings::context_tab, [workspace] { AddRightTab(workspace, RightTabKind::Context); }),
-          MenuItem(app::strings::terminal_tab, [workspace] { AddRightTab(workspace, RightTabKind::Terminal); }),
-          MenuItem(app::strings::browser_tab, [workspace] { AddRightTab(workspace, RightTabKind::Browser); }),
+          MenuItem(app::strings::side_chat_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::SideChat); }),
+          MenuItem(app::strings::context_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Context); }),
+          MenuItem(app::strings::cloud_agent, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Cloud); }),
+          MenuItem(app::strings::terminal_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Terminal); }),
+          MenuItem(app::strings::browser_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Browser); }),
 #if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
-          MenuItem(app::strings::changes_tab, [workspace] { AddRightTab(workspace, RightTabKind::Changes); }),
+          MenuItem(app::strings::changes_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Changes); }),
 #endif
-          MenuItem(app::strings::files_tab, [workspace] { AddRightTab(workspace, RightTabKind::Files); }),
+          MenuItem(app::strings::files_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Files); }),
       });
     }, false, true, "right-tab-add", compact ? 40.0F : 24.0F).With(anchor),
   }.With(Frame{.height = height},
@@ -1285,8 +1300,9 @@ View RightSidebarHeader() {
 [[huxerui::composable]]
 View RightSidebarBody() {
   auto workspace = UseService<Workspace>();
-  const auto tabs = workspace->right_tabs.Get();
-  const auto active_id = workspace->active_right_tab.Get();
+  auto pane = workspace->Pane(*UseService<AgentAppState>());
+  const auto tabs = pane->tabs.Get();
+  const auto active_id = pane->active.Get();
 
   std::vector<View> pages;
   pages.reserve(tabs.size());
@@ -1296,8 +1312,9 @@ View RightSidebarBody() {
     if (tab.id == active_id) selected = i;
     View page;
     switch (tab.kind) {
-      case RightTabKind::SideChat: page = SideChatPanel(); break;
+      case RightTabKind::SideChat: page = SideChatPanel(tab.id); break;
       case RightTabKind::Context: page = ContextPanel(); break;
+      case RightTabKind::Cloud: page = CloudPanel(tab.id); break;
       case RightTabKind::Terminal: page = TerminalPanel(); break;
       case RightTabKind::Browser: page = BrowserPanel(tab.target.empty() ? "about:blank" : tab.target); break;
       case RightTabKind::Files: {

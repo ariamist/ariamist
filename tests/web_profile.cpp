@@ -19,6 +19,8 @@ Task<void> TestBrowserStorage(std::string mode) {
     Require(bytes.Succeeded(), "Cannot read legacy browser fixture");
     const auto* first = reinterpret_cast<const std::uint8_t*>(bytes->data());
     auto state = nlohmann::json::from_cbor(first, first + bytes->size());
+    state["settings"].erase("model/last");
+    state["settings"]["default_model"] = "ariamist.echo";
     for (auto& entry : state.at("models")) {
       entry.erase("effort");
       entry.erase("context_window");
@@ -31,6 +33,8 @@ Task<void> TestBrowserStorage(std::string mode) {
     Require(co_await file.WriteBytesAsync(encoded), "Cannot write legacy browser fixture");
     auto legacy = co_await ariamist::OpenWebProfileAsync(file, model);
     Require(legacy.Succeeded(), "Legacy browser reopen failed");
+    Require(!legacy.Value()->settings.contains("default_model") && legacy.Value()->settings.at("model/last") == "ariamist.echo",
+            "Legacy browser selection did not migrate");
     Require(legacy.Value()->models.size() == 1, "Legacy browser model count changed: " + std::to_string(legacy.Value()->models.size()));
     for (const auto& saved : legacy.Value()->models) Require(saved.reasoning_effort.empty(), "Legacy effort default missing");
     ariamist::ModelVersion added{{{"user-after-legacy"}, 1}, {"openai", "after", "chat-completions"}, "memory-key"};
@@ -58,7 +62,8 @@ Task<void> TestBrowserStorage(std::string mode) {
     Require(saved.Succeeded() && saved.Value() == 1, "Browser commit failed");
     auto ok = co_await profile->remember({"chat"});
     auto language = co_await profile->set("language", "zh", false);
-    auto preference = co_await profile->set("chat", "user-test", true);
+    ariamist::Profile::Choice choice{"chat", "user-test", {{"model/last", "user-test"}, {"model/project/one", "user-test"}}};
+    auto preference = co_await profile->commit_models({}, {}, {}, choice);
     ariamist::ModelVersion test{{{"user-test"}, 1}, {"openai", "sample", "chat-completions"}, "memory-test"};
     test.reasoning_effort = "high";
     test.context_window = 65536;
@@ -67,13 +72,17 @@ Task<void> TestBrowserStorage(std::string mode) {
     other.ref.id.value = "user-other";
     other.endpoint.model = "second";
     std::vector<ariamist::ModelVersion> provider{test, other};
-    auto published = co_await profile->publish_models(provider, R"({"name":"Browser"})", {});
+    ariamist::Profile::Choice flags;
+    flags.settings["disabled/user-other"] = "1";
+    auto published = co_await profile->commit_models(provider, R"({"name":"Browser"})", {}, flags);
     Require(ok.Succeeded() && language.Succeeded() && preference.Succeeded() && published.Succeeded(),
             "Profile changes failed");
     co_return;
   }
   Require(profile->last == kit::SessionId{"chat"} && profile->settings.at("language") == "zh" &&
+          profile->settings.at("disabled/user-other") == "1" &&
           profile->settings.at("provider/memory-test") == R"({"name":"Browser"})" &&
+          profile->settings.at("model/last") == "user-test" && profile->settings.at("model/project/one") == "user-test" &&
           profile->models.size() == 3 && profile->preferences.at("chat") == "user-test" && profile->models.back().credential_ref == "memory-test" &&
           profile->models.back().context_window == 65536 && profile->models.back().max_output_tokens == 4096 &&
           profile->models.back().reasoning_effort == "high" && profile->models.front().reasoning_effort.empty(),
@@ -99,9 +108,10 @@ Task<void> TestBrowserStorage(std::string mode) {
   auto removed = co_await profile->publish_models({}, {}, removed_ids);
   Require(removed.Succeeded(), "Cannot remove model");
   auto final = co_await ariamist::OpenWebProfileAsync(file, model);
-  Require(final.Succeeded() && final.Value()->preferences.empty() && final.Value()->models.size() == 1 &&
-          !final.Value()->settings.contains("provider/memory-test"),
-          "Deleted model remains in browser preferences");
+  Require(final.Succeeded() && final.Value()->preferences.at("chat") == "user-test" && final.Value()->models.size() == 1 &&
+          !final.Value()->settings.contains("provider/memory-test") && !final.Value()->settings.contains("model/last") &&
+          !final.Value()->settings.contains("model/project/one") && !final.Value()->settings.contains("disabled/user-other"),
+          "Browser deletion lost the historical choice or retained provider data");
   auto current = co_await final.Value()->store->LoadAsync();
   Require(current.Succeeded() && current->records.size() == 1 && current->records.front().key == "z" &&
           current->records.front().data == first, "Incorrect final browser records");

@@ -1,5 +1,6 @@
 #include "ui/design.h"
 #include "ui/shell.h"
+#include "ui/side_chats.h"
 #include "ui/workspace.h"
 
 #include <app_resources.h>
@@ -32,23 +33,34 @@ using namespace huxerui;
 namespace {
 
 [[huxerui::composable]]
-View BrandMark() {
+View BrandMark(std::vector<MenuEntry> entries, bool ready) {
+  const auto menu = UseMenu();
+  const auto anchor = UseViewHandle();
+  const auto& theme = UseTheme();
   auto mark = Image(app::images::ariamist).Fit(ImageFit::Contain).With(Frame{.width = 28.0F, .height = 28.0F});
 #if ARIAMIST_ALPHA_VIDEO
   using namespace huxerui::alphavideo;
   auto playing = UseState(false);
   // The packaged clip has no audio track. Keep the GTK stream defaults before it opens.
-  return Stack {
+  auto icon = Stack {
     std::move(mark).With(Padding(4.0F)),
     playing ? AlphaVideo(AlphaVideoSource::FromResource(app::raw::spark_mp4, AlphaPacking::RgbLeftAlphaRight),
                          AlphaVideoPlayback{.iterations = 1, .muted = false}, AlphaVideoViewOptions{.honor_reduced_motion = true})
         .On<AlphaVideoEvents::Completed>([playing] { playing = false; })
         .On<AlphaVideoEvents::Failed>([playing](const AlphaVideoError&) { playing = false; })
         .With(Frame{.width = 28.0F, .height = 28.0F}) : View{},
-  }.With(Frame{.width = 28.0F, .height = 28.0F}).OnClick([playing] { playing = !playing; }).Key("spark");
+  };
 #else
-  return std::move(mark).With(Padding(4.0F));
+  auto icon = std::move(mark).With(Padding(4.0F));
 #endif
+  return std::move(icon).With(anchor, Frame{.width = 28.0F, .height = 28.0F}, Enabled{ready},
+                              CornerRadius(theme.shapes.medium), SurfaceHover(theme, theme.shapes.medium))
+      .OnClick([=] {
+#if ARIAMIST_ALPHA_VIDEO
+        playing = true;
+#endif
+        menu.Show(anchor, entries, {.placement = {AnchorSide::Below, AnchorAlignment::Start}});
+      }).Key("app-menu");
 }
 
 struct Shell {
@@ -80,6 +92,7 @@ void InstallShell(ApplicationContext& context) {
   auto shell = std::make_shared<Shell>();
   context.Provide(shell);
   context.Provide(std::make_shared<Workspace>());
+  context.Provide(std::make_shared<SideChats>());
 #if ARIAMIST_DESKTOP
   InstallUpdates(context);
   const auto tray = UseApplication().SystemTray();
@@ -147,8 +160,10 @@ View WorkspaceTitleBar() {
             MenuItem(show_label, [shell] { shell->Show(); }),
             MenuItem(new_label, [shell, state, workspace] {
               shell->Show();
-              workspace->show_settings = false;
-              state->NewChat();
+              workspace->LeaveProvider([workspace, state] {
+                workspace->show_settings = false;
+                state->NewChat();
+              });
             }),
             MenuSection{},
             MenuItem(quit_label, [shell] {
@@ -176,7 +191,8 @@ View WorkspaceTitleBar() {
   const bool shown = state->Preference("sidebar") != "hidden";
   const bool ready_now = state->phase.Get() == Phase::Ready;
   const bool show_settings = ready_now && workspace->show_settings.Get();
-  const bool show_right = workspace->show_right_sidebar.Get();
+  const auto tools = workspace->Pane(*state);
+  const bool show_right = tools->shown.Get();
   const auto active_id = state->active.Get();
   const int active_section = workspace->settings_section.Get();
   auto dialogs = UseDialog();
@@ -207,6 +223,7 @@ View WorkspaceTitleBar() {
     workspace->nav_history = std::move(history);
   }, ready_now, show_settings, active_id, active_section);
 
+  auto commands = WorkspaceCommands(dialogs, compact);
   // Keep the window and navigation lifecycles above active across width changes.
 #if !ARIAMIST_DESKTOP
   if (compact) return {};
@@ -215,37 +232,37 @@ View WorkspaceTitleBar() {
   const auto nav_index = workspace->nav_index.Get();
   const bool can_back = ready_now && nav_index > 0 && nav_index < nav_history.size();
   const bool can_forward = ready_now && !nav_history.empty() && nav_index + 1 < nav_history.size();
-  auto navigate = [state, workspace](const NavEntry& target) {
-    workspace->nav_stepping = true;
-    workspace->compact_pane = CompactPane::Chat;
-    if (target.settings) {
-      workspace->show_right_sidebar = false;
-      workspace->settings_section = target.settings_section;
-      workspace->show_settings = true;
-    } else {
-      workspace->show_settings = false;
-      if (!target.session.empty() && state->active.Get().value != target.session) {
-        state->Open(huxerui::agentkit::SessionId{target.session});
+  auto navigate = [state, workspace](const NavEntry& target, std::size_t index) {
+    workspace->LeaveProvider([state, workspace, target, index] {
+      workspace->nav_index = index;
+      workspace->nav_stepping = true;
+      workspace->compact_pane = CompactPane::Chat;
+      if (target.settings) {
+        workspace->settings_section = target.settings_section;
+        workspace->show_settings = true;
+      } else {
+        workspace->show_settings = false;
+        if (!target.session.empty() && state->active.Get().value != target.session) {
+          state->Open(huxerui::agentkit::SessionId{target.session});
+        }
       }
-    }
+    });
   };
 
   View left_controls = compact ? View{} : Row {
-    BrandMark(),
-    ActionIcon(app::images::ic_sidebar, app::strings::sidebar, [state, shown] {
+    BrandMark(std::move(commands), ready_now),
+    show_settings ? View{} : ActionIcon(shown ? app::images::ic_sidebar_close : app::images::ic_sidebar, app::strings::sidebar, [state, shown] {
       state->SetPreference("sidebar", shown ? "hidden" : "visible");
-    }, shown, true, "toggle-sidebar", 28.0F),
+    }, false, true, "toggle-sidebar", 28.0F),
     ActionIcon(app::images::ic_arrow_left, app::strings::nav_back, [workspace, nav_history, nav_index, navigate] {
       if (nav_index == 0 || nav_index >= nav_history.size()) return;
       const auto next = nav_index - 1;
-      workspace->nav_index = next;
-      navigate(nav_history[next]);
+      navigate(nav_history[next], next);
     }, false, can_back, "nav-back", 28.0F),
     ActionIcon(app::images::ic_arrow_right, app::strings::nav_forward, [workspace, nav_history, nav_index, navigate] {
       if (nav_history.empty() || nav_index + 1 >= nav_history.size()) return;
       const auto next = nav_index + 1;
-      workspace->nav_index = next;
-      navigate(nav_history[next]);
+      navigate(nav_history[next], next);
     }, false, can_forward, "nav-forward", 28.0F),
     ActionIcon(app::images::ic_search, app::strings::search_dialog_title, [dialogs] {
       dialogs.Show(SearchDialog);
@@ -258,9 +275,9 @@ View WorkspaceTitleBar() {
   View right_controls;
   if (!compact && ready_now && !show_settings) {
     right_controls = Row {
-      ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [workspace, show_right] {
-        workspace->show_right_sidebar = !show_right;
-      }, show_right, true, "toggle-right-sidebar", 28.0F),
+      ActionIcon(show_right ? app::images::ic_sidebar_right_close : app::images::ic_sidebar_right, app::strings::right_sidebar, [tools, show_right] {
+        tools->shown = !show_right;
+      }, false, true, "toggle-right-sidebar", 28.0F),
     }.With(Padding(EdgeInsets{.right = 10.0F, .left = 6.0F}));
   }
   // Keep a drag target before the host supplies caption metrics, even in compact mode.
@@ -285,11 +302,11 @@ View CompactHeader(View center) {
     workspace->compact_pane = pane == target ? CompactPane::Chat : target;
   };
   return Row {
-    ActionIcon(app::images::ic_sidebar, app::strings::sidebar, [toggle] { toggle(CompactPane::Sessions); },
-               pane == CompactPane::Sessions, ready, "toggle-sidebar", 44.0F),
+    ActionIcon(pane == CompactPane::Sessions ? app::images::ic_sidebar_close : app::images::ic_sidebar, app::strings::sidebar, [toggle] { toggle(CompactPane::Sessions); },
+               false, ready, "toggle-sidebar", 44.0F),
     View(center).With(Grow()),
-    ActionIcon(app::images::ic_sidebar_right, app::strings::right_sidebar, [toggle] { toggle(CompactPane::Tools); },
-               pane == CompactPane::Tools, ready, "toggle-right-sidebar", 44.0F),
+    ActionIcon(pane == CompactPane::Tools ? app::images::ic_sidebar_right_close : app::images::ic_sidebar_right, app::strings::right_sidebar, [toggle] { toggle(CompactPane::Tools); },
+               false, ready, "toggle-right-sidebar", 44.0F),
   }.With(Frame{.height = kCompactHeaderHeight}, Spacing(4.0F), Padding(EdgeInsets::Symmetric(6.0F, 0.0F)),
          CrossAlign(CrossAxisAlignment::Center));
 }

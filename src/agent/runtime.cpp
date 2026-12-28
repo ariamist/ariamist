@@ -34,9 +34,8 @@ AgentAppState::AgentAppState(huxerui::TaskScope tasks, HostOptions options)
 
 bool AgentAppState::CanUseImages() const {
   if (phase.Get() != Phase::Ready || !images_ || !next->model || MissingSelection() || MissingKey()) return false;
-  return std::ranges::any_of(Models(), [&](const auto& model) {
-    return next->model == model.ref && model.image_input;
-  });
+  auto model = SelectedModel();
+  return model && model->image_input;
 }
 
 bool AgentAppState::CanLaunchMcp() const {
@@ -54,6 +53,7 @@ void AgentAppState::Start() {
     if (self->phase.Get() != Phase::Closing) {
       if (started.Succeeded()) {
         self->phase = Phase::Ready;
+        self->StartScheduleTimer();
       } else {
 #if ARIAMIST_DESKTOP
         diagnostics::Action("startup failed");
@@ -134,6 +134,7 @@ kit::Async<void> AgentAppState::StartAsync() {
   runtime_ = std::move(created).Value();
   folders_->BindRuntime(runtime_);
   const auto model_id = model.Value().ref.id;
+  startup_model_ = model_id;
   model_label = model.Value().endpoint.model;
   if (!profile_) next = kit::UserRunOptions{.model = model.Value().ref};
   if (profile_) {
@@ -236,7 +237,7 @@ kit::Async<AgentAppState::Chat> AgentAppState::RestoreAsync() {
 }
 
 kit::Async<AgentAppState::Chat> AgentAppState::CreateConversationAsync(
-    std::optional<kit::WorkspaceId> folder, std::optional<kit::AgentId> agent, std::string project) {
+    std::optional<kit::WorkspaceId> folder, std::optional<kit::AgentId> agent, std::string project, std::string source) {
 #if ARIAMIST_DESKTOP
   diagnostics::Action("create");
 #endif
@@ -276,10 +277,10 @@ kit::Async<AgentAppState::Chat> AgentAppState::CreateConversationAsync(
     auto saved = co_await StoreProjects(std::move(tree));
     if (!saved.Succeeded()) co_return kit::AgentResult<Chat>::Failure(saved.Error());
   }
-  co_return co_await OpenAsync(session->session);
+  co_return co_await OpenAsync(session->session, std::move(source));
 }
 
-kit::Async<AgentAppState::Chat> AgentAppState::OpenAsync(kit::SessionId session) {
+kit::Async<AgentAppState::Chat> AgentAppState::OpenAsync(kit::SessionId session, std::string source) {
 #if ARIAMIST_DESKTOP
   diagnostics::Action("opening", session.value);
 #endif
@@ -297,18 +298,13 @@ kit::Async<AgentAppState::Chat> AgentAppState::OpenAsync(kit::SessionId session)
     folder_unavailable = false;
     auto snapshot = opened.Value()->Snapshot();
     const bool preset = snapshot && registered_presets_.contains(snapshot->summary.agent.id);
-    // Bind the ID only once. Later revisions of that model remain usable without following a new global default.
-    if (profile_ && !preset) {
-      auto pref = profile_->preferences.find(session.value);
-      if (pref == profile_->preferences.end() || pref->second.empty()) {
-        const auto initial = Preference("default_model");
-        if (!initial.empty()) {
-          auto saved = co_await profile_->set(session.value, initial, true);
-          if (!saved.Succeeded()) co_return kit::AgentResult<Chat>::Failure(saved.Error());
-          profile_->preferences[session.value] = initial;
-          if (phase.Get() == Phase::Closing || pending_open_) co_return opened;
-        }
-      }
+    if (profile_) {
+      if (source.empty() && snapshot && snapshot->origin && snapshot->origin->source_session)
+        source = snapshot->origin->source_session->value;
+      auto saved = co_await RememberModel(session.value, preset ? presets_.at(snapshot->summary.agent.id).model.value : "",
+                                          false, {}, std::move(source));
+      if (!saved.Succeeded()) co_return kit::AgentResult<Chat>::Failure(saved.Error());
+      if (phase.Get() == Phase::Closing || pending_open_) co_return opened;
     }
     current_preset_.reset();
     if (preset) current_preset_ = snapshot->summary.agent.id;
@@ -324,7 +320,7 @@ void AgentAppState::NewChat() {
 
 kit::Async<std::shared_ptr<kit::Conversation>> AgentAppState::CreateSideChatAsync() {
   using Result = kit::AgentResult<std::shared_ptr<kit::Conversation>>;
-  if (phase.Get() != Phase::Ready || !runtime_ || !next->model || !side_chat_models_.contains(next->model->id)) {
+  if (phase.Get() != Phase::Ready || !runtime_ || MissingSelection() || !next->model || !side_chat_models_.contains(next->model->id)) {
     co_return Result::Failure({kit::ErrorCode::Unsupported, "Side chat is unavailable for this model."});
   }
   kit::CreateSessionRequest request{
@@ -365,6 +361,7 @@ bool AgentAppState::RequestClose(std::function<void()> finish) {
   if (phase.Get() == Phase::Closed) return false;
   if (phase.Get() == Phase::Closing) return true;
   phase = Phase::Closing;
+  schedule_timer_.Cancel();
   if (mcp_) mcp_->Stop();
   CancelTest();
   finish_close_ = std::move(finish);
@@ -379,14 +376,14 @@ void AgentAppState::FinishOperation() {
   busy = false;
   if (phase.Get() == Phase::Ready && pending_open_) {
     Switch(std::exchange(pending_open_, std::nullopt));
-  } else if (phase.Get() == Phase::Closing && !refreshing_) {
+  } else if (phase.Get() == Phase::Closing && !refreshing_ && !writing_layout_) {
     tasks_.Launch([self = shared_from_this()] { return self->CloseAsync(); });
   }
 }
 
 huxerui::Task<void> AgentAppState::ReleaseAsync() {
   directory_.reset();
-  if (options_.bind_selection) options_.bind_selection({}, {});
+  if (options_.bind_selection) options_.bind_selection({}, {}, {});
   side_chat_models_.clear();
   current_preset_.reset();
   presets_.clear();

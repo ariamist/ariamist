@@ -164,6 +164,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(data).encode())
 
     def do_GET(self):
+        if self.path in ("/.well-known/agent-card.json", "/different-origin"):
+            assert not self.headers.get("Authorization")
+            url = "http://" + self.headers["Host"] + "/agent" if self.path.startswith("/.") else "https://elsewhere.invalid"
+            return self.payload({"name": "Fixture", "supportedInterfaces": [
+                {"protocolBinding": "JSONRPC", "protocolVersion": "1.0", "url": url}]})
         if self.path == "/custom-models":
             if self.headers.get("x-api-key") == token and self.headers.get("anthropic-version"):
                 return self.payload({"models": [{"name": "models/manual"}]})
@@ -204,6 +209,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
+        if self.path == "/agent":
+            assert self.headers.get("A2A-Version") == "1.0"
+            assert self.headers.get("Authorization") == "Bearer " + token
+            rpc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            task = {"id": "fixture", "status": {"state": "TASK_STATE_CANCELED"}}
+            if rpc["method"] == "SendMessage":
+                assert rpc["params"] == {"configuration": {"returnImmediately": True},
+                                        "message": {"role": "ROLE_USER", "messageId": rpc["id"], "parts": [{"text": "test"}]}}
+                task = {"task": {"id": "fixture", "status": {"state": "TASK_STATE_WORKING",
+                                 "message": {"parts": [{"text": "started"}]}}}}
+            elif rpc["method"] == "GetTask":
+                task["status"]["state"] = "TASK_STATE_COMPLETED"
+                task["artifacts"] = [{"parts": [{"text": "done"}]}]
+            else:
+                assert rpc["method"] == "CancelTask"
+            return self.payload({"jsonrpc": "2.0", "id": rpc["id"], "result": task})
         if self.path == "/custom-balance":
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if data == {} and self.headers.get("Authorization") == "Bearer " + token:
@@ -287,10 +308,23 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     db = Path(temp, "bindings.sqlite3")
     missing = Path(temp, "missing.sqlite3")
     providers = Path(temp, "providers.sqlite3")
-    result = subprocess.run([sys.argv[1], "provider-ui", str(Path(temp, "provider-ui.sqlite3"))],
+    editor = Path(temp, "provider-ui.sqlite3")
+    result = subprocess.run([sys.argv[1], "provider-ui", str(editor)],
                             env=env, capture_output=True, timeout=30)
     assert token.encode() not in result.stdout + result.stderr
     assert result.returncode == 0, result.stderr[-500:]
+    with sqlite3.connect(editor) as conn:
+        saved = conn.execute(
+            "SELECT DISTINCT m.name, l.context_window, l.max_output_tokens, i.model_id IS NOT NULL "
+            "FROM ariamist_models m LEFT JOIN ariamist_model_limits l USING(model_id,version) "
+            "LEFT JOIN ariamist_image_models i USING(model_id,version) "
+            "WHERE m.name IN ('alpha','beta') AND m.version = "
+            "(SELECT MAX(version) FROM ariamist_models WHERE model_id=m.model_id) ORDER BY m.name").fetchall()
+        assert saved == [("alpha", 65536, 8192, 1), ("beta", 32768, 4096, 0)], saved
+        flags = conn.execute(
+            "SELECT DISTINCT m.name, s.value FROM ariamist_models m JOIN ariamist_settings s "
+            "ON s.key='disabled/' || m.model_id ORDER BY m.name").fetchall()
+        assert flags == [("alpha", "0"), ("beta", "1")], flags
     run("provider", providers)
     assert token.encode() not in providers.read_bytes()
     with sqlite3.connect(providers) as conn:

@@ -1,6 +1,7 @@
 param(
     [ValidateSet("auto", "debug", "release")]
-    [string]$Config = "auto",
+    [string]$Config = "debug",
+    [switch]$NoBuild,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$AppArgs
 )
@@ -9,52 +10,70 @@ $ErrorActionPreference = "Stop"
 
 if ($env:ARIAMIST_BIN) {
     if (-not (Test-Path -LiteralPath $env:ARIAMIST_BIN -PathType Leaf)) {
-        Write-Error "ARIAMIST_BIN does not exist: $env:ARIAMIST_BIN"
-        exit 1
+        throw "ARIAMIST_BIN does not exist: $env:ARIAMIST_BIN"
     }
-    Write-Host "Launching: $env:ARIAMIST_BIN"
     & $env:ARIAMIST_BIN @AppArgs
     exit $LASTEXITCODE
 }
 
-$repoRoot = $PSScriptRoot
-$configs = if ($Config -eq "auto") { @("release", "debug") } else { @($Config) }
-$candidates = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
-
-foreach ($cfg in $configs) {
-    $cap = $cfg.Substring(0, 1).ToUpperInvariant() + $cfg.Substring(1)
-    $patterns = @(
-        (Join-Path $repoRoot ".huxerui\build\home-*\windows\$cfg\ariamist.exe"),
-        (Join-Path $repoRoot ".huxerui\build\home-*\windows\$cfg\$cap\ariamist.exe"),
-        (Join-Path $repoRoot "build\$cfg\ariamist.exe"),
-        (Join-Path $repoRoot "build\$cap\ariamist.exe")
-    )
-    foreach ($pattern in $patterns) {
-        Get-Item -Path $pattern -ErrorAction SilentlyContinue |
-            Where-Object { -not $_.PSIsContainer } |
-            ForEach-Object { $candidates.Add($_) }
+function Find-AriamistBuild {
+    $configs = if ($Config -eq "auto") { "debug", "release" } else { $Config.ToLowerInvariant() }
+    $rootBuild = Join-Path $PSScriptRoot "build"
+    foreach ($cfg in $configs) {
+        $variant = $cfg.Substring(0, 1).ToUpperInvariant() + $cfg.Substring(1)
+        $dirs = @(
+            Get-Item -Path (Join-Path $PSScriptRoot ".huxerui/build/home-*/windows/$cfg") -ErrorAction SilentlyContinue
+            Get-Item -LiteralPath $rootBuild -ErrorAction SilentlyContinue
+            Get-Item -LiteralPath (Join-Path $rootBuild $cfg) -ErrorAction SilentlyContinue
+        )
+        foreach ($dir in $dirs) {
+            $cache = Join-Path $dir.FullName "CMakeCache.txt"
+            $paths = @()
+            if ($dir.FullName -ne $rootBuild -or
+                ((Test-Path -LiteralPath $cache) -and
+                 (Select-String -LiteralPath $cache -Pattern '^CMAKE_CONFIGURATION_TYPES:' -Quiet))) {
+                $paths += "$variant/ariamist.exe"
+            }
+            if ($dir.FullName -ne $rootBuild -or $Config -eq "auto" -or
+                ((Test-Path -LiteralPath $cache) -and
+                 (Select-String -LiteralPath $cache -Pattern "^CMAKE_BUILD_TYPE:[^=]+=$cfg$" -Quiet))) {
+                $paths += "ariamist.exe"
+            }
+            foreach ($path in $paths) {
+                $exe = Get-Item -LiteralPath (Join-Path $dir.FullName $path) -ErrorAction SilentlyContinue
+                if ($exe -and -not $exe.PSIsContainer) {
+                    [PSCustomObject]@{
+                        Executable = $exe.FullName
+                        BuildDir = $dir.FullName
+                        Variant = $variant
+                        LastWriteTimeUtc = $exe.LastWriteTimeUtc
+                    }
+                }
+            }
+        }
     }
 }
 
-if ($Config -eq "auto") {
-    Get-Item -Path (Join-Path $repoRoot "build\ariamist.exe") -ErrorAction SilentlyContinue |
-        Where-Object { -not $_.PSIsContainer } |
-        ForEach-Object { $candidates.Add($_) }
+$selected = Find-AriamistBuild | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+if (-not $NoBuild -and $Config -ne "auto") {
+    if (-not $selected) {
+        Push-Location -LiteralPath $PSScriptRoot
+        try {
+            & huxerui build windows --config $Config.ToLowerInvariant()
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } finally {
+            Pop-Location
+        }
+        $selected = Find-AriamistBuild | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    } elseif (Test-Path -LiteralPath (Join-Path $selected.BuildDir "CMakeCache.txt")) {
+        & cmake --build $selected.BuildDir --config $selected.Variant --target ariamist
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
 }
-
-$selected = $candidates |
-    Sort-Object -Property LastWriteTimeUtc -Descending |
-    Select-Object -First 1
-
 if (-not $selected) {
-    if ($Config -eq "auto") {
-        Write-Error "No built Ariamist binary found for Windows. Build it first with: huxerui build windows"
-    } else {
-        Write-Error "No built Ariamist $Config binary found for Windows. Build it first with: huxerui build windows --config $Config"
-    }
-    exit 1
+    throw "No $Config executable found. Run huxerui build windows or set ARIAMIST_BIN."
 }
 
-Write-Host "Launching: $($selected.FullName)"
-& $selected.FullName @AppArgs
+Write-Host "Launching: $($selected.Executable)"
+& $selected.Executable @AppArgs
 exit $LASTEXITCODE

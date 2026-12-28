@@ -47,7 +47,7 @@ const huxerui::Application application{
         .viewport_breakpoints = {.expanded_width = 1024.0F},
 #endif
         .show_debug_overlay = false,
-        .single_instance = true,
+        .single_instance = !ARIAMIST_DEBUG_BUILD,
         .application_hooks = {
 #if ARIAMIST_DESKTOP
             ariamist::InstallDiagnostics,

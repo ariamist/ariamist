@@ -57,7 +57,7 @@ Linux Debug 的 `ariamist.echo`、`retry`、`stream`、`cancel`、`failure`、`s
 
 - [x] 评估当前上游版本的 `cmake/HostSQLite.cmake` 和 `support/sqlite_session_store.cpp`，记录复用方式与依赖版本。通过 `RuntimeOptions::store` 注入 `SessionStore`，优先复用已有实现，避免依赖上游私有源码。
 - [x] 覆盖 `LoadAsync` 的一致性读取、`CommitAsync` 的全局和记录版本校验、写入与回执的原子提交、`FindCommitAsync` 的结果查询。
-- [x] 为宿主数据定义独立的模式版本和迁移流程。保存 Provider ID、模型 ID 与版本、凭据引用、默认模型、会话偏好和最近会话 ID。迁移前备份，失败时保留原库并允许重试。
+- [x] 为宿主数据定义独立的模式版本和迁移流程。保存 Provider ID、模型 ID 与版本、凭据引用、会话、项目和全局的模型偏好和最近会话 ID。迁移前备份，失败时保留原库并允许重试。
 - [x] 普通会话使用 `SessionRetention::Stored`，旁聊使用 `Ephemeral`。注册所需历史模型版本后启动运行时，优先打开上次活动会话，其次打开最近可见的未归档会话。仅在成功查询且无可用会话时自动新建。
 
 `ariamist.side-chat` 在回复中选中单词并追问，关闭后用原草稿发送，再新建并归档第二个会话。将上次活动 ID 指向已归档会话后重启，应用打开原会话，侧栏和数据库中都没有临时追问。每个已有模型在启动前注册独立的无工具助手，使用会话模型，忽略本次覆盖。新增模型可立即对话，划词操作需重启后启用。
@@ -92,24 +92,24 @@ Linux 本机的 `ariamist.pagination` 覆盖 55 条记录重排，`ariamist.swit
 已接入五种 AgentKit 工厂和 [SecureStorage](https://github.com/HuxerUI/Lib-SecureStorage)。Linux 验证分为三组。
 
 - [协议测试](../tests/protocols.py) 使用回环 HTTP 服务，验证 9 种协议与方言组合。每种覆盖两段流式响应、401、429、主动取消、流截断，共 45 个场景。检查请求路径、鉴权头、消息格式和错误映射。
-- [绑定测试](../tests/bindings.cpp) 验证会话偏好 → 全局默认的选择顺序、v1 排队期间发布 v2、强制退出后按版本恢复、缺少 v1 时拒绝队列项且不向 v2 重放。停用和删除检查覆盖活动任务与两版凭据。模拟密钥库锁定及输出 401，补录后只在用户主动重试时对原版本再发一次。
+- [绑定测试](../tests/bindings.cpp) 验证会话偏好 → 项目最近选择 → 全局最近选择的选择顺序、v1 排队期间发布 v2、强制退出后按版本恢复、缺少 v1 时拒绝队列项且不向 v2 重放。停用和删除检查覆盖活动任务与两版凭据。模拟密钥库锁定及输出 401，补录后只在用户主动重试时对原版本再发一次。
 - `ariamist.models` 验证设置页、密钥遮蔽、内存回退、重启后的原版本补录与偏好恢复。测试使用临时生成的密钥，并检查临时文件和输出。Linux 实机拒绝创建新钱包后验证了内存回退。另在独立 D-Bus 会话和临时 GNOME Keyring 中实测保存、退出应用、重启并发起认证请求。发布第二版后停用模型并确认删除，密钥库条目从两条降至零，日志与 SQLite 未发现测试密钥。
 
-- [x] 设置页支持增删改 Provider、模型、Base URL、默认项和连接测试。先接入 `MakeChatCompletionsModel` 与 `MakeMessagesModel`，再补 `MakeResponsesModel`、`MakeGeminiGenerateContentModel`、`MakeGeminiInteractionsModel`。按工厂声明的能力展示选项。
+- [x] 设置页支持增删改 Provider、模型、Base URL 和连接测试。先接入 `MakeChatCompletionsModel` 与 `MakeMessagesModel`，再补 `MakeResponsesModel`、`MakeGeminiGenerateContentModel`、`MakeGeminiInteractionsModel`。按工厂声明的能力展示选项。
 - [x] 为 Echo、环境变量配置和保存的模型分配独立稳定 ID。改变端点、协议或模型名时为原 ID 发布更高版本。保留恢复所需的旧配置；停用后禁止新选用，存在未完成引用时阻止物理删除并说明原因。
-- [x] 选择优先级为会话偏好 → 全局默认。宿主保存偏好，`AgentChatRunControls::next` 只影响下一次新建或入队的 Run。分别展示当前任务的实际绑定和下次使用的模型。
+- [x] 选择优先级为会话偏好 → 项目最近选择 → 全局最近选择。宿主保存偏好，`AgentChatRunControls::next` 只影响下一次新建或入队的 Run。分别展示当前任务的实际绑定和下次使用的模型。
 - [x] 桌面接入系统密钥库，评估 `Lib-SecureStorage`。密钥库不可用时仅在内存中使用凭据并提示用户。环境变量只用于当前进程。已选模型缺凭据或旧版本不可用时提示修复，禁止静默改用其他端点。
 
 **验收**
 
-1. 设置全局 A、会话 B、本次 C，连续发送两次，依次使用 C、B。另一新会话使用 A。重启后会话仍选 B。
+1. 在项目一选择 A，在项目二选择 B。重新打开项目一的旧会话后，项目一新会话仍使用 A，未分组新会话使用 B。重启后检查各自的思考强度。
 2. 用 B v1 启动并排队，再发布 B v2。已接受的请求仍绑定 v1，新选择可使用 v2。重启后能按原版本恢复可恢复任务；缺失 v1 时提示处理，v2 收到的重放请求为零。
 3. 每种工厂通过模拟端点验证请求格式、流式响应、取消和错误映射。Chat Completions 覆盖 OpenAI、DeepSeek、GLM、Gemini 兼容与通用兼容方言。分别记录模拟结果和真实服务实测范围。
 4. 用运行时生成的测试凭据检查配置、SQLite、日志与错误界面，均无明文凭据。锁定密钥库后重启，应用提示重新授权或输入，已保存的会话仍可查看。
 
 ### 1.4 体验完善与 MVP 验收
 
-`ariamist.locale` 通过设置页切换中文，重启后核对深色、语言与侧栏偏好，切换到 480 × 600 窗口，测试跟随系统语言和回车发送。Linux 隔离桌面用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 运行 [SmolLM2 135M Instruct](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)，从空配置经设置页接入 OpenAI Chat Completions。完成三轮对话，追问时模型能引用第一轮提供的颜色。第四轮停止时服务端记录取消，随后可继续发送。已切换两个会话、归档与恢复，重启后核对当前会话、历史和默认模型。模型与推理服务仅用于本机验收。
+`ariamist.locale` 通过设置页切换中文，重启后核对深色、语言与侧栏偏好，切换到 480 × 600 窗口，测试跟随系统语言和回车发送。Linux 隔离桌面用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 运行 [SmolLM2 135M Instruct](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)，从空配置经设置页接入 OpenAI Chat Completions。完成三轮对话，追问时模型能引用第一轮提供的颜色。第四轮停止时服务端记录取消，随后可继续发送。已切换两个会话、归档与恢复，重启后核对当前会话、历史和模型选择。模型与推理服务仅用于本机验收。
 
 鉴权失败后从界面更新临时密钥，点击重试。原版 AgentKit 将同一输入再次加入界面和请求上下文。[兼容补丁](../cmake/agentkit-retry.patch) 只对构建目录中尚未包含该改动的 AgentKit 副本生效。最后一次请求未产生输出且没有追加输入时，重试保留独立的 Run 和原始用户消息。Linux 实测 401 和重试各携带 2 条消息，下一轮为 4 条。`ariamist.retry-input` 连续两次失败再成功，重启后仍只显示一个用户问题。已产生部分输出时保留上游行为。
 
@@ -240,7 +240,7 @@ Linux 本地另以显式开启的 `live-probe` 完成一次外部 HTTPS Chat Com
 
 ### 3.0 Agent 预设与委派
 
-- [x] 保存带版本的 Agent 预设，包含显示名称、指令、默认模型、工具集、委派对象和预算。启动时校验引用，明确修改何时生效，保留历史任务所需版本。
+- [x] 保存带版本的 Agent 预设，包含显示名称、指令、指定模型、工具集、委派对象和预算。启动时校验引用，明确修改何时生效，保留历史任务所需版本。
 - [x] 使用 `delegates` 声明同会话子 Agent，限制深度、并发与预算。展示父子 Run、当前状态、待审批事项和结束原因。
 
 **验收**：创建“执行”和“审阅”两个角色。执行者可委派只读审阅，审阅者无法写入或调用未授权工具。取消父任务后子任务停止，超预算时不再派发新任务。待审批时重启，原父子 Run ID 和待审批项保持关联，不产生第二次委派。

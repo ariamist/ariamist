@@ -32,6 +32,10 @@ elif target in ("windows", "linux", "macos"):
         matches = list(artifact.glob(pattern))
         if len(matches) != 1:
             raise SystemExit(f"Expected one {target} package matching {pattern}, found {len(matches)}")
-        copy(matches[0])
+        # Also normalize artifacts produced before the Linux CPack filename change.
+        name = matches[0].name
+        if name.startswith("org.ariamist.app-"):
+            name = "ariamist-" + name.removeprefix("org.ariamist.app-")
+        copy(matches[0], name)
 else:
     raise SystemExit(f"No release packages for {target}")

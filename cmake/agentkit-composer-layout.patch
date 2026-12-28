@@ -1,0 +1,78 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -495,6 +495,12 @@
+   const auto tasks = UseTaskScope();
+   auto style = ChatFieldStyle(UseEnvironment<TextFieldStyle>(), ChatBodyStyle(theme, bubbles), theme.colors.on_surface_variant);
++  // TextField padding also moves the scrollbar. Reserve its gutter in the decorative
++  // trailing slot so wrapped lines and the caret stay clear of the thumb.
++  static const auto gutter = VectorAsset::Create({1.0F, 1.0F}, [](VectorBuilder&) {});
++  const auto bar = UseEnvironment<ScrollBarStyle>();
++  style.trailing_icon_size = bar.thickness;
++  style.icon_spacing = 2.0F * bar.margin;
+   return ProvideEnvironment(style, Row{
+-      TextField(draft).Placeholder(std::move(placeholder)).Label(huxerui_agentkit::strings::ui_message)
++      TextField(draft).TrailingIcon(gutter).Placeholder(std::move(placeholder)).Label(huxerui_agentkit::strings::ui_message)
+           .LineLimits(TextFieldLineLimits::MultiLine((dense && !bubbles) ? 1 : 2, 5)).Variant(TextFieldVariant::Standard)
+           .OnChanged([draft](const TextEditingValue& value) { draft = value; })
+@@ -510,7 +516,8 @@
+             return SubmitOnEnter(event, draft.Get(), submit);
+           })
+-          .OnSubmitted(submit).With(focus, Grow(), Enabled(enabled)).Key(key),
++          .OnSubmitted(submit).With(focus, Grow(), ScrollBar{bar}, Enabled(enabled)).Key(key),
+   }.With(Frame{.min_height = (dense && !bubbles) ? 38.0F : bubbles ? 46.0F : 59.0F},
+-         Padding(EdgeInsets{.top = 4.0F, .right = 4.0F, .left = 4.0F})).Key("message-input"));
++         // Extend only the editor through the panel inset. The toolbar keeps its own gutter.
++         Padding(EdgeInsets{.top = 4.0F, .right = bubbles ? -11.0F : -8.0F, .left = 4.0F})).Key("message-input"));
+ }
+ 
+@@ -580,8 +587,21 @@
+     context.DrawArc(center, 6.5F, 0, circle, track, stroke);
+     if (ratio > 0) context.DrawArc(center, 6.5F, -circle / 4, static_cast<float>(ratio) * circle, ink, stroke);
+-  }).With(Frame{.width = 28.0F, .height = 32.0F}, Focusable(true), Tooltip(details),
++  }).With(Frame{.width = 32.0F, .height = 32.0F}, Focusable(true), Tooltip(details),
+       Semantics{.role = SemanticRole::ProgressIndicator, .label = label, .value = details,
+           .range = SemanticRange{.maximum = 100, .current = static_cast<double>(percent)}})
+       .Key("composer-context");
++}
++
++View ComposerAction(StringVariant label, const char* key, std::function<void()> action, bool enabled,
++                    ImageResource glyph, Color background, const ColorScheme& colors, IconButtonStyle style) {
++  style.icon_size = 16.0F;
++  style.minimum_interactive_size = 32.0F;
++  style.state_layer_size = 32.0F;
++  style.normal.corner_radii = CornerRadii{16.0F};
++  style.normal.foreground = colors.on_primary;
++  style.disabled.foreground = colors.on_surface_variant;
++  return ProvideEnvironment(style, IconButton(glyph, label).OnClick(std::move(action))
++      .With(Enabled(enabled), Background(enabled ? background : colors.surface_container_high),
++          CornerRadius(16.0F), Tooltip(label)).Key(key));
+ }
+ 
+@@ -3477,16 +3497,6 @@
+     };
+     if (stop_only) {
+-      auto stop_style = UseEnvironment<IconButtonStyle>();
+-      stop_style.icon_size = 16.0F;
+-      stop_style.minimum_interactive_size = 38.0F;
+-      stop_style.state_layer_size = 38.0F;
+-      stop_style.normal.corner_radii = CornerRadii{19.0F};
+-      stop_style.normal.foreground = theme.colors.on_primary;
+-      stop_style.disabled.foreground = theme.colors.on_surface_variant;
+-      actions.push_back(ProvideEnvironment(stop_style, IconButton(huxerui_agentkit::images::stop, label)
+-          .OnClick(std::move(stop))
+-          .With(Enabled(!stopping),
+-              Background(!stopping ? theme.colors.error : theme.colors.surface_container_high),
+-              CornerRadius(19.0F), Tooltip(label)).Key("agent-chat-stop")));
++      actions.push_back(ComposerAction(label, "agent-chat-stop", std::move(stop), !stopping,
++          huxerui_agentkit::images::stop, theme.colors.error, theme.colors, UseEnvironment<IconButtonStyle>()));
+     } else {
+       actions.push_back(ProvideEnvironment(compact_action, IconButton(huxerui_agentkit::images::stop, label)
+@@ -3525,6 +3535,6 @@
+     actions.push_back(std::move(stop_view));
+   } else if (!stop_only && !bubbles && !actions.empty()) {
+-    actions.back() = detail::ChatSendAction(send_label, send_key, send, send_available(),
+-        theme.colors, UseEnvironment<IconButtonStyle>());
++    actions.back() = ComposerAction(send_label, send_key, send, send_available(),
++        huxerui_agentkit::images::send, theme.colors.primary, theme.colors, UseEnvironment<IconButtonStyle>());
+   }
+   std::vector<View> settings;

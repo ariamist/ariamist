@@ -1,0 +1,39 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -32,4 +32,6 @@
+   /// Agent definition to use for follow-up questions about selected content.
+   AgentId assistant;
++  /// Snapshotted once for both the first question and later side-chat turns.
++  UserRunOptions side_start{};
+   /// Configures imports only after an ephemeral session exists. Its draft is separate from the origin.
+   std::function<void(AgentChatComposerOptions&, SessionId, AgentId)> configure_side;
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -29,4 +29,5 @@
+   std::vector<SourceSlice> sources;
+   AgentId assistant;
++  State<UserRunOptions> next{UserRunOptions{}};
+   SessionId opened_session;
+   State<AgentChatDraftSources> attachments{AgentChatDraftSources{}};
+@@ -1850,5 +1851,6 @@
+       CreateSessionRequest request{
+           .options = {.agent = agent, .retention = SessionRetention::Ephemeral},
+-          .initial = SendInput{.text = text}, .side_chat = SideChatSeed{side->session, side->sources}};
++          .initial = SendInput{.text = text}, .side_chat = SideChatSeed{side->session, side->sources},
++          .user_start = side->next.Get()};
+       auto result = co_await runtime->Sessions().CreateAsync(NewCommandId(), std::move(request));
+       if (!result.Succeeded()) { pending = false; error = result.Error().message; co_return; }
+@@ -1903,4 +1905,5 @@
+     options.composer.draft = question;
+     options.composer.sources = side->attachments;
++    options.composer.run_controls = AgentChatRunControls{.next = side->next};
+     const auto service = OptionalChatService<AgentChatSelection>();
+     if (service && service->configure_side && service->assistant == side->assistant)
+@@ -1964,5 +1967,6 @@
+   });
+   if (found == entries.end()) {
+-    entries.push_back(std::make_shared<detail::SideChatDraft>(detail::SideChatDraft{source, std::move(selected.slices), service->assistant}));
++    entries.push_back(std::make_shared<detail::SideChatDraft>(detail::SideChatDraft{source, std::move(selected.slices),
++        service->assistant, State<UserRunOptions>{service->side_start}}));
+     found = std::prev(entries.end());
+   }

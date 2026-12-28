@@ -10,7 +10,6 @@
 
 #include <huxerui/agentkit.h>
 #include <huxerui/huxerui.h>
-#include <ink/ink.h>
 
 #if ARIAMIST_USE_MODULES
 import ariamist.agent;
@@ -212,6 +211,11 @@ View AgentWorkspace() {
     const auto id = state->active->value;
     auto& draft = workspace->drafts[id];
     kit::AgentChatOptions options{.composer = {.draft = draft.text, .sources = draft.sources, .skills = draft.skills}};
+    options.empty_history = [color = theme.colors.on_surface] {
+      return Text(app::strings::chat_greeting).Align(TextAlign::Center)
+          .Style({Font::System(22.0F).WithWeight(FontWeight::SemiBold), color})
+          .With(Padding(EdgeInsets::Symmetric(20.0F, 0.0F))).Key("main-chat-greeting");
+    };
     options.composer.focus = composer_focus;
     options.renderers.block = ariamist::ChatContentBlock;
     if (state->Collaborative()) options.renderers.form = ariamist::ReviewReply;
@@ -328,8 +332,9 @@ View AgentWorkspace() {
 
   const bool show_settings = phase == Phase::Ready && workspace->show_settings.Get();
   const auto pane = workspace->compact_pane.Get();
+  const auto tools = workspace->Pane(*state);
   const bool show_right = phase == Phase::Ready && !show_settings &&
-      (compact ? pane == CompactPane::Tools : workspace->show_right_sidebar.Get());
+      (compact ? pane == CompactPane::Tools : tools->shown.Get());
   const bool show_sidebar = phase == Phase::Ready &&
       (compact ? pane == CompactPane::Sessions : state->Preference("sidebar") != "hidden");
   std::vector<View> banners;
@@ -405,26 +410,22 @@ View AgentWorkspace() {
     // Keep the outer card unclipped so PlatformViews (WebView/Terminal)
     // inside the right sidebar stay out of rounded path clips.
     const float left_width = std::clamp(workspace->left_sidebar_width.Get(), 180.0F, 440.0F);
-    const float right_width = std::clamp(workspace->right_sidebar_width.Get(), 220.0F, 580.0F);
+    const float right_width = std::clamp(tools->width.Get(), 220.0F, 580.0F);
     View right_pane;
     if (right_shown) {
       // Chat already insets its composer. Other tabs need the bottom inset for native views.
-      const auto active = workspace->active_right_tab.Get();
-      const bool side_chat = std::ranges::any_of(workspace->right_tabs.Get(), [active](const auto& tab) {
+      const auto active = tools->active.Get();
+      const bool side_chat = std::ranges::any_of(tools->tabs.Get(), [active](const auto& tab) {
         return tab.id == active && tab.kind == ariamist::RightTabKind::SideChat;
       });
       right_pane = Column {
-        AnimatedPane(ariamist::RightSidebarHeader(), 18.0F, true),
+        ariamist::RightSidebarHeader(),
         Divider().Key("right-header-divider"),
-        AnimatedPane(
-            Column { ariamist::RightSidebarBody().With(ClipChildren(), Grow(1.0F)) }.With(
-                Grow(1.0F),
-                Padding(EdgeInsets{.right = right_inset, .bottom = side_chat ? 0.0F : right_inset}),
-                CrossAlign(CrossAxisAlignment::Stretch)
-            ),
-            18.0F,
-            false
-        ).With(Grow(1.0F)),
+        Column { ariamist::RightSidebarBody().With(ClipChildren(), Grow(1.0F)) }.With(
+            Grow(1.0F),
+            Padding(EdgeInsets{.right = right_inset, .bottom = side_chat ? 0.0F : right_inset}),
+            CrossAlign(CrossAxisAlignment::Stretch)
+        ).Key("tools/" + tools->session),
       }.With(
           CrossAlign(CrossAxisAlignment::Stretch),
           Background(theme.colors.surface),
@@ -437,10 +438,10 @@ View AgentWorkspace() {
               std::move(right_pane).With(Frame{.width = right_width, .min_width = 220.0F, .max_width = 580.0F})
                   .Key("split-right"),
           }.Orientation(Axis::Horizontal).ShowSeparators(true)
-              .OnChanged([workspace](const std::vector<SplitChange>& changes) {
+              .OnChanged([tools](const std::vector<SplitChange>& changes) {
                 for (const auto& change : changes) {
                   if (change.index == 1 && change.frame.width) {
-                    workspace->right_sidebar_width = std::clamp(*change.frame.width, 220.0F, 580.0F);
+                    tools->width = std::clamp(*change.frame.width, 220.0F, 580.0F);
                   }
                 }
               }).With(Grow(1.0F)))
@@ -492,26 +493,13 @@ View AgentWorkspace() {
 View ThemedWorkspace() {
   const auto system = UseSystemThemeBrightness();
   const auto state = UseService<ariamist::AgentAppState>();
-  const auto workspace = UseService<ariamist::Workspace>();
   const auto appearance = state->Preference("appearance");
   const auto language = state->Preference("language");
-  const bool default_right = state->Preference("right_sidebar") == "visible";
-  Lifecycle([workspace, default_right] {
-    workspace->show_right_sidebar = default_right;
-  }, default_right);
+  ariamist::BindPanes();
   const auto system_locale = UseEnvironment<Locale>();
   const auto locale = language == "zh" || language == "en" ? Locale::FromLanguageTag(language) : system_locale;
   const bool dark = appearance == "dark" || (appearance != "light" && system == ThemeBrightness::Dark);
-  const bool use_ink = state->Preference("theme") != "modern";
-  const auto theme = ariamist::AriamistTheme(dark, use_ink);
-  if (use_ink) {
-    auto definition = ink::InkThemeDefinition(theme);
-    definition.Set(DividerStyle{theme.colors.outline, 1.0F});
-    return Theme {
-      std::move(definition),
-      ProvideEnvironment(locale, Scope([] { return AgentWorkspace(); })),
-    };
-  }
+  const auto theme = ariamist::AriamistTheme(dark);
   return HuxerTheme {
     theme,
     ProvideEnvironment(locale, Scope([] { return ariamist::ApplyWorkbenchStyles(Scope([] { return AgentWorkspace(); })); })),

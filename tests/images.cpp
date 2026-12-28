@@ -35,9 +35,7 @@ Task<void> TestImages(std::string base, std::string token) {
     Require(!host->CanUseImages(), "Echo accepted image input");
     host->SaveModel({{}, {"openai", "vision-test", "chat-completions", base}, "", true}, token);
     co_await Ready(host);
-    host->SelectModel(host->Models().back().ref.id, false);
-    co_await Ready(host);
-    host->SelectModel(host->Models().back().ref.id, true);
+    host->SelectModel(host->Models().back().ref.id);
     co_await Ready(host);
     Require(host->CanUseImages(), "No image input for opted-in model");
     State<kit::AgentChatDraftSources> draft{kit::AgentChatDraftSources{}};
@@ -57,7 +55,7 @@ Task<void> TestImages(std::string base, std::string token) {
     auto limit = co_await importer.import_image(image);
     Require(!limit.Succeeded() && limit.Error().code == kit::ErrorCode::BudgetExceeded, "Image limit ignored");
     draft.Update([](auto& value) { value.attachments.resize(1); });
-    host->SelectModel({"ariamist.echo"}, true);
+    host->SelectModel({"ariamist.echo"});
     co_await Ready(host);
     Require(!host->CanUseImages() && draft->attachments.front() == entry, "Model switch discarded draft");
     auto refused = co_await importer.import_image(image);
@@ -87,7 +85,7 @@ Task<void> TestImages(std::string base, std::string token) {
     preview.actor.session = host->active.Get();
     auto leaked = co_await callbacks.open(preview);
     Require(!leaked.Succeeded(), "Side chat image opened in parent chat");
-    host->SelectModel({host->Preference("default_model")}, true);
+    host->SelectModel(host->Models().back().ref.id);
     co_await Ready(host);
     auto removed = entry->id;
     draft = kit::AgentChatDraftSources{};

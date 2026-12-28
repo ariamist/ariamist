@@ -4,6 +4,7 @@
 #include <huxerui/huxerui.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -72,7 +73,7 @@ struct CommandError {
   huxerui::StringVariant message = huxerui::StringVariant("");
 };
 
-enum class RightTabKind { SideChat, Context, Terminal, Browser, Files, Changes };
+enum class RightTabKind { SideChat, Context, Terminal, Browser, Files, Changes, Cloud };
 
 struct RightTab {
   std::uint64_t id = 0;
@@ -83,7 +84,26 @@ struct RightTab {
   bool operator==(const RightTab&) const = default;
 };
 
+struct ToolPane {
+  std::string session;
+  huxerui::State<bool> shown{false};
+  huxerui::State<float> width{320.0F};
+  huxerui::State<std::vector<RightTab>> tabs{std::vector<RightTab>{
+      {1, RightTabKind::SideChat}, {2, RightTabKind::Context}}};
+  huxerui::State<std::uint64_t> active{1};
+  std::string saved_layout;
+};
+
 enum class SidebarSort { Tree, Recent, Title };
+enum SettingsSection {
+  kGeneral = 0, kModels = 1, kInstructions = 2, kMcp = 3, kAbout = 4, kPlugins = 5, kTerminal = 6, kShortcuts = 7, kSchedules = 8, kUsage = 9
+};
+
+huxerui::View ShortcutSettings();
+std::string EffortShortcut(const std::string& saved);
+bool CycleEffort(class AgentAppState& state);
+std::vector<huxerui::MenuEntry> WorkspaceCommands(huxerui::DialogHandle dialogs, bool compact);
+
 enum class CompactPane { Chat, Sessions, Tools };
 
 inline bool UseCompactWorkspace() {
@@ -103,22 +123,31 @@ struct NavEntry {
   bool operator==(const NavEntry&) const = default;
 };
 
+struct CloudTab;
 struct Workspace {
+  std::map<std::pair<std::string, std::uint64_t>, std::shared_ptr<CloudTab>> cloud_tabs;
+  // The mounted provider editor can defer navigation until its draft is persisted.
+  using ProviderExit = std::function<void(std::function<void()>)>;
+  std::weak_ptr<ProviderExit> provider_exit;
+  void LeaveProvider(std::function<void()> next = {}) {
+    if (auto leave = provider_exit.lock()) (*leave)(std::move(next));
+    else if (next) next();
+  }
+
   huxerui::State<CompactPane> compact_pane{CompactPane::Chat};
   huxerui::State<bool> show_settings{false};
-  huxerui::State<bool> show_right_sidebar{false};
+  std::map<std::string, std::shared_ptr<ToolPane>> tool_panes;
+  std::shared_ptr<ToolPane> Pane(const AgentAppState& state);
   huxerui::State<int> settings_section{0};
+  huxerui::State<std::string> selected_provider{std::string{}};
   huxerui::State<bool> projects_section_collapsed{false};
   huxerui::State<bool> sidebar_archive{false};
   huxerui::State<SidebarSort> sidebar_sort{SidebarSort::Tree};
+  bool left_restored = false;
   huxerui::State<float> left_sidebar_width{248.0F};
-  huxerui::State<float> right_sidebar_width{320.0F};
   huxerui::State<std::vector<NavEntry>> nav_history{std::vector<NavEntry>{}};
   huxerui::State<std::size_t> nav_index{0};
   bool nav_stepping = false;
-  huxerui::State<std::vector<RightTab>> right_tabs{std::vector<RightTab>{
-      {1, RightTabKind::SideChat}, {2, RightTabKind::Context}}};
-  huxerui::State<std::uint64_t> active_right_tab{1};
   std::uint64_t next_right_tab_id = 3;
   std::map<std::string, Draft> drafts;
   std::shared_ptr<Plugins> plugins;
@@ -137,9 +166,10 @@ inline auto InstallSelection(huxerui::ApplicationContext& context) {
   namespace kit = huxerui::agentkit;
   auto selection = std::make_shared<kit::AgentChatSelection>();
   context.Provide(selection);
-  return [selection](std::shared_ptr<kit::AgentRuntime> runtime, kit::AgentId assistant) {
+  return [selection](std::shared_ptr<kit::AgentRuntime> runtime, kit::AgentId assistant, kit::UserRunOptions start) {
     selection->runtime = std::move(runtime);
     selection->assistant = std::move(assistant);
+    selection->side_start = std::move(start);
     selection->configure_side = ConfigureSideImages;
   };
 }
@@ -228,9 +258,12 @@ std::optional<huxerui::View> ReviewReply(const huxerui::agentkit::InteractionSna
                                          std::shared_ptr<huxerui::agentkit::Conversation> chat);
 huxerui::View PresetsDialog(huxerui::DialogContext dialog);
 huxerui::View McpDialog(huxerui::DialogContext dialog);
+huxerui::View ScheduleSettings();
+huxerui::View UsageSettings();
+huxerui::View CloudPanel(std::uint64_t tab);
+void BindPanes();
 huxerui::View SettingsNav();
 huxerui::View SettingsPage();
-huxerui::View SettingsDialog(huxerui::DialogContext dialog);
 huxerui::View CredentialPrompt(bool rejected = false);
 huxerui::StringResource HostError(const huxerui::agentkit::AgentError& error);
 std::optional<huxerui::View> RunFeedback();

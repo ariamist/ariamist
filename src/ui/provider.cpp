@@ -37,41 +37,40 @@ View ProviderSecret(ProviderText token, std::string credential, std::string base
   auto visible = UseState(false);
   auto stored = UseState(TextEditingValue{});
   auto failed = UseState(false);
-  auto loading = UseState(false);
-  const bool show_saved = visible.Get() && token->text.empty() && !credential.empty();
-  const auto toggle = [=] {
-    if (visible.Get()) {
-      visible = false;
-      stored = TextEditingValue{};
-    } else if (credential.empty() || !token->text.empty()) {
-      visible = true;
-    } else if (!loading.Get()) {
-      loading = true;
-      tasks.Launch([=]() -> Task<void> {
-        auto result = co_await host->ProviderKeyAsync(credential, base);
-        loading = false;
-        failed = !result.Succeeded();
-        if (result.Succeeded() && token->text.empty()) {
-          stored = TextEditingValue::FromText(std::move(result).Value());
-          visible = true;
-        }
-      });
-    }
-  };
+  auto editing = UseState(false);
+  auto loaded = UseState(std::string{});
+  Lifecycle([=] {
+    editing = false;
+    failed = false;
+    visible = false;
+    stored = TextEditingValue{};
+    loaded = credential;
+    if (credential.empty()) return std::function<void()>{[] {}};
+    auto worker = tasks.Launch([=]() -> Task<void> {
+      auto result = co_await host->ProviderKeyAsync(credential, base);
+      if (loaded.Get() != credential || editing.Get()) co_return;
+      if (result.Succeeded()) stored = TextEditingValue::FromText(std::move(result).Value());
+      else failed = true;
+    });
+    return std::function<void()>{[worker] { worker.Cancel(); }};
+  }, credential, base);
+  const bool show_saved = !editing.Get() && token->text.empty() && loaded.Get() == credential &&
+                          !credential.empty();
   auto field = TextField(show_saved ? stored : token).Variant(TextFieldVariant::Outlined)
       .Label(app::strings::api_key).Secure(!visible.Get())
       .TrailingIcon(visible.Get() ? app::images::ic_eye_off : app::images::ic_eye,
                     visible.Get() ? app::strings::provider_hide : app::strings::provider_show)
-      .OnTrailingIconClick(toggle)
+      .OnTrailingIconClick([visible] { visible = !visible.Get(); })
       .OnChanged([=](const TextEditingValue& value) {
         failed = false;
         if (show_saved && value.text == stored->text) stored = value;
         else {
-          stored = TextEditingValue{};
+          editing = true;
           token = value;
         }
       });
-  if (!credential.empty()) field = std::move(field).Placeholder(app::strings::provider_key_saved);
+  if (show_saved && stored->text.empty() && !failed.Get())
+    field = std::move(field).Placeholder(StringVariant("••••••••"));
   if (submit) field = std::move(field).OnSubmitted([tasks, submit] { tasks.Post(submit); });
   return Column {
     std::move(field).Key(std::move(key)),
@@ -204,23 +203,6 @@ View ProviderLookup(ProviderQuery query, std::string credential, ProviderText to
     }.With(Spacing(6.0F)),
     LookupMessage(status.Get(), amount.Get()),
   }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
-}
-
-[[huxerui::composable]]
-View BalanceButton(ProviderQuery query, std::string credential) {
-  auto state = UseService<AgentAppState>();
-  auto tasks = UseTaskScope();
-  auto status = UseState(Lookup::Idle);
-  auto amount = UseState(ProviderResponse{});
-  return Column {
-    SecondaryButton(app::strings::provider_balance, [=] {
-      tasks.Launch([=]() -> Task<void> {
-        auto response = co_await Request(state, query, credential, {}, status);
-        amount = std::move(response);
-      });
-    }, status.Get() != Lookup::Loading, "provider-balance"),
-    LookupMessage(status.Get(), amount.Get()),
-  }.With(Spacing(4.0F));
 }
 
 } // namespace ariamist

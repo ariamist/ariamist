@@ -88,8 +88,11 @@ db::Result<std::vector<ModelVersion>> Register(db::Transaction& txn, const Model
     if (!effort) return effort.Error();
     models->push_back(std::move(next));
   }
-  auto initial = txn.Execute("INSERT OR IGNORE INTO ariamist_settings VALUES('default_model',?)", id);
-  if (!initial) return initial.Error();
+  // Keep the previous user choice once, without seeding new profiles with Echo.
+  auto migrated = txn.Execute("UPDATE OR IGNORE ariamist_settings SET key='model/last' WHERE key='default_model'");
+  if (!migrated) return migrated.Error();
+  auto obsolete = txn.Execute("DELETE FROM ariamist_settings WHERE key='default_model'");
+  if (!obsolete) return obsolete.Error();
   return models;
 }
 
@@ -129,6 +132,10 @@ kit::Async<void> SaveReceipt(db::Database database, FileReceipt record) {
 
 kit::Async<void> EraseReceipts(db::Database database, kit::SessionId session) {
   auto removed = co_await database.TransactionAsync([&session](db::Transaction& txn) -> db::Result<void> {
+    auto selection = txn.Execute("DELETE FROM ariamist_preferences WHERE session_id=?", session.value);
+    if (!selection) return selection.Error();
+    auto levels = txn.Execute("DELETE FROM ariamist_settings WHERE instr(key,?)=1", "model/session/" + session.value + "/");
+    if (!levels) return levels.Error();
     auto receipts = txn.Execute("DELETE FROM ariamist_file_receipts WHERE session=?", session.value);
     if (!receipts) return receipts.Error();
     auto images = txn.Execute("DELETE FROM ariamist_images WHERE session=?", session.value);
@@ -200,7 +207,7 @@ kit::Async<Attachment> LoadImage(db::Database database, std::string id) {
 }
 
 kit::Async<void> Publish(db::Database database, std::vector<ModelVersion> batch, std::string options,
-                         std::set<std::string> removed) {
+                         std::set<std::string> removed, Profile::Choice choice) {
   auto saved = co_await database.TransactionAsync([&](db::Transaction& txn) -> db::Result<void> {
     for (const auto& id : removed) {
       auto limits = txn.Execute("DELETE FROM ariamist_model_limits WHERE model_id=?", id);
@@ -215,10 +222,12 @@ kit::Async<void> Publish(db::Database database, std::vector<ModelVersion> batch,
       if (!providers) return providers.Error();
       auto rows = txn.Execute("DELETE FROM ariamist_models WHERE model_id=?", id);
       if (!rows) return rows.Error();
-      auto prefs = txn.Execute("DELETE FROM ariamist_preferences WHERE model_id=?", id);
-      if (!prefs) return prefs.Error();
-      auto disabled = txn.Execute("DELETE FROM ariamist_settings WHERE key=?", "disabled/" + id);
-      if (!disabled) return disabled.Error();
+      // Keep historical session IDs so a removed provider requires explicit reselection.
+      auto choices = txn.Execute(
+          "DELETE FROM ariamist_settings WHERE key=? OR instr(key,?)=1 OR "
+          "(key LIKE 'model/%' AND (value=? OR instr(key,?)>0))",
+          "disabled/" + id, "model/variant/" + id + "/", id, "/effort/" + id + "/");
+      if (!choices) return choices.Error();
     }
     for (const auto& model : batch) {
       auto revision = static_cast<std::int64_t>(model.ref.version);
@@ -239,6 +248,14 @@ kit::Async<void> Publish(db::Database database, std::vector<ModelVersion> batch,
       auto effort = txn.Execute("INSERT INTO ariamist_model_reasoning(model_id,version,effort) VALUES(?,?,?)",
                                 model.ref.id.value, revision, model.reasoning_effort);
       if (!effort) return effort.Error();
+    }
+    if (!choice.session.empty()) {
+      auto selected = txn.Execute("INSERT OR REPLACE INTO ariamist_preferences VALUES(?,?)", choice.session, choice.model);
+      if (!selected) return selected.Error();
+    }
+    for (const auto& [key, value] : choice.settings) {
+      auto entry = txn.Execute("INSERT OR REPLACE INTO ariamist_settings VALUES(?,?)", key, value);
+      if (!entry) return entry.Error();
     }
     if (!options.empty() && !batch.empty()) {
       auto stored = txn.Execute("INSERT INTO ariamist_settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -344,9 +361,9 @@ kit::Async<std::shared_ptr<Profile>> Initialize(const db::Database& database, co
   profile->insert = [database](std::string key, std::string value) {
     return Insert(database, std::move(key), std::move(value));
   };
-  profile->publish_models = [database](std::vector<ModelVersion> batch, std::string options,
-                         std::set<std::string> removed) {
-    return Publish(database, std::move(batch), std::move(options), std::move(removed));
+  profile->commit_models = [database](std::vector<ModelVersion> batch, std::string options,
+                         std::set<std::string> removed, Profile::Choice choice) {
+    return Publish(database, std::move(batch), std::move(options), std::move(removed), std::move(choice));
   };
   profile->close = [database] { return Close(database); };
   co_return OpenResult::Success(std::move(profile));

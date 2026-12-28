@@ -90,25 +90,37 @@ function(ariamist_adapt_agentkit)
     if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15)
         ariamist_patch(AgentKit "${root}" agentkit-gcc14-headers.patch)
     endif ()
+    # The empty state extends the timeline's history builder. Check the final form first.
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/agentkit-empty-history.patch"
+            WORKING_DIRECTORY "${root}" RESULT_VARIABLE needs_empty_history ERROR_QUIET)
     # The timeline patch edits the final history builder and retry hint from these three patches.
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check
             "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/agentkit-timeline.patch"
             WORKING_DIRECTORY "${root}" RESULT_VARIABLE needs_timeline ERROR_QUIET)
     foreach (name IN ITEMS agentkit-huxer-design.patch agentkit-retry.patch agentkit-optional-catalog.patch
-                           agentkit-side-attachments.patch agentkit-custom-effort.patch
+                           agentkit-side-model.patch agentkit-custom-effort.patch
                            agentkit-composer-hooks.patch agentkit-context-compaction.patch
-                           agentkit-send-stop-icon.patch agentkit-message-alignment.patch
+                           agentkit-composer-layout.patch agentkit-message-alignment.patch
                            agentkit-message-actions.patch agentkit-queue-steer.patch
                            agentkit-edge-scrollbar.patch agentkit-earlier-history.patch
                            agentkit-host-delegation.patch agentkit-host-input.patch
                            agentkit-tool-failure.patch agentkit-composer-radius.patch
-                           agentkit-composer-line-height.patch agentkit-no-regenerate.patch agentkit-context-meter.patch agentkit-chat-media.patch
-                           agentkit-output-tokens.patch agentkit-queue-reorder.patch agentkit-timeline.patch)
+                           agentkit-composer-line-height.patch
+                           agentkit-no-regenerate.patch agentkit-context-meter.patch agentkit-chat-media.patch
+                           agentkit-output-tokens.patch agentkit-queue-reorder.patch agentkit-timeline.patch
+                           agentkit-empty-history.patch)
         # These follow-up patches change lines produced by the base patch. Check the final state first.
-        if (NOT needs_timeline AND name MATCHES "^agentkit-(message-actions|tool-failure|no-regenerate)[.]patch$")
+        if (NOT needs_empty_history AND name MATCHES "^agentkit-(message-actions|tool-failure|no-regenerate|timeline)[.]patch$")
+            file(APPEND "${ARIAMIST_REPORT}" "AgentKit patch ${name} (included in empty history)\n")
+        elseif (NOT needs_timeline AND name MATCHES "^agentkit-(message-actions|tool-failure|no-regenerate)[.]patch$")
             file(APPEND "${ARIAMIST_REPORT}" "AgentKit patch ${name} (included in timeline)\n")
+        elseif (name STREQUAL "agentkit-side-model.patch")
+            ariamist_patch(AgentKit "${root}" "${name}" agentkit-side-attachments.patch)
         elseif (name STREQUAL "agentkit-custom-effort.patch")
             ariamist_patch(AgentKit "${root}" "${name}" agentkit-reasoning-effort.patch)
+        elseif (name STREQUAL "agentkit-composer-layout.patch")
+            ariamist_patch(AgentKit "${root}" "${name}" agentkit-send-stop-icon.patch)
         elseif (name STREQUAL "agentkit-composer-radius.patch")
             ariamist_patch(AgentKit "${root}" "${name}" agentkit-composer-surface.patch)
         else ()
