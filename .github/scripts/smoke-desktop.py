@@ -8,8 +8,10 @@ import subprocess
 import sys
 import time
 
+from smoke_profile import ECHO, committed_session
 
-def wait_for_session(process, database):
+
+def wait_for_session(process, database, *, require_echo):
     limit = time.monotonic() + 30
     while time.monotonic() < limit:
         if process.poll() is not None:
@@ -17,13 +19,23 @@ def wait_for_session(process, database):
         if database.is_file():
             try:
                 with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-                    settings = dict(db.execute("SELECT key,value FROM ariamist_settings"))
-                    if settings.get("last_session") and settings.get("default_model") == "ariamist.echo":
-                        return settings["last_session"]
+                    session = committed_session(db, require_echo=require_echo)
+                    if session:
+                        return session
             except sqlite3.OperationalError:
                 pass  # Creation of the database precedes the schema transaction.
         time.sleep(0.2)
-    raise TimeoutError("No committed Echo session")
+    raise TimeoutError("Echo choice was not restored" if require_echo else "No committed last_session")
+
+
+def configure_echo(database, session):
+    # Only the disposable profile, with the first process stopped. Clear the
+    # session choice so restart must actually read model/last and persist it.
+    with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as db, db:
+        if not db.execute("SELECT 1 FROM ariamist_models WHERE model_id=?", (ECHO,)).fetchone():
+            raise RuntimeError("Missing local Echo model in test profile")
+        db.execute("INSERT OR REPLACE INTO ariamist_settings(key,value) VALUES('model/last',?)", (ECHO,))
+        db.execute("DELETE FROM ariamist_preferences WHERE session_id=?", (session,))
 
 
 def check_windows_snap_target(pid):
@@ -74,12 +86,13 @@ def check_windows_snap_target(pid):
         user32.SetThreadDpiAwarenessContext(ct.c_void_p(previous))
 
 
-def launch(executable, environment, database, repair=None):
+def launch(executable, environment, database, repair=None, *, require_echo=False):
     with subprocess.Popen([executable], env=environment) as app:
         try:
-            session = wait_for_session(app, database)
+            session = wait_for_session(app, database, require_echo=require_echo)
             time.sleep(2)
-            assert session == wait_for_session(app, database)
+            if session != wait_for_session(app, database, require_echo=require_echo):
+                raise RuntimeError("Session changed during startup")
             if sys.platform == "win32":
                 check_windows_snap_target(app.pid)
             if repair:
@@ -155,6 +168,7 @@ with TemporaryDirectory() as tmp:
         if profile.exists():
             raise RuntimeError("Expected a fresh test profile")
         created = launch(executable, env, profile, repair)
-        if created != launch(executable, env, profile):
+        configure_echo(profile, created)
+        if created != launch(executable, env, profile, require_echo=True):
             raise RuntimeError("Session changed on restart")
-        print("Packaged app startup, initial Echo session and restart passed")
+        print("Packaged app startup, explicit Echo selection and session restart passed")

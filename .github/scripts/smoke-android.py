@@ -12,6 +12,8 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+from smoke_profile import committed_session
+
 sdk = Path(os.environ["ANDROID_HOME"])
 tools = sdk / "cmdline-tools/latest/bin"
 package = "org.ariamist.app"
@@ -58,7 +60,7 @@ def wait_for(probe, timeout=30):
     raise TimeoutError(f"Emulator did not reach {probe.__name__}")
 
 
-def snapshot():
+def snapshot(*, require_echo=False):
     # The AVD is created by this script. Only copy the disposable Echo database,
     # including its WAL, into a temporary directory outside the uploaded artifacts.
     with TemporaryDirectory() as tmp:
@@ -71,14 +73,16 @@ def snapshot():
             return None
         try:
             with closing(sqlite3.connect(path, timeout=1)) as db:
+                session = committed_session(db, require_echo=require_echo)
+                if not session:
+                    return None
                 settings = dict(db.execute("SELECT key,value FROM ariamist_settings"))
                 count, = db.execute("SELECT count(*) FROM agentkit_store_records WHERE instr(data, ?)",
                                     (b"Echo: resumecheck",)).fetchone()
-                if settings.get("default_model") == "ariamist.echo" and settings.get("last_session"):
-                    tree = json.loads(settings.get("project_tree/v1", "{}"))
-                    if any(k.startswith("workspace/") for k in settings):
-                        raise RuntimeError("Unexpected desktop folder binding on Android")
-                    return settings["last_session"], count, tree
+                tree = json.loads(settings.get("project_tree/v1", "{}"))
+                if any(k.startswith("workspace/") for k in settings):
+                    raise RuntimeError("Unexpected desktop folder binding on Android")
+                return session, count, tree
         except sqlite3.DatabaseError:
             return None  # Startup or a checkpoint may have overlapped the two reads.
 
@@ -89,7 +93,7 @@ def committed():
     labels = [node["text"] for node in nodes_now()]
     if labels.count("Echo: resumecheck") != 1 or "Completed" not in labels:
         return None
-    result = snapshot()
+    result = snapshot(require_echo=True)
     return result if result and result[1] else None
 
 
@@ -235,6 +239,14 @@ def exercise():
         adb("install", sign_for_emulator(Path(signing)), timeout=120)
     if "DEBUGGABLE" in shell("dumpsys", "package", package):
         raise RuntimeError("Expected a non-debuggable Release package")
+
+    def tap_point(point):
+        shell("input", "tap", str(point[0]), str(point[1]))
+        time.sleep(0.8)
+
+    def tap_label(label, icon=False):
+        tap_point(wait_for(lambda: text_point(nodes_now(), label, icon), timeout=15))
+
     first = start()
     # The store opens before the first interactive frame. Wait for the actual
     # composer and its window, then locate Send again after the IME resizes it.
@@ -246,6 +258,29 @@ def exercise():
         return next((center_of(n["bounds"]) for n in nodes
                      if n["enabled"] and n["class"] == "android.widget.EditText" and n["desc"] == "Message"), None)
 
+    # Select Echo explicitly in the disposable profile. The composer may
+    # already display Echo as a fallback without a saved manual choice.
+    wait_for(composer, timeout=45)
+
+    def picker():
+        nodes = nodes_now()
+        return text_point(nodes, "Choose an available model") or text_point(nodes, "Echo (local)")
+
+    def echo_option():
+        nodes = nodes_now()
+        if not text_point(nodes, "Show flat list"):
+            return None
+        # The menu opens above the composer, which can show the same label.
+        return min((center_of(n["bounds"]) for n in nodes if n["enabled"] and n["text"] == "Echo (local)"),
+                   key=lambda point: point[1], default=None)
+
+    tap_point(wait_for(picker, timeout=15))
+    tap_point(wait_for(echo_option, timeout=15))
+
+    def echo_selected():
+        return snapshot(require_echo=True)
+
+    wait_for(echo_selected)
     for _ in range(3):
         x, y = wait_for(composer, timeout=45)
         shell("input", "tap", str(x), str(y))
@@ -271,14 +306,6 @@ def exercise():
     (evidence / "restart.png").write_bytes(adb("exec-out", "screencap", "-p"))
     # Pixel 5, portrait, English. Resolve live accessibility node bounds so
     # title-bar and row sizing changes do not invalidate fixed pixel taps.
-    def tap_point(point):
-        shell("input", "tap", str(point[0]), str(point[1]))
-        time.sleep(0.8)
-
-    def tap_label(label, icon=False):
-        point = wait_for(lambda: text_point(nodes_now(), label, icon), timeout=15)
-        tap_point(point)
-
     def tap_row_action(anchor):
         point = wait_for(lambda: row_action_point(nodes_now(), anchor), timeout=15)
         tap_point(point)
