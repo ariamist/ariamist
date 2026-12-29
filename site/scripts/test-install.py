@@ -49,6 +49,9 @@ def check(manager, *, arch="x86_64", corrupt=False, root=True):
         if apt:
             assert config.count("deb ") == 1 and f"signed-by={key}" in config
         else:
+            required = {"--refresh", "--repo=ariamist", "--setopt=ariamist.skip_if_unavailable=False"}
+            for call in calls:
+                assert required <= set(call.split()), call
             assert f"gpgkey=file://{key}" in config and config.count("[ariamist]") == 1
             assert {"gpgcheck=1", "repo_gpgcheck=1"} <= set(config.splitlines())
 

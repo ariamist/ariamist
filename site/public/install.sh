@@ -86,7 +86,8 @@ REPO
     apt-get update -o "Dir::Etc::sourcelist=$source" -o Dir::Etc::sourceparts=- \
       -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any
   else
-    dnf -y --repo=ariamist --setopt=ariamist.skip_if_unavailable=False makecache
+    # The repository publishes one version at a time. A cached index can point to a removed RPM.
+    dnf -y --refresh --repo=ariamist --setopt=ariamist.skip_if_unavailable=False makecache
   fi
   echo "Ariamist repository configured. To install, run: sudo $manager install ariamist"
 }
