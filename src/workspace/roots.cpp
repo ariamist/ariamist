@@ -70,7 +70,7 @@ void WorkspaceAccess::Sync(const ProjectTree& projects) {
   projects_ = projects;
 }
 
-bool WorkspaceAccess::Compatible(const ProjectNode& project, const Directory& directory) const {
+bool WorkspaceAccess::PathsOverlap(const std::string& first, const std::string& second) {
   auto prefix = [](std::string path) {
     std::ranges::replace(path, '\\', '/');
 #if defined(_WIN32) || defined(__APPLE__)
@@ -79,12 +79,16 @@ bool WorkspaceAccess::Compatible(const ProjectNode& project, const Directory& di
     if (!path.ends_with('/')) path += '/';
     return path;
   };
-  const auto path = prefix(directory.path);
+  const auto path = prefix(first);
+  const auto other = prefix(second);
+  return path.starts_with(other) || other.starts_with(path);
+}
+
+bool WorkspaceAccess::Compatible(const ProjectNode& project, const Directory& directory) const {
   for (const auto& root : project.roots) {
     auto dir = Lookup({root.folder});
     if (!dir || dir->identity == directory.identity) continue;
-    const auto other = prefix(dir->path);
-    if (path.starts_with(other) || other.starts_with(path)) return false;
+    if (PathsOverlap(directory.path, dir->path)) return false;
   }
   return true;
 }

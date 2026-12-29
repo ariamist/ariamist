@@ -3,6 +3,7 @@
 #include <huxerui/agentkit/chat.h>
 #include <huxerui/huxerui.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -53,7 +54,7 @@ struct Draft {
 
 struct ProjectDraft {
   huxerui::TextEditingValue name;
-  std::string folder_path;
+  std::vector<std::string> folders;
   bool use_folder_name = true;
   bool operator==(const ProjectDraft&) const = default;
 
@@ -63,8 +64,32 @@ struct ProjectDraft {
   }
 
   void SelectFolder(const huxerui::File& folder) {
-    folder_path = folder.Path();
-    if (use_folder_name) name = huxerui::TextEditingValue::FromText(folder.Name());
+    auto path = folder.Path();
+    if (std::ranges::find(folders, path) != folders.end()) return;
+    folders.push_back(std::move(path));
+    if (use_folder_name && folders.size() == 1) name = huxerui::TextEditingValue::FromText(folder.Name());
+  }
+
+  void RemoveFolder(const std::string& path) {
+    auto item = std::ranges::find(folders, path);
+    if (item == folders.end()) return;
+    const bool primary = item == folders.begin();
+    folders.erase(item);
+    if (use_folder_name && primary)
+      name = huxerui::TextEditingValue::FromText(folders.empty() ? "" : huxerui::File(folders.front()).Name());
+  }
+
+  void PlaceFolder(const std::string& path, const std::string& relative, bool after) {
+    if (path == relative) return;
+    const auto source = std::ranges::find(folders, path);
+    const auto target = std::ranges::find(folders, relative);
+    if (source == folders.end() || target == folders.end()) return;
+    const auto position = after ? target + 1 : target;
+    if (source == position || source + 1 == position) return;
+    if (source < position) std::rotate(source, source + 1, position);
+    else std::rotate(position, source, source + 1);
+    if (use_folder_name && (source == folders.begin() || position == folders.begin()))
+      name = huxerui::TextEditingValue::FromText(huxerui::File(folders.front()).Name());
   }
 };
 
@@ -73,7 +98,7 @@ struct CommandError {
   huxerui::StringVariant message = huxerui::StringVariant("");
 };
 
-enum class RightTabKind { SideChat, Context, Terminal, Browser, Files, Changes, Cloud };
+enum class RightTabKind { SideChat, Context, Terminal, Browser, Files, Changes };
 
 struct RightTab {
   std::uint64_t id = 0;
@@ -84,6 +109,18 @@ struct RightTab {
   bool operator==(const RightTab&) const = default;
 };
 
+// The saved visibility is the destination. Keep each outgoing pane mounted
+// until the live divider has reached the edge, including on a quick reversal.
+struct SidebarMotion {
+  huxerui::State<bool> running{false};
+  huxerui::State<float> progress{1.0F};
+
+  void Start(bool show) {
+    if (!running) progress = show ? 0.0F : 1.0F;
+    running = progress.Get() != (show ? 1.0F : 0.0F);
+  }
+};
+
 struct ToolPane {
   std::string session;
   huxerui::State<bool> shown{false};
@@ -92,19 +129,21 @@ struct ToolPane {
       {1, RightTabKind::SideChat}, {2, RightTabKind::Context}}};
   huxerui::State<std::uint64_t> active{1};
   std::string saved_layout;
+  SidebarMotion motion;
 };
 
 enum class SidebarSort { Tree, Recent, Title };
 enum SettingsSection {
-  kGeneral = 0, kModels = 1, kInstructions = 2, kMcp = 3, kAbout = 4, kPlugins = 5, kTerminal = 6, kShortcuts = 7, kSchedules = 8, kUsage = 9
+  kGeneral = 0, kModels = 1, kInstructions = 2, kMcp = 3, kAbout = 4, kPlugins = 5, kTerminal = 6, kShortcuts = 7, kSchedules = 8, kUsage = 9, kCloud = 10
 };
 
 huxerui::View ShortcutSettings();
 std::string EffortShortcut(const std::string& saved);
 bool CycleEffort(class AgentAppState& state);
-std::vector<huxerui::MenuEntry> WorkspaceCommands(huxerui::DialogHandle dialogs, bool compact);
 
 enum class CompactPane { Chat, Sessions, Tools };
+std::vector<huxerui::MenuEntry> WorkspaceCommands(huxerui::DialogHandle dialogs, bool compact,
+                                                std::function<void(CompactPane)> toggle);
 
 inline bool UseCompactWorkspace() {
   const auto size = huxerui::UseViewportClass();
@@ -120,12 +159,19 @@ struct NavEntry {
   bool settings = false;
   std::string session;
   int settings_section = 0;
+  bool cloud = false;
   bool operator==(const NavEntry&) const = default;
 };
 
-struct CloudTab;
+struct CloudWorkspace;
 struct Workspace {
-  std::map<std::pair<std::string, std::uint64_t>, std::shared_ptr<CloudTab>> cloud_tabs;
+  std::shared_ptr<CloudWorkspace> cloud;
+  huxerui::State<bool> show_cloud{false};
+  void ReturnToChat() {
+    show_settings = false;
+    show_cloud = false;
+    compact_pane = CompactPane::Chat;
+  }
   // The mounted provider editor can defer navigation until its draft is persisted.
   using ProviderExit = std::function<void(std::function<void()>)>;
   std::weak_ptr<ProviderExit> provider_exit;
@@ -145,6 +191,7 @@ struct Workspace {
   huxerui::State<SidebarSort> sidebar_sort{SidebarSort::Tree};
   bool left_restored = false;
   huxerui::State<float> left_sidebar_width{248.0F};
+  SidebarMotion left_motion;
   huxerui::State<std::vector<NavEntry>> nav_history{std::vector<NavEntry>{}};
   huxerui::State<std::size_t> nav_index{0};
   bool nav_stepping = false;
@@ -209,6 +256,8 @@ void InstallSpeech(huxerui::ApplicationContext& context);
 huxerui::View ComposerAddMenu();
 huxerui::View ProjectActions(std::string id);
 huxerui::View ProjectFolders();
+huxerui::View FolderDropTarget(huxerui::View content, std::string path, std::function<huxerui::View()> preview,
+                               huxerui::State<ProjectDraft> draft);
 huxerui::View RuleEditor(huxerui::DialogContext dialog, std::string id);
 huxerui::View RulePreviewDialog(huxerui::DialogContext dialog);
 huxerui::View VersionListDialog(huxerui::DialogContext dialog,
@@ -240,7 +289,7 @@ void ShowNewNodeDialog(huxerui::DialogHandle dialogs,
                        std::shared_ptr<class AgentAppState> host,
                        std::string parent, bool group);
 void MoveChat(huxerui::DialogHandle dialogs, std::shared_ptr<class AgentAppState> state,
-              std::string chat, std::string project);
+              std::string chat, std::string project, std::string relative = {}, bool after = false);
 std::vector<huxerui::MenuEntry> ChatDestinations(huxerui::DialogHandle dialogs,
     std::shared_ptr<class AgentAppState> state, std::string chat);
 huxerui::View FolderBar();
@@ -260,7 +309,8 @@ huxerui::View PresetsDialog(huxerui::DialogContext dialog);
 huxerui::View McpDialog(huxerui::DialogContext dialog);
 huxerui::View ScheduleSettings();
 huxerui::View UsageSettings();
-huxerui::View CloudPanel(std::uint64_t tab);
+huxerui::View CloudPage();
+huxerui::View CloudSettings();
 void BindPanes();
 huxerui::View SettingsNav();
 huxerui::View SettingsPage();

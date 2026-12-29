@@ -1086,6 +1086,7 @@ View AboutSection(bool show_header = true) {
 StringResource SettingsSectionTitle(int section) {
   switch (section) {
     case kUsage: return app::strings::usage_title;
+    case kCloud: return app::strings::cloud_agent;
     case kSchedules: return app::strings::settings_schedules;
     case kShortcuts: return app::strings::settings_shortcuts;
     case kModels: return app::strings::settings_models;
@@ -1166,6 +1167,7 @@ View SettingsSectionBody(int section) {
   switch (section) {
     case kModels: return View{};
     case kUsage: return UsageSettings();
+    case kCloud: return CloudSettings();
     case kSchedules: return ScheduleSettings();
     case kShortcuts: return ShortcutSettings();
     case kInstructions: return InstructionsSection(false);
@@ -1192,12 +1194,13 @@ View SettingsNav() {
     }, true, std::move(key), current == idx);
   };
   return Column {
-    NavRow(app::images::ic_arrow_left, app::strings::back_to_chats,
+    NavRow(app::images::ic_arrow_left, workspace->show_cloud.Get() ? app::strings::cloud_agent : app::strings::back_to_chats,
            [workspace] { workspace->LeaveProvider([workspace] { workspace->show_settings = false; }); },
            true, "settings-back"),
     ScrollView(Column {
       item(kGeneral, app::images::ic_settings, app::strings::settings_general, "settings-nav-general"),
       item(kShortcuts, app::images::ic_keyboard, app::strings::settings_shortcuts, "settings-nav-shortcuts"),
+      item(kCloud, app::images::ic_agents, app::strings::cloud_agent, "settings-nav-ami"),
       item(kSchedules, app::images::ic_clock, app::strings::settings_schedules, "settings-nav-schedules"),
       item(kModels, app::images::ic_agents, app::strings::settings_models, "settings-nav-models"),
       item(kUsage, app::images::ic_usage, app::strings::usage_title, "settings-nav-usage"),
@@ -1338,6 +1341,7 @@ View SettingsPage() {
     compact_nav = ProvideEnvironment(std::move(style), Flow {
       tab(kGeneral, "settings-nav-general"),
       tab(kShortcuts, "settings-nav-shortcuts"),
+      tab(kCloud, "settings-nav-ami"),
       tab(kSchedules, "settings-nav-schedules"),
       tab(kModels, "settings-nav-models"),
       tab(kUsage, "settings-nav-usage"),
@@ -1378,7 +1382,7 @@ View SettingsPage() {
   }
   auto detail = Column {
     Row {
-      compact ? ActionIcon(app::images::ic_arrow_left, app::strings::back_to_chats, [workspace] {
+      compact ? ActionIcon(app::images::ic_arrow_left, workspace->show_cloud.Get() ? app::strings::cloud_agent : app::strings::back_to_chats, [workspace] {
         workspace->LeaveProvider([workspace] { workspace->show_settings = false; });
       }, false, true, "settings-back", 28.0F) : View{},
       Text(section != kModels ? StringVariant(SettingsSectionTitle(section)) :

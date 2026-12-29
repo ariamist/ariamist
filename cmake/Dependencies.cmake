@@ -69,10 +69,10 @@ endfunction()
 
 function(ariamist_use_library name)
     if (name STREQUAL "Office" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        # Use Apple's archive index for Office's C dependencies, including
-        # libeverest.a when its optional implementations define no symbols.
-        set(CMAKE_AR "/usr/bin/ar")
-        set(CMAKE_RANLIB "/usr/bin/ranlib")
+        # With Homebrew LLVM, changing AR/RANLIB alone still produced a GNU
+        # '/' index for libeverest.a. Build Office's C archives in Darwin format.
+        set(CMAKE_C_CREATE_STATIC_LIBRARY
+                "/usr/bin/libtool -static -o <TARGET> <LINK_FLAGS> <OBJECTS>")
     endif ()
     set(url "https://github.com/HuxerUI/Lib-${name}.git")
     ariamist_resolve("${name}" "${url}")

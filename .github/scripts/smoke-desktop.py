@@ -152,7 +152,8 @@ def installed(package, env, root):
 if len(sys.argv) != 2:
     raise RuntimeError("Expected exactly one desktop artifact")
 with TemporaryDirectory() as tmp:
-    artifact = Path(sys.argv[1]).resolve(strict=True)
+    # Exercise the Linux package's /usr/bin link as the user invokes it.
+    artifact = Path(sys.argv[1]).absolute() if sys.platform == "linux" else Path(sys.argv[1]).resolve(strict=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("ARIAMIST_")}
     with installed(artifact, env, Path(tmp)) as (executable, data, repair):
         profile = data / "ariamist.sqlite3"

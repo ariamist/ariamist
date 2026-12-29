@@ -27,6 +27,8 @@ curl -fsSL https://ariamist.github.io/ariamist/install.sh | sudo sh
 
 然后运行 `sudo apt install ariamist` 或 `sudo dnf install ariamist`。可用性取决于发行版能否提供所需依赖。
 
+安装后可在终端运行 `ariamist` 启动桌面应用。0.1.13 及更早版本可运行 `/usr/lib/org.ariamist.app/bin/ariamist`。
+
 也可以从[官网](https://ariamist.github.io/ariamist/#download)下载 DEB 或已签名的 RPM，在下载目录执行 `sudo apt install ./ariamist-<版本号>.deb` 或 `sudo dnf install ./ariamist-<版本号>.rpm`，将 `<版本号>` 换成实际版本。首次安装会配置软件源和随包公钥，保留已有的自定义配置，无需再运行上面的脚本。若系统要求先信任签名公钥，请核对[公钥指纹](docs/build.md#linux-package-repositories)。
 
 从源码构建时，先安装 Git、HuxerUI CLI、CMake、支持 C++23 的编译器和[系统依赖](docs/build.md#prerequisites)。首次构建需要联网。
@@ -43,7 +45,9 @@ huxerui run linux
 
 首次启动默认使用**本地回声**，无需密钥。发送一句话即可验证收发。要使用 AI 模型，打开 **设置 → 模型供应商 → 添加供应商**，填写接口地址和 API Key。可逐行添加模型或获取列表后勾选。选择供应商后直接编辑，配置会自动保存。模型行可单独测试连接和启停，展开后设置上下文、最大输出、图片输入与思考强度。接近输入预算时会自动压缩上下文。在聊天输入框选择模型和思考强度。新对话优先继承本项目最近手动选择的模型，再沿用全局最近选择。打开历史对话不会改变这两项记忆。
 
-通过 **右侧栏 → + → 云 Agent** 连接自建 A2A 服务、委派文本任务并查看进度或取消。参见[接入文档和本机示例](docs/cloud-agent.md)。左侧栏布局全局记忆，右侧栏布局按会话保存。**设置 → 使用统计** 可查看本地会话和各模型的调用量及 Token。
+左侧栏的树形视图支持拖动会话排序，拖到项目名可加入项目，拖到「会话」可移出。
+
+通过 **设置 → Ami** 管理 A2A 服务，在 **左侧栏 → Ami** 委派文本任务、查看进度或取消任务。参见[接入文档和本机示例](docs/cloud-agent.md)。左侧栏布局全局记忆，右侧栏布局按会话保存。**设置 → 使用统计** 可查看本地会话和各模型的调用量及 Token。
 
 通过 **设置 → 定时任务**，可让应用在运行时按计划向指定会话发送提示词，支持单次或按分钟间隔重复。
 
@@ -73,6 +77,8 @@ curl -fsSL https://ariamist.github.io/ariamist/install.sh | sudo sh
 ```
 
 Run `sudo apt install ariamist` or `sudo dnf install ariamist`. Your distribution must provide the required dependencies.
+
+Run `ariamist` in a terminal to launch the desktop app. For version 0.1.13 and earlier, use `/usr/lib/org.ariamist.app/bin/ariamist`.
 
 Alternatively, download the DEB or signed RPM from the [website](https://ariamist.github.io/ariamist/en.html#download). In the download directory, run `sudo apt install ./ariamist-<version>.deb` or `sudo dnf install ./ariamist-<version>.rpm` with the actual version. The first installation configures the repository and bundled public key, preserving custom settings. You can skip the setup script. If prompted to trust the signing key, check its [fingerprint](docs/build.md#linux-package-repositories).
 

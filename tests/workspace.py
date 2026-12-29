@@ -303,6 +303,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
                 assert settings["last_session"] == last
                 upgraded.append(json.loads(settings["project_tree/v1"]))
         assert upgraded[0] == upgraded[1]
+        Path(temp, "A-extra").mkdir()
         kit = Path(temp, "A-kit")
         (kit / "docs").mkdir(parents=True)
         for alias, directory in [("app", root), ("kit", kit)]:
@@ -315,6 +316,14 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         for directory in (root, kit):
             assert (directory / "docs/edit.txt").read_text() == "color: green"
         with closing(sqlite3.connect(original)) as db:
+            settings = dict(db.execute("SELECT key,value FROM ariamist_settings"))
+            projects = json.loads(settings["project_tree/v1"])["nodes"]
+            edited = next(node for node in projects if node["name"] == "Edited")
+            folders = [item["folder"] for item in edited["roots"]]
+            assert [settings["workspace/" + key].split("\n", 1)[1] for key in folders] == [str(kit), str(root)]
+            assert [settings["folder_trust/" + key] for key in folders] == ["trusted", "untrusted"]
+            assert not any(value.endswith("\n" + str(Path(temp, "A-other/A")))
+                           for key, value in settings.items() if key.startswith("workspace/"))
             for marker in (b"app-docs-guidance", b"kit-root-guidance", b"project-guidance"):
                 assert not db.execute("SELECT 1 FROM agentkit_store_records WHERE instr(data, ?)", (marker,)).fetchone()
             assert db.execute("SELECT COUNT(*) FROM ariamist_file_receipts").fetchone() == (2,)

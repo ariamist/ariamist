@@ -44,7 +44,7 @@ Layout Restore(const std::string& json, bool legacy, Workspace& workspace) {
     pane.width = std::clamp(data["width"].get<float>(), 220.0F, 580.0F);
   pane.tabs.clear();
   for (const auto& kind : data["tabs"]) {
-    if (!kind.is_number_integer() || kind < 0 || kind > static_cast<int>(RightTabKind::Cloud)) continue;
+    if (!kind.is_number_integer() || kind < 0 || kind > static_cast<int>(RightTabKind::Changes)) continue;
     const auto id = pane.tabs.size() < 2 ? pane.tabs.size() + 1 : workspace.next_right_tab_id++;
     pane.tabs.push_back({id, static_cast<RightTabKind>(kind.get<int>())});
   }

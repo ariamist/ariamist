@@ -16,7 +16,8 @@ void SetWindowCorners(const huxerui::WindowHandle& window, bool rounded) {
   constexpr auto style = "ariamist-window-corners";
   if (!g_object_get_data(G_OBJECT(display), style)) {
     auto* provider = gtk_css_provider_new();
-    const auto css = "window.ariamist-rounded { background: transparent; border-radius: " +
+    // GTK paints the theme's window shadow outside the clipped content (e.g. Breeze).
+    const auto css = "window.ariamist-rounded { background: transparent; box-shadow: none; border-radius: " +
                      std::to_string(kWindowCornerRadius) + "px; }";
     gtk_css_provider_load_from_string(provider, css.c_str());
     gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),

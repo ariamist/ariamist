@@ -27,6 +27,139 @@ namespace {
 
 using ariamist::CompactPane;
 
+// Use the live split in both directions. Stretching a snapshot of the narrow
+// chat would make text and the composer snap back when the snapshot disappears.
+struct SidebarReveal {
+  class Extension;
+  float progress;
+  bool shown;
+  struct Progress : Event<void(float)> {};
+};
+
+class SidebarReveal::Extension final : public NodeExtension {
+public:
+  Extension(ViewNode& node, const SidebarReveal& reveal) : motion_(reveal.progress) {
+    Update(node, reveal);
+  }
+  void Update(ViewNode&, const SidebarReveal& reveal) {
+    const float target = reveal.shown ? 1.0F : 0.0F;
+    if (motion_.Target() == target) return;
+    motion_.AnimateTo(target, reveal.shown
+        ? TweenSpec{0.30, CubicBezierCurve{0.38F, 0.0F, 0.26F, 1.0F}}
+        : TweenSpec{0.21, CubicBezierCurve{0.2F, 0.0F, 0.0F, 1.0F}});
+  }
+  FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
+    // A cold tab can take longer than a frame to initialize. Do not spend
+    // the reveal interval on setup before any of it has been painted.
+    auto sample = frame;
+    sample.delta_time = std::min(frame.delta_time, 1.0 / 30.0);
+    elapsed_ += sample.delta_time;
+    sample.timestamp = elapsed_;
+    const auto step = motion_.Advance(sample);
+    if (step.changed) EmitEvent<SidebarReveal::Progress>(motion_.Value());
+    return {.needs_frame = step.needs_frame};
+  }
+private:
+  MotionController motion_;
+  double elapsed_ = 0.0;
+};
+
+// Keep sidebar content at its settled width. The viewport follows the
+// divider while its child slides out toward the nearest window edge.
+struct SidebarSize {
+  struct Value {
+    float width;
+    bool left;
+    bool operator==(const Value&) const = default;
+  };
+};
+
+class SidebarViewport final : public Layout<SidebarViewport> {
+public:
+  using Layout::Layout;
+  static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+    auto& child = node.ChildAt(0);
+    auto inner = constraints;
+    const auto size = child.LayoutValueOr<SidebarSize>({});
+    if (size.width > 0.0F) inner.min_width = inner.max_width = size.width;
+    const auto measured = context.Measure(child, inner);
+    const auto viewport = constraints.Constrain(measured);
+    return LayoutResult{}.SetSize(viewport).Place(child, {size.left ? viewport.width - measured.width : 0.0F, 0.0F});
+  }
+};
+
+View SidebarSlot(View content, const ariamist::SidebarMotion& motion, bool shown, bool left,
+                 float width, float minimum, float maximum) {
+  const bool moving = motion.running.Get();
+  const float progress = moving ? motion.progress.Get() : 1.0F;
+  width = std::clamp(width, minimum, maximum);
+  View slot = SidebarViewport {
+    std::move(content).LayoutValue<SidebarSize>({moving ? width : 0.0F, left}),
+  }.With(Frame{.width = width * progress, .min_width = moving ? 0.0F : minimum, .max_width = maximum});
+  if (!moving) return slot;
+  return std::move(slot).With(ClipChildren(), SidebarReveal{progress, shown})
+      .On<SidebarReveal::Progress>([motion, shown](float value) {
+        motion.progress = value;
+        if (value == (shown ? 1.0F : 0.0F)) motion.running = false;
+      });
+}
+
+[[huxerui::composable]]
+View ChatSplit(View main, View tools_content, std::shared_ptr<ariamist::ToolPane> tools) {
+  const bool mounted = static_cast<bool>(tools_content);
+  Lifecycle([tools, mounted] {
+    return [tools, mounted] { if (mounted) tools->motion.running = false; };
+  }, tools, mounted);
+  View right;
+  if (mounted) {
+    right = SidebarSlot(Row {
+      Divider(Axis::Vertical),
+      View(tools_content).With(Grow(1.0F)),
+    }.With(CrossAlign(CrossAxisAlignment::Stretch)), tools->motion, tools->shown.Get(), false,
+        tools->width.Get(), 220.0F, 580.0F).Key("split-right");
+  }
+  return SplitLayout {
+    View(main).With(Frame{.min_width = 280.0F}, Grow(1.0F)).Key("split-main"),
+    std::move(right),
+  }.Orientation(Axis::Horizontal).ShowSeparators(false)
+      .OnChanged([tools](const std::vector<SplitChange>& changes) {
+        for (const auto& change : changes) {
+          if (change.index == 1 && change.frame.width && !tools->motion.running)
+            tools->width = std::clamp(*change.frame.width, 220.0F, 580.0F);
+        }
+      });
+}
+
+[[huxerui::composable]]
+View WorkspaceSplit(View nav, View card, bool shown, bool settings) {
+  auto workspace = UseService<ariamist::Workspace>();
+  const auto& motion = workspace->left_motion;
+  Lifecycle([workspace] {
+    return [workspace] { workspace->left_motion.running = false; };
+  }, settings);
+  const bool mounted = static_cast<bool>(nav);
+  View left;
+  if (mounted) {
+    left = SidebarSlot(View(nav), motion, shown, true, workspace->left_sidebar_width.Get(), 180.0F, 440.0F)
+        .Key(settings ? "settings-nav-pane" : "sidebar-pane");
+  }
+  // Introduce the collapsed gutter gradually so removing the sidebar
+  // doesn't move the card another eight pixels after the last frame.
+  const float progress = motion.running.Get() ? motion.progress.Get() : (mounted ? 1.0F : 0.0F);
+  return SplitLayout {
+    std::move(left),
+    View(card).With(Frame{.min_width = 320.0F}, Grow(1.0F)).Key("split-card"),
+  }.Orientation(Axis::Horizontal).ShowSeparators(false)
+      .OnChanged([workspace, mounted](const std::vector<SplitChange>& changes) {
+        if (!mounted || workspace->left_motion.running) return;
+        for (const auto& change : changes) {
+          if (change.index == 0 && change.frame.width)
+            workspace->left_sidebar_width = std::clamp(*change.frame.width, 180.0F, 440.0F);
+        }
+      }).With(Padding(EdgeInsets{.right = 8.0F, .bottom = 8.0F, .left = 8.0F * (1.0F - progress)}))
+      .Key("workspace-split");
+}
+
 #if ARIAMIST_DESKTOP
 struct ResizingChat {
   using Value = bool;
@@ -333,8 +466,9 @@ View AgentWorkspace() {
   const bool show_settings = phase == Phase::Ready && workspace->show_settings.Get();
   const auto pane = workspace->compact_pane.Get();
   const auto tools = workspace->Pane(*state);
-  const bool show_right = phase == Phase::Ready && !show_settings &&
-      (compact ? pane == CompactPane::Tools : tools->shown.Get());
+  const bool show_cloud = phase == Phase::Ready && !show_settings && workspace->show_cloud.Get();
+  const bool show_right = phase == Phase::Ready && !show_settings && !show_cloud &&
+      (compact ? pane == CompactPane::Tools : tools->shown.Get() || tools->motion.running.Get());
   const bool show_sidebar = phase == Phase::Ready &&
       (compact ? pane == CompactPane::Sessions : state->Preference("sidebar") != "hidden");
   std::vector<View> banners;
@@ -358,10 +492,9 @@ View AgentWorkspace() {
   const float radius = theme.shapes.extra_large;
   const float inner_radius = std::max(0.0F, radius - 1.0F);
   const float right_inset = radius * 0.3F;
-  const bool left_shown = !compact && (show_settings || show_sidebar);
   const bool right_shown = !compact && show_right;
 
-  View main_pane = show_settings
+  View main_pane = show_cloud ? ariamist::CloudPage() : show_settings
       ? Column { ariamist::SettingsPage().With(Grow(1.0F)) }
             .With(CrossAlign(CrossAxisAlignment::Stretch))
       : Column {
@@ -409,16 +542,14 @@ View AgentWorkspace() {
   } else {
     // Keep the outer card unclipped so PlatformViews (WebView/Terminal)
     // inside the right sidebar stay out of rounded path clips.
-    const float left_width = std::clamp(workspace->left_sidebar_width.Get(), 180.0F, 440.0F);
-    const float right_width = std::clamp(tools->width.Get(), 220.0F, 580.0F);
-    View right_pane;
+    View tools_content;
     if (right_shown) {
       // Chat already insets its composer. Other tabs need the bottom inset for native views.
       const auto active = tools->active.Get();
       const bool side_chat = std::ranges::any_of(tools->tabs.Get(), [active](const auto& tab) {
         return tab.id == active && tab.kind == ariamist::RightTabKind::SideChat;
       });
-      right_pane = Column {
+      tools_content = Column {
         ariamist::RightSidebarHeader(),
         Divider().Key("right-header-divider"),
         Column { ariamist::RightSidebarBody().With(ClipChildren(), Grow(1.0F)) }.With(
@@ -432,52 +563,16 @@ View AgentWorkspace() {
           CornerRadius(CornerRadii{0.0F, inner_radius, inner_radius, 0.0F})
       ).Key("right-sidebar-pane");
     }
-    View card_body = right_shown
-        ? View(SplitLayout {
-              std::move(main_pane).With(Frame{.min_width = 280.0F}, Grow(1.0F)).Key("split-main"),
-              std::move(right_pane).With(Frame{.width = right_width, .min_width = 220.0F, .max_width = 580.0F})
-                  .Key("split-right"),
-          }.Orientation(Axis::Horizontal).ShowSeparators(true)
-              .OnChanged([tools](const std::vector<SplitChange>& changes) {
-                for (const auto& change : changes) {
-                  if (change.index == 1 && change.frame.width) {
-                    tools->width = std::clamp(*change.frame.width, 220.0F, 580.0F);
-                  }
-                }
-              }).With(Grow(1.0F)))
-        : View(std::move(main_pane).With(Grow(1.0F)));
-    View main_card = Row { std::move(card_body).With(Grow(1.0F)) }.With(
-        Padding(1.0F),
-        Spacing(0.0F),
-        CrossAlign(CrossAxisAlignment::Stretch),
-        Background(theme.colors.surface),
-        Border{theme.colors.outline, 1.0F},
-        CornerRadius(radius)
-    );
-    if (left_shown) {
-      View nav = show_settings ? ariamist::SettingsNav() : ariamist::Sidebar();
-      View left_pane = AnimatedPane(std::move(nav), -18.0F, true)
-          .With(Frame{.width = left_width, .min_width = 180.0F, .max_width = 440.0F})
-          .Key(show_settings ? "settings-nav-pane" : "sidebar-pane");
-      content = SplitLayout {
-        std::move(left_pane),
-        std::move(main_card).With(Frame{.min_width = 320.0F}, Grow(1.0F)).Key("split-card"),
-      }.Orientation(Axis::Horizontal).ShowSeparators(false)
-          .OnChanged([workspace](const std::vector<SplitChange>& changes) {
-            for (const auto& change : changes) {
-              if (change.index == 0 && change.frame.width) {
-                workspace->left_sidebar_width = std::clamp(*change.frame.width, 180.0F, 440.0F);
-              }
-            }
-          }).With(
-              Padding(EdgeInsets{.top = 0.0F, .right = 8.0F, .bottom = 8.0F, .left = 0.0F})
-          );
-    } else {
-      content = Row { std::move(main_card).With(Grow(1.0F)) }.With(
-          Padding(EdgeInsets{.top = 0.0F, .right = 8.0F, .bottom = 8.0F, .left = 8.0F}),
-          CrossAlign(CrossAxisAlignment::Stretch)
-      );
-    }
+    auto card_body = ChatSplit(std::move(main_pane), std::move(tools_content), tools);
+    View main_card = Stack {
+      Row{}.With(Border{theme.colors.outline, 1.0F}, CornerRadius(radius)),
+      std::move(card_body).With(Padding(1.0F)),
+    }.With(Align{HorizontalAlignment::Stretch, VerticalAlignment::Stretch});
+
+    View nav;
+    if (show_settings) nav = ariamist::SettingsNav();
+    else if (show_sidebar || workspace->left_motion.running.Get()) nav = ariamist::Sidebar();
+    content = WorkspaceSplit(std::move(nav), std::move(main_card), show_sidebar || show_settings, show_settings);
   }
   const bool compact_content = compact && (show_settings || !show_sidebar);
   const auto background = compact_content ? theme.colors.surface : theme.colors.surface_container_low;
@@ -486,7 +581,7 @@ View AgentWorkspace() {
     std::move(content).With(Grow(1.0F)),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background{background}, SafeAreaPadding{},
          SystemBarsAppearance{.status_bar_background = background, .navigation_bar_background = background});
-  return SwipeablePane(std::move(root), workspace->compact_pane, compact && !show_settings && phase == Phase::Ready);
+  return SwipeablePane(std::move(root), workspace->compact_pane, compact && !show_settings && !show_cloud && phase == Phase::Ready);
 }
 
 [[huxerui::composable]]

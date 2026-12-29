@@ -52,6 +52,8 @@ HuxerUI's tested Web transport rejects manual redirects before sending a request
 
 ### Desktop diagnostics and paginated chats
 
+On macOS with Homebrew LLVM, Office's C dependencies use Apple's `/usr/bin/libtool -static` to create Darwin archives. This keeps the archive index readable by the Apple linker even when the optional Everest objects export no symbols.
+
 The Linux [Wayland picker patch](../cmake/huxerui-wayland-picker.patch) exports the GTK toplevel on map and releases it on unmap. The portal uses the exported parent handle, falling back to an unparented dialog if unsupported. X11 keeps its window ID. After building tests, run `python3 tests/wayland_picker.py <build-dir>/ariamist_tests` for the optional isolated KWin and mock FileChooser test. It requires KWin, PyGObject and dbus-run-session.
 
 The [composition report patch](../cmake/huxerui-composition-report.patch) lets the desktop app format a composition error before the platform reports it and add controls to the fallback page. The [task exception patch](../cmake/huxerui-task-exception.patch) keeps the original uncaught exception available to the terminate handler. Both patches apply only to build-managed desktop HuxerUI sources.

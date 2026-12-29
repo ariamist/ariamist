@@ -85,7 +85,7 @@ void RunCommand(const std::shared_ptr<AgentAppState>& state, const std::shared_p
         return;
       }
       clear_draft();
-      workspace->show_settings = false;
+      workspace->ReturnToChat();
       state->NewChat();
       break;
     case CommandAction::Settings:

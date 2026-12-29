@@ -11,6 +11,7 @@ export namespace ariamist {
   using ariamist::EchoModel;
   using ariamist::FolderStatus;
   using ariamist::FolderAccess;
+  using ariamist::ProjectFolder;
   using ariamist::FileEntry;
   using ariamist::EditReview;
   using ariamist::ModelVersion;

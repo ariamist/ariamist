@@ -330,7 +330,7 @@ void AgentAppState::SetPreference(std::string key, std::string value) {
   if (key != "shortcuts" && key != "language" &&
       key != "tray_enabled" && key != "send_mode" &&
       key != "default_shell" && key != "model_layout" && key != "task_notifications" &&
-      key != "minimize_to_tray" && key != "close_action" && key != "connections" && key != "cloud_origin") return;
+      key != "minimize_to_tray" && key != "close_action" && key != "connections" && key != "cloud_agents") return;
   if (key == "default_shell" && folders_) folders_->SetShell(value);
   StoreSetting(std::move(key), std::move(value));
 }

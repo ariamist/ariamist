@@ -145,6 +145,7 @@ public:
   huxerui::agentkit::ModelRegistration WithRules(huxerui::agentkit::ModelRegistration model);
   huxerui::Task<void> Preview(SessionId session, Model model, std::string targets);
   std::string PreviewText(const SessionId& session, const Model& model) const;
+  static bool PathsOverlap(const std::string& first, const std::string& second);
   bool Compatible(const ProjectNode& project, const Directory& directory) const;
   void RevokeModel(const huxerui::agentkit::ModelId& id);
   huxerui::agentkit::WorkspaceResolver Resolver();

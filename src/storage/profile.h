@@ -26,6 +26,9 @@ struct Profile {
     std::map<std::string, std::string> settings;
   };
   std::function<huxerui::agentkit::Async<void>(std::vector<ModelVersion>, std::string, std::set<std::string>, Choice)> commit_models;
+  huxerui::agentkit::Async<void> set_many(std::map<std::string, std::string> values) {
+    return commit_models({}, {}, {}, Choice{.settings = std::move(values)});
+  }
   huxerui::agentkit::Async<void> publish_models(std::vector<ModelVersion> models, std::string options,
                                                 std::set<std::string> removed) {
     return commit_models(std::move(models), std::move(options), std::move(removed), {});

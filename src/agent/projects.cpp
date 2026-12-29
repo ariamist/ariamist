@@ -1,4 +1,5 @@
 #include "agent/runtime.h"
+#include <algorithm>
 #include <limits>
 
 #if ARIAMIST_USE_MODULES
@@ -46,13 +47,13 @@ kit::Async<void> AgentAppState::LoadProjects() {
   co_return co_await StoreProjects(std::move(tree));
 }
 
-kit::Async<void> AgentAppState::StoreProjects(ProjectTree tree) {
+kit::Async<void> AgentAppState::StoreProjects(ProjectTree tree, std::map<std::string, std::string> settings) {
   if (!tree.Valid()) co_return Result::Failure(invalid);
   if (profile_) {
-    auto data = tree.Encode();
-    auto result = co_await profile_->set(key, data, false);
+    settings[key] = tree.Encode();
+    auto result = co_await profile_->set_many(settings);
     if (!result.Succeeded()) co_return result;
-    profile_->settings[key] = std::move(data);
+    for (auto& [name, value] : settings) profile_->settings[name] = std::move(value);
   }
   projects_ = std::move(tree);
   folders_->Sync(projects_);
@@ -92,7 +93,7 @@ void AgentAppState::SaveProjects(ProjectTree tree) {
   });
 }
 
-void AgentAppState::CreateProject(std::string parent, std::string name, std::string folder_path, bool trust) {
+void AgentAppState::CreateProject(std::string parent, std::string name, std::vector<ProjectFolder> folders) {
   if (busy || phase.Get() != Phase::Ready) return;
   auto tree = projects_;
   const auto project = tree.Add(std::move(parent), std::move(name), false);
@@ -100,55 +101,102 @@ void AgentAppState::CreateProject(std::string parent, std::string name, std::str
     error = invalid;
     return;
   }
-  if (folder_path.empty() || !CanOpenFolder()) {
-    SaveProjects(std::move(tree));
+  SaveProjectFolders(std::move(tree), project, std::move(folders), true);
+}
+
+std::string AgentAppState::ProjectFolderPath(const ProjectRoot& root) const {
+  auto directory = folders_->Lookup({root.folder});
+  return directory ? directory->path : root.folder;
+}
+
+void AgentAppState::EditProject(std::string project, std::string name, std::vector<ProjectFolder> folders) {
+  if (busy || phase.Get() != Phase::Ready) return;
+  auto tree = projects_;
+  auto node = tree.Find(project);
+  if (!node || node->group) return;
+  node->name = std::move(name);
+  if (!tree.Valid()) {
+    error = invalid;
+    return;
+  }
+  SaveProjectFolders(std::move(tree), std::move(project), std::move(folders), false);
+}
+
+void AgentAppState::SaveProjectFolders(ProjectTree tree, std::string project, std::vector<ProjectFolder> folders,
+                                       bool creating) {
+  // Existing links keep their identity and trust even when the volume is offline.
+  std::map<std::string, std::string> existing;
+  for (const auto& root : tree.Find(project)->roots) existing.emplace(ProjectFolderPath(root), root.folder);
+  std::vector<std::string> ordered;
+  for (const auto& folder : folders) {
+    auto retained = existing.find(folder.path);
+    ordered.push_back(retained == existing.end() ? std::string{} : retained->second);
+  }
+  if (std::ranges::none_of(ordered, &std::string::empty)) {
+    if (!tree.SetFolders(project, ordered)) error = invalid;
+    else SaveProjects(std::move(tree));
+    return;
+  }
+  if (!CanOpenFolder()) {
+    folder_unavailable = true;
     return;
   }
   busy = true;
   error = std::nullopt;
   folder_unavailable = false;
-  tasks_.Launch([self = shared_from_this(), tree = std::move(tree), project,
-                 folder_path = std::move(folder_path), trust]() mutable -> huxerui::Task<void> {
-    auto directory = co_await self->folders_->Inspect(folder_path);
-    if (!directory || !self->CanOpenFolder()) {
-      self->folder_unavailable = true;
+  tasks_.Launch([self = shared_from_this(), tree = std::move(tree), project, creating,
+                 folders = std::move(folders), ordered = std::move(ordered)]() mutable -> huxerui::Task<void> {
+    std::vector<Directory> checked;
+    std::map<std::string, std::string> settings;
+    std::map<std::string, Directory> additions;
+    for (std::size_t i = 0; i < folders.size(); ++i) {
+      auto& id = ordered[i];
+      const auto& folder = folders[i];
+      std::optional<Directory> directory;
+      if (id.empty()) directory = co_await self->folders_->Inspect(folder.path);
+      else {
+        directory = self->folders_->Lookup({id});
+        if (!directory) continue;
+      }
+      if (!directory || !self->CanOpenFolder() || std::ranges::any_of(checked, [&](const auto& root) {
+            return root.identity == directory->identity || WorkspaceAccess::PathsOverlap(root.path, directory->path);
+          })) {
+        self->folder_unavailable = true;
+        self->FinishOperation();
+        co_return;
+      }
+      if (id.empty()) {
+        id = self->folders_->Identify(*directory).value;
+        settings["workspace/" + id] = directory->identity + "\n" + directory->path;
+        settings["folder_trust/" + id] = folder.trusted ? "trusted" : "untrusted";
+        additions.emplace(id, *directory);
+      }
+      checked.push_back(std::move(*directory));
+    }
+    if (!tree.SetFolders(project, ordered)) {
+      self->error = invalid;
       self->FinishOperation();
       co_return;
     }
-    auto id = self->folders_->Identify(*directory);
-    if (!tree.Attach(project, id.value, "root1")) {
-      self->folder_unavailable = true;
-      self->FinishOperation();
-      co_return;
-    }
-    const auto key = "workspace/" + id.value;
-    const auto value = directory->identity + "\n" + directory->path;
-    auto saved = co_await self->profile_->set(key, value, false);
-    if (saved.Succeeded()) {
-      const auto trust_key = "folder_trust/" + id.value;
-      const std::string trust_value = trust ? "trusted" : "untrusted";
-      auto trust_saved = co_await self->profile_->set(trust_key, trust_value, false);
-      if (trust_saved.Succeeded()) self->profile_->settings[trust_key] = trust_value;
-      else saved = std::move(trust_saved);
-    }
-    if (!saved.Succeeded()) {
-      self->error = saved.Error();
-      self->FinishOperation();
-      co_return;
-    }
-    self->profile_->settings[key] = value;
-    self->folders_->Bind(id, *directory);
-    auto stored = co_await self->StoreProjects(std::move(tree));
+    auto stored = co_await self->StoreProjects(std::move(tree), std::move(settings));
     if (!stored.Succeeded()) {
       self->error = stored.Error();
       self->FinishOperation();
       co_return;
     }
+    for (auto& [root, directory] : additions) self->folders_->Bind({root}, std::move(directory));
+    if (!creating) {
+      auto refreshed = co_await self->runtime_->RefreshAccessAsync();
+      if (!refreshed.Succeeded()) self->error = refreshed.Error();
+      self->FinishOperation();
+      co_return;
+    }
+    const kit::WorkspaceId id{ordered.front()};
     auto chat = co_await self->CreateConversationAsync(id, {}, project);
     if (!chat.Succeeded()) self->error = chat.Error();
     else if (self->phase.Get() == Phase::Ready && !self->pending_open_) {
       self->conversation = chat.Value();
-      if (trust && !self->MissingSelection() && !self->MissingKey() &&
+      if (folders.front().trusted && !self->MissingSelection() && !self->MissingKey() &&
           self->next->model && self->folders_->Supports(*self->next->model)) {
         const auto session = self->active.Get();
         self->manually_revoked_.erase({session, id});

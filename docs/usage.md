@@ -95,9 +95,13 @@ The daily chart shows model and tool calls or input and output tokens over the l
 
 Empty side chats, deleted sessions and external cloud tasks are excluded. Token counts depend on provider reporting and may understate actual billing.
 
-### Cloud agent
+### Organize conversations
 
-Open **+ → Cloud agent** in the right sidebar. Connect to an A2A 1.0 service origin or a public Agent Card URL, verify the same-origin JSON-RPC endpoint, and enter an optional Bearer token. Submit an explicit text task, check progress or request cancellation. Local chat history and tools are private. Closing the tab loses the task reference and may leave work running remotely. See the [protocol guide](cloud-agent.md) and [local demo](../examples/cloud_agent.py).
+In tree view, drag a chat above or below another chat to set its position. Drop on a project name to join it or on the standalone chats heading to leave a project. On narrow screens, hold for 350 ms before dragging. Leaving a project requires confirmation and disconnects project permissions. Recent and title sorting keep their automatic order.
+
+### Ami
+
+Open **Settings → Ami** to connect A2A 1.0 services using a service origin or public Agent Card URL. Verify the same-origin JSON-RPC endpoint and enter an optional Bearer token. Open **Ami** in the left sidebar, select a service and submit a text task. You can track multiple tasks, check progress and request cancellation. Only the submitted text is shared with the service. The app remembers service names and endpoints. Tokens and task records are cleared on exit, and remote work can continue. See the [protocol guide](cloud-agent.md) and [local demo](../examples/cloud_agent.py).
 
 ### Scheduled tasks
 
@@ -203,13 +207,19 @@ Linux uses the desktop FileChooser portal. On Wayland, Ariamist exports a tempor
 
 Hover anywhere on a sidebar row to reveal its actions, or use Tab to focus a button. Buttons stay visible on Android, iOS and narrow Web screens.
 
-Use **+** next to **Projects** to create a group or a project. Open a group’s **…** menu to add subgroups and projects. On desktop, choosing a folder in **New project** fills in its name. Choosing another folder updates the suggestion until you type your own name. Clear the field to use the next folder’s name.
+Use **+** next to **Projects** to create a group or a project. Open a group’s **…** menu to add subgroups and projects. Choose **… → Edit project** on a project to change its name and folders. Changes take effect when you save.
 
-Use **Move to**, **Move up** and **Move down** to reorganize the list. You can also drag a group or project into another group and drop a chat on a project. **Collapse all** saves the collapsed state. Search shows matching branches temporarily. **Recent** lists the latest 50 matching chats with their project paths.
+On desktop, drag one or more local folders from your file manager into the **Source folders** box, or choose **Add** to browse. The list can also stay empty. Drag a row above or below another to reorder the folders, or click **×** to remove it from the draft. The first folder becomes the primary folder for new chats. It suggests a name when creating a project. Reordering preserves an existing project name and each chat’s selected folder. Removing a selected folder clears that selection and revokes its access in the project. Reordering or removing a row leaves the files on disk untouched.
+
+When saving a project with multiple folders, check only the folders you trust for automatic read access. The others are still included and require separate permission. Use **Back** to edit the list before saving. When editing a project, only added folders need a trust decision. Retained folders keep their aliases and trust settings.
+
+Drag a project or group to the top or bottom of another row to place it before or after that item. Drop on the center of a group to move inside it, or on the **Projects** heading to return to the top level. Nested projects and chats move with their parent. You can also use **Move to**, **Move up** and **Move down**.
+
+**Collapse all** saves the collapsed state. Search shows matching branches temporarily. **Recent** lists the latest 50 matching chats with their project paths.
 
 Use **+** on a project row to start a chat inside it. The **+** next to **Conversations** creates an unassigned chat. Use the chat menu to change its project. Finish active work and approvals first. Moving a chat keeps its ID, messages and receipts, and removes its old folder access. Removing a group promotes its direct children. Removing a project returns its chats to **Unassigned**. Neither operation deletes disk files. Archive and restore keep project membership.
 
-On desktop, select **Add folder** in the project menu. Give each root a short alias such as `app` or `kit`. Aliases use ASCII letters, digits, hyphens and underscores. Overlapping roots are rejected. The star marks the primary folder for new chats. Set a different primary before removing it if other roots remain. **Locate again** requires the same physical directory. If the directory was replaced, remove the old link and add the new one explicitly.
+On desktop, select **Add folder** in the project menu. Give each root a short alias such as `app` or `kit`. Aliases use ASCII letters, digits, hyphens and underscores. Overlapping roots are rejected. The star marks the primary folder for new chats. In **Edit project**, removing the first folder promotes the next one. **Locate again** requires the same physical directory. If the directory was replaced, remove the old link and add the new one explicitly.
 
 Switch folders using the alias next to the path above the composer. **Allow access** applies to that folder, chat and model version. Grant access separately to each folder the model should use. Selecting a different folder keeps the other grants active. Revoke each one when finished. **Remove link** only affects the current project. **Forget folder** disconnects all references to that location. Reopening the app restores selections without restoring grants.
 

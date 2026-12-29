@@ -396,6 +396,62 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
       host->Open(existing);
       co_await Ready(host);
       Require(!host->Folder(), "Removed root remained selected");
+
+      const auto before = host->Projects();
+      for (const auto& invalid : {path, path + "/docs", path + "/missing"}) {
+        host->CreateProject({}, "Rejected", {{path, true}, {invalid, false}});
+        co_await Ready(host);
+        Require(host->folder_unavailable && host->Projects() == before && host->active.Get() == existing,
+                "invalid multi-folder selection partially created a project");
+      }
+      host->CreateProject({}, "Combined", {{path, false}, {path + "-kit", true}});
+      co_await Ready(host);
+      const auto combined = host->Projects().Of(host->active->value);
+      const auto* created = host->Projects().Find(combined.project);
+      Require(created && created->roots.size() == 2 && created->roots[0].folder == original &&
+              created->roots[1].folder == shared && combined.current == original && host->Folder() &&
+              !host->Folder()->granted && !host->FolderTrusted({original}) && host->FolderTrusted({shared}),
+              "multi-folder project lost root order or applied trust to the wrong folder");
+      const auto combined_chat = host->active.Get();
+      const auto original_roots = created->roots;
+      const auto snapshot = host->Projects();
+      host->EditProject(combined.project, "Invalid", {{path + "-other/A", true}, {path + "/docs"}, {path}});
+      co_await Ready(host);
+      Require(host->folder_unavailable && host->Projects() == snapshot && host->active.Get() == combined_chat,
+              "invalid edit changed the project or active chat");
+      host->EditProject(combined.project, "Edited", {{path + "-kit"}, {path, true}});
+      co_await Ready(host);
+      const auto* edited = host->Projects().Find(combined.project);
+      Require(edited && edited->name == "Edited" && edited->roots.size() == 2 &&
+              edited->roots[0] == original_roots[1] && edited->roots[1] == original_roots[0] &&
+              host->active.Get() == combined_chat && host->Projects().Of(combined_chat.value) == combined &&
+              !host->FolderTrusted({original}) && host->FolderTrusted({shared}),
+              "reorder changed root identity, trust or existing chat selection");
+      host->NewProjectChat(combined.project);
+      co_await Ready(host);
+      const auto added_chat = host->active.Get();
+      Require(host->Folder() && host->Folder()->id.value == shared, "new chat ignored edited primary folder");
+      host->SetFolderRead(*host->Folder(), true);
+      co_await Ready(host);
+      Require(host->Folder()->granted, "cannot grant edited primary");
+      host->EditProject(combined.project, "Edited", {{path + "-extra", false}, {path}});
+      co_await Ready(host);
+      const auto* changed = host->Projects().Find(combined.project);
+      Require(changed && changed->roots.size() == 2 && changed->roots[1] == original_roots[0] &&
+              host->ProjectFolderPath(changed->roots[0]) == path + "-extra" &&
+              !host->FolderTrusted({changed->roots[0].folder}) && host->active.Get() == added_chat &&
+              !host->Folder() && host->Projects().Of(combined_chat.value) == combined,
+              "removing the primary lost retained roots, redirected a chat or applied incorrect trust");
+      host->EditProject(combined.project, "Edited", {});
+      co_await Ready(host);
+      Require(host->Projects().Find(combined.project)->roots.empty() &&
+              host->Projects().Of(combined_chat.value).current.empty() && host->active.Get() == added_chat,
+              "removing all roots lost the project or left a stale selection");
+      host->EditProject(combined.project, "Edited", {{path + "-kit", true}, {path, false}});
+      co_await Ready(host);
+      Require(host->Folder() && host->Folder()->id.value == shared && !host->Folder()->granted &&
+              host->Projects().Of(combined_chat.value).current == shared,
+              "adding folders to an empty project restored a revoked grant or selected the wrong primary");
     }
     observation.Value().Reset();
     bool closed = false;

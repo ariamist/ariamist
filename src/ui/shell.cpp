@@ -155,7 +155,7 @@ View WorkspaceTitleBar() {
             MenuItem(new_label, [shell, state, workspace] {
               shell->Show();
               workspace->LeaveProvider([workspace, state] {
-                workspace->show_settings = false;
+                workspace->ReturnToChat();
                 state->NewChat();
               });
             }),
@@ -186,16 +186,17 @@ View WorkspaceTitleBar() {
   const bool ready_now = state->phase.Get() == Phase::Ready;
   const bool show_settings = ready_now && workspace->show_settings.Get();
   const auto tools = workspace->Pane(*state);
+  const bool show_cloud = workspace->show_cloud.Get();
   const bool show_right = tools->shown.Get();
   const auto active_id = state->active.Get();
   const int active_section = workspace->settings_section.Get();
   auto dialogs = UseDialog();
 
-  Lifecycle([workspace, ready_now, show_settings, active_id, active_section] {
+  Lifecycle([workspace, ready_now, show_settings, show_cloud, active_id, active_section] {
     if (!ready_now) return;
-    const NavEntry current{show_settings, show_settings ? std::string{} : active_id.value,
-                           show_settings ? active_section : 0};
-    if (!show_settings && current.session.empty()) return;
+    const NavEntry current{show_settings, show_settings || show_cloud ? std::string{} : active_id.value,
+                           show_settings ? active_section : 0, show_cloud};
+    if (!show_settings && !show_cloud && current.session.empty()) return;
     if (workspace->nav_stepping) {
       workspace->nav_stepping = false;
       return;
@@ -215,9 +216,21 @@ View WorkspaceTitleBar() {
     if (history.size() > 50) history.erase(history.begin());
     workspace->nav_index = history.size() - 1;
     workspace->nav_history = std::move(history);
-  }, ready_now, show_settings, active_id, active_section);
+  }, ready_now, show_settings, show_cloud, active_id, active_section);
 
-  auto commands = WorkspaceCommands(dialogs, compact);
+  const auto toggle = [state, workspace](CompactPane side) {
+    if (side == CompactPane::Tools) {
+      auto pane = workspace->Pane(*state);
+      const bool show = !pane->shown.Get();
+      pane->motion.Start(show);
+      pane->shown = show;
+    } else {
+      const bool show = state->Preference("sidebar") == "hidden";
+      workspace->left_motion.Start(show);
+      state->SetPreference("sidebar", show ? "visible" : "hidden");
+    }
+  };
+  auto commands = WorkspaceCommands(dialogs, compact, toggle);
   // Keep the window and navigation lifecycles above active across width changes.
 #if !ARIAMIST_DESKTOP
   if (compact) return {};
@@ -231,6 +244,7 @@ View WorkspaceTitleBar() {
       workspace->nav_index = index;
       workspace->nav_stepping = true;
       workspace->compact_pane = CompactPane::Chat;
+      workspace->show_cloud = target.cloud;
       if (target.settings) {
         workspace->settings_section = target.settings_section;
         workspace->show_settings = true;
@@ -245,8 +259,8 @@ View WorkspaceTitleBar() {
 
   View left_controls = compact ? View{} : Row {
     BrandMark(std::move(commands), ready_now),
-    show_settings ? View{} : ActionIcon(shown ? app::images::ic_sidebar_close : app::images::ic_sidebar, app::strings::sidebar, [state, shown] {
-      state->SetPreference("sidebar", shown ? "hidden" : "visible");
+    show_settings ? View{} : ActionIcon(shown ? app::images::ic_sidebar_close : app::images::ic_sidebar, app::strings::sidebar, [toggle] {
+      toggle(CompactPane::Sessions);
     }, false, true, "toggle-sidebar", 28.0F),
     ActionIcon(app::images::ic_arrow_left, app::strings::nav_back, [workspace, nav_history, nav_index, navigate] {
       if (nav_index == 0 || nav_index >= nav_history.size()) return;
@@ -267,10 +281,10 @@ View WorkspaceTitleBar() {
       Padding(EdgeInsets{.right = 6.0F, .left = 10.0F})
   );
   View right_controls;
-  if (!compact && ready_now && !show_settings) {
+  if (!compact && ready_now && !show_settings && !show_cloud) {
     right_controls = Row {
-      ActionIcon(show_right ? app::images::ic_sidebar_right_close : app::images::ic_sidebar_right, app::strings::right_sidebar, [tools, show_right] {
-        tools->shown = !show_right;
+      ActionIcon(show_right ? app::images::ic_sidebar_right_close : app::images::ic_sidebar_right, app::strings::right_sidebar, [toggle] {
+        toggle(CompactPane::Tools);
       }, false, true, "toggle-right-sidebar", 28.0F),
     }.With(Padding(EdgeInsets{.right = 10.0F, .left = 6.0F}));
   }

@@ -61,6 +61,12 @@ struct FolderAccess {
   bool operator==(const FolderAccess&) const = default;
 };
 
+struct ProjectFolder {
+  std::string path;
+  bool trusted = false;
+  bool operator==(const ProjectFolder&) const = default;
+};
+
 /// Only installed adapters may advertise a capability.
 enum class HostCapability { Storage, Credentials, Workspace, Process, McpStdio };
 
@@ -144,7 +150,9 @@ public:
   huxerui::State<std::optional<huxerui::agentkit::ErrorCode>> mcp_error{std::nullopt};
   void OpenFolder(std::string path, std::string project = {}, std::string relocate = {},
                   std::optional<bool> trust = std::nullopt);
-  void CreateProject(std::string parent, std::string name, std::string folder_path = {}, bool trust = false);
+  void CreateProject(std::string parent, std::string name, std::vector<ProjectFolder> folders = {});
+  void EditProject(std::string project, std::string name, std::vector<ProjectFolder> folders);
+  std::string ProjectFolderPath(const ProjectRoot& root) const;
   void NewProjectChat(std::string project);
   const ProjectTree& Projects() const { (void)settings_revision.Get(); return projects_; }
   void SaveProjects(ProjectTree tree);
@@ -229,8 +237,9 @@ public:
 
 private:
   ProjectTree projects_;
+  void SaveProjectFolders(ProjectTree tree, std::string project, std::vector<ProjectFolder> folders, bool creating);
   huxerui::agentkit::Async<void> LoadProjects();
-  huxerui::agentkit::Async<void> StoreProjects(ProjectTree tree);
+  huxerui::agentkit::Async<void> StoreProjects(ProjectTree tree, std::map<std::string, std::string> settings = {});
   using Chat = std::shared_ptr<huxerui::agentkit::Conversation>;
 
   huxerui::agentkit::AgentResult<void> RegisterPresets();

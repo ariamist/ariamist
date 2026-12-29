@@ -13,6 +13,13 @@ function(huxerui_configure_platform_app target_name install_component)
                 RUNTIME DESTINATION "${package_directory}/bin"
                 COMPONENT "${install_component}"
         )
+        # Keep resources and the private runtime beside the executable. Both
+        # package managers own the relative link, including on uninstall.
+        set(launcher_dir "${CMAKE_CURRENT_BINARY_DIR}/huxerui-package/bin")
+        file(MAKE_DIRECTORY "${launcher_dir}")
+        file(RELATIVE_PATH launcher_target "/usr/bin" "/${package_directory}/bin/${target_name}")
+        file(CREATE_LINK "${launcher_target}" "${launcher_dir}/ariamist" SYMBOLIC)
+        install(FILES "${launcher_dir}/ariamist" DESTINATION usr/bin COMPONENT "${install_component}")
         # The system package path skips the AppImage dependency scanner. PDFium
         # comes from the SDK and must be in the app's private runtime directory.
         install(FILES "$<TARGET_FILE:PDFium::PDFium>"

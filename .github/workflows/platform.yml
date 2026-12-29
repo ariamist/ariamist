@@ -220,7 +220,10 @@ jobs:
               cmp "site/public/$file" "$RUNNER_TEMP/$format/usr/share/ariamist/$file"
             done
             app="$RUNNER_TEMP/$format/usr/lib/org.ariamist.app/bin/ariamist"
-            test -x "$app"
+            launcher="$RUNNER_TEMP/$format/usr/bin/ariamist"
+            test -L "$launcher"
+            test -x "$launcher"
+            test "$launcher" -ef "$app"
             test -d "$app.resources"
             ldd "$app" | tee "evidence/$format-runtime.txt"
             if grep -q 'not found' "evidence/$format-runtime.txt"; then exit 1; fi
@@ -230,7 +233,7 @@ jobs:
         run: |
           if [[ "$TARGET" == linux ]]; then
             for format in deb rpm; do
-              xvfb-run -a python3 .github/scripts/smoke-desktop.py "$RUNNER_TEMP/$format/usr/lib/org.ariamist.app/bin/ariamist"
+              xvfb-run -a python3 .github/scripts/smoke-desktop.py "$RUNNER_TEMP/$format/usr/bin/ariamist"
             done
           elif [[ "$TARGET" == windows ]]; then
             python3 .github/scripts/smoke-desktop.py dist/windows/*-Setup-*.exe

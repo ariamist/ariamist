@@ -140,7 +140,7 @@ View ShortcutSettings() {
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
-std::vector<MenuEntry> WorkspaceCommands(DialogHandle dialogs, bool compact) {
+std::vector<MenuEntry> WorkspaceCommands(DialogHandle dialogs, bool compact, std::function<void(CompactPane)> toggle) {
   const auto window = UseWindow();
   const auto state = UseService<AgentAppState>();
   const auto workspace = UseService<Workspace>();
@@ -152,8 +152,7 @@ std::vector<MenuEntry> WorkspaceCommands(DialogHandle dialogs, bool compact) {
       case NewChat:
         if (state->busy) return false;
         workspace->LeaveProvider([workspace, state] {
-          workspace->show_settings = false;
-          workspace->compact_pane = CompactPane::Chat;
+          workspace->ReturnToChat();
           state->NewChat();
         });
         break;
@@ -162,22 +161,19 @@ std::vector<MenuEntry> WorkspaceCommands(DialogHandle dialogs, bool compact) {
         break;
       case Left:
       case Right: {
-        if (workspace->show_settings.Get()) return false;
+        if (workspace->show_settings.Get() || (action == Right && workspace->show_cloud.Get())) return false;
+        const auto pane = action == Left ? CompactPane::Sessions : CompactPane::Tools;
         if (compact) {
-          const auto pane = action == Left ? CompactPane::Sessions : CompactPane::Tools;
           workspace->compact_pane = workspace->compact_pane.Get() == pane ? CompactPane::Chat : pane;
-        } else if (action == Left) {
-          state->SetPreference("sidebar", state->Preference("sidebar") == "hidden" ? "visible" : "hidden");
         } else {
-          auto pane = workspace->Pane(*state);
-          pane->shown = !pane->shown.Get();
+          toggle(pane);
         }
         break;
       }
       case Effort:
-        return !workspace->show_settings.Get() && CycleEffort(*state);
+        return !workspace->show_settings.Get() && !workspace->show_cloud.Get() && CycleEffort(*state);
       case Focus:
-        if (workspace->show_settings.Get() || !workspace->composer_focus) return false;
+        if (workspace->show_settings.Get() || workspace->show_cloud.Get() || !workspace->composer_focus) return false;
         return workspace->composer_focus->RequestFocus(true);
       case Settings:
       case Shortcuts:
@@ -199,6 +195,7 @@ std::vector<MenuEntry> WorkspaceCommands(DialogHandle dialogs, bool compact) {
     }
     if (i == Effort) continue;
     if (workspace->show_settings.Get() && (i == Left || i == Right || i == Focus)) continue;
+    if (workspace->show_cloud.Get() && (i == Right || i == Focus)) continue;
     if (i == Settings) entries.emplace_back(MenuSection{});
     entries.emplace_back(MenuItem(labels[i], [run, i] { run(i); }));
   }

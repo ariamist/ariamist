@@ -131,6 +131,15 @@ struct Fixture {
     }
   }
 
+  void WaitForTools() {
+    auto split = ui.Find(UiSelector::Key("split-right"));
+    auto add = ui.Find(UiSelector::Key("right-tab-add"));
+    Wait([&] {
+      return split.Exists() && split.All().front().bounds.width >= 319.9F &&
+             add.Exists() && add.One().enabled && add.One().in_viewport;
+    });
+  }
+
   void Send(std::string text = "hello") {
     auto editor = ui.Find(UiSelector::Key("composer"));
     ui.PumpUntil([&] { return editor.Exists(); });
@@ -264,6 +273,7 @@ void ChatMediaTest() {
   Check(pane->tabs->size() == 3 && pane->tabs->back().target == "https://example.com/path",
         "wrong markdown destination");
   key("toggle-right-sidebar").Tap();
+  f.Wait([&] { return !key("browser-address").Exists() && key("composer").One().enabled; });
   f.Send("![photo](https://example.com/photo.jpg)");
   f.Wait([&] { return key("chat-markdown-picture").Exists() && !key("agent-chat-stop").Exists(); });
   Check(pane->tabs->size() == 3 && !pane->shown.Get(), "image loaded without a click");
@@ -278,7 +288,7 @@ void ChatMediaTest() {
   staged.attachments.push_back(std::make_shared<kit::AgentChatAttachment>(
       kit::AgentChatAttachment{{"sample"}, "test.png", image}));
   sources = std::move(staged);
-  f.Wait([&] { return key("attachment-thumb/sample").Exists(); });
+  f.Wait([&] { return key("attachment-thumb/sample").Exists() && key("attachment-thumb/sample").One().enabled; });
   key("attachment-thumb/sample").Tap();
   f.Wait([&] { return key("chat-image-full").Exists(); });
   ui.PressKey(Key::Escape);
@@ -367,7 +377,7 @@ void EchoTest(bool retry) {
     const float diff = std::abs(main_div.One().bounds.y - right_div.One().bounds.y);
     Check(diff <= 0.1F, "main and right sidebar header dividers misaligned");
 #if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
-    ui.Pump(std::chrono::milliseconds(300));
+    f.WaitForTools();
     ui.Find(UiSelector::Key("right-tab-add")).Tap();
     auto changes = ui.Find(UiSelector::Text("Changes"));
     f.Wait([&] { return changes.Exists(); });
@@ -379,7 +389,7 @@ void EchoTest(bool retry) {
     });
 #endif
     ui.Find(UiSelector::Key("toggle-right-sidebar")).Tap();
-    ui.PumpUntil([&] { return !right_div.Exists(); });
+    ui.PumpUntil([&] { return !right_div.Exists() && main_div.One().enabled; });
   }
   ui.Find(UiSelector::Key("sidebar-new-standalone-chat")).Tap();
   ui.PumpUntil([&] { return f.state->active.Get() != id && ui.Find(UiSelector::Key("composer")).Exists() &&
@@ -863,8 +873,8 @@ void SidebarSwipeTest() {
   check_header();
   Check(!search.Exists() && key("right-tab-add").One().in_viewport, "compact tools header clipped");
   const auto compact_tab = key("right-tab-1").One().bounds;
-  Check(std::abs(compact_tab.y + compact_tab.height - right.One().bounds.y) <= 0.5F,
-        "compact tab does not meet the header divider");
+  Check(std::abs(compact_tab.y + compact_tab.height + 6.0F - right.One().bounds.y) <= 0.5F,
+        "compact tab lost its bottom inset");
   f.ui.Drag({15, 320}, {200, 320});
   wait_chat();
   Check(chat.One().value == "unsent draft", "sidebar switch discarded draft");
@@ -890,6 +900,95 @@ void SidebarSwipeTest() {
   f.Wait([&] { return right.Exists(); });
   f.ui.Drag({72, 180}, {220, 184});
   wait_chat();
+
+  // The desktop title bar stays live while the workbench moves. Reverse
+  // each side mid-flight and check both the final layout and the draft.
+  f.ui.SetWindowMetrics({.viewport = {1080, 760}});
+  f.Wait([&] { return left.Exists() && key("main-header-divider").Exists(); });
+  f.ui.Pump(std::chrono::milliseconds(300));
+  const auto initial = key("main-header-divider").One().bounds;
+  for (auto button : {"toggle-sidebar", "toggle-right-sidebar"}) {
+    key(button).Tap();
+    f.ui.Pump();
+    for (int frame = 0; frame < 9; ++frame) f.ui.Pump(std::chrono::milliseconds(16));
+    const auto moving = key("main-header-divider").One().bounds;
+    if (right.Exists()) {
+      Check(moving.width > initial.width - 300.0F && moving.width < initial.width - 20.0F,
+            "right sidebar skipped intermediate widths");
+    }
+    Check(std::abs(moving.width - initial.width) > 20.0F && key(button).One().enabled,
+          "sidebar did not resize main or blocked its toggle");
+    key(button).Tap();
+    f.Wait([&] {
+      return left.Exists() && !right.Exists() && key("main-header-divider").One().bounds == initial;
+    });
+    const auto restored = key("main-header-divider").One().bounds;
+    Check(std::abs(restored.x - initial.x) < 0.5F && std::abs(restored.width - initial.width) < 0.5F,
+          "interrupted sidebar transition changed main bounds");
+    Check(chat.One().value == "unsent draft", "desktop sidebar toggle lost the draft");
+  }
+
+  // Closing must widen the real chat continuously. A stretched snapshot
+  // can conceal a layout jump until the frame where it is removed.
+  auto toggle = key("toggle-right-sidebar");
+  auto header = key("main-header-divider");
+  toggle.Tap();
+  f.WaitForTools();
+  // Exercise both directions with the opposite sidebar visible. The card's
+  // left edge and the composer should move together without shifting the tools.
+  const auto with_tools = header.One().bounds;
+  const auto fixed_tools = right.One().bounds;
+  const auto input_start = chat.One().bounds;
+  auto left_toggle = key("toggle-sidebar");
+  for (bool opening : {false, true}) {
+    float last_x = header.One().bounds.x;
+    int moving_frames = 0;
+    left_toggle.Tap();
+    for (int frame = 0; frame < 28; ++frame) {
+      f.ui.Pump(std::chrono::milliseconds(16));
+      const auto current = header.One().bounds;
+      const float distance = (current.x - last_x) * (opening ? 1.0F : -1.0F);
+      Check(distance >= -0.5F, "left sidebar reversed unexpectedly");
+      if (distance > 0.5F) ++moving_frames;
+      const auto tools = right.One().bounds;
+      Check(std::abs(current.x + current.width - with_tools.x - with_tools.width) < 0.01F &&
+            std::abs(tools.x - fixed_tools.x) < 0.01F && std::abs(tools.width - fixed_tools.width) < 0.01F,
+            "left sidebar shifted the right sidebar");
+      Check(std::abs(chat.One().bounds.x - input_start.x - current.x + with_tools.x) < 1.0F,
+            "composer did not follow the left edge");
+      if (!opening && !left.Exists()) {
+        Check(distance < 2.0F, "left gutter was added after the animation");
+        break;
+      }
+      last_x = current.x;
+    }
+    Check(moving_frames >= 3 && left.Exists() == opening, "left sidebar skipped animation frames");
+    const auto settled = header.One().bounds;
+    f.ui.Pump(std::chrono::milliseconds(400));
+    Check(header.One().bounds == settled && (!opening || settled == with_tools),
+          "left sidebar changed main bounds after settling");
+  }
+  const float narrow = header.One().bounds.width;
+  const auto composer = chat.One().bounds;
+  float previous = narrow;
+  int intermediate = 0;
+  toggle.Tap();
+  for (int frame = 0; frame < 24 && right.Exists(); ++frame) {
+    f.ui.Pump(std::chrono::milliseconds(16));
+    const auto current = header.One().bounds;
+    const auto input = chat.One().bounds;
+    Check(current.width >= previous - 0.5F && current.width <= initial.width + 0.5F,
+          "main moved backwards while closing tools");
+    Check(std::abs(input.width - composer.width - (current.width - narrow)) < 1.0F,
+          "composer did not follow the closing divider");
+    if (current.width > narrow + 1 && current.width < initial.width - 1) ++intermediate;
+    previous = current.width;
+  }
+  Check(!right.Exists() && intermediate >= 3, "right sidebar skipped the close animation");
+  const auto final_input = chat.One().bounds;
+  f.ui.Pump(std::chrono::milliseconds(400));
+  Check(header.One().bounds == initial && chat.One().bounds == final_input,
+        "main changed layout after tools disappeared");
   f.Close();
 }
 
@@ -898,19 +997,168 @@ void CheckProjectDraft() {
   const File second("work/another folder");
   ariamist::ProjectDraft draft;
   draft.SelectFolder(first);
-  Check(draft.name.text == "我的项目.v2" && draft.folder_path == first.Path(), "missing folder name");
+  Check(draft.name.text == "我的项目.v2" && draft.folders.front() == first.Path(), "missing folder name");
   draft.EditName(draft.name);
   draft.SelectFolder(second);
-  Check(draft.name.text == "another folder", "folder suggestion was not updated");
+  draft.SelectFolder(first);
+  Check(draft.name.text == first.Name() && draft.folders == std::vector{first.Path(), second.Path()},
+        "adding a folder changed the primary or inserted a duplicate");
+  const File third("work/third");
+  draft.SelectFolder(third);
+  draft.PlaceFolder(third.Path(), first.Path(), false);
+  Check(draft.name.text == third.Name() && draft.folders == std::vector{third.Path(), first.Path(), second.Path()},
+        "moving folder to top did not update primary and name");
+  draft.PlaceFolder(third.Path(), second.Path(), true);
+  Check(draft.name.text == first.Name() && draft.folders == std::vector{first.Path(), second.Path(), third.Path()},
+        "moving primary down lost order");
+  draft.RemoveFolder(third.Path());
+  draft.RemoveFolder(first.Path());
+  Check(draft.name.text == second.Name() && draft.folders == std::vector{second.Path()}, "missing next primary");
   draft.EditName(TextEditingValue::FromText("custom"));
   draft.SelectFolder(first);
-  Check(draft.name.text == "custom" && draft.folder_path == first.Path(), "custom project name lost");
+  draft.PlaceFolder(first.Path(), second.Path(), false);
+  Check(draft.name.text == "custom" && draft.folders.front() == first.Path(), "reordering replaced custom name");
+  draft.RemoveFolder(second.Path());
+  draft.RemoveFolder(first.Path());
+  Check(draft.name.text == "custom" && draft.folders.empty(), "custom project name lost");
   draft.EditName({});
   draft.SelectFolder(second);
   Check(draft.name.text == "another folder", "cleared name did not resume folder suggestions");
+  draft.RemoveFolder(second.Path());
+  Check(draft.name.text.empty(), "removed folder left a stale name suggestion");
+}
+
+void SidebarDragTest() {
+  Fixture f;
+  auto state = f.state;
+  auto key = [&](std::string id) { return f.ui.Find(UiSelector::Key(std::move(id))); };
+  f.Wait([&] { return !state->busy && state->sessions->size() == 1; });
+  state->NewChat();
+  f.Wait([&] { return !state->busy && state->sessions->size() == 2; });
+  auto tree = state->Projects();
+  const auto project = tree.Add("", "Example", false);
+  const auto other = tree.Add("", "Another", false);
+  const auto group = tree.Add("", "Group", true);
+  const auto a = state->sessions->front().id.value;
+  const auto b = state->sessions->back().id.value;
+  Check(!tree.PlaceChat(a, group, {}, {}, false), "group accepted a chat");
+  state->SaveProjects(tree);
+  f.Wait([&] { return !state->busy && key("toggle-" + project).Exists(); });
+
+  auto check_preview = [&](const std::string& id, bool node = false) {
+    f.ui.Pump(std::chrono::milliseconds(300));
+    auto row = key((node ? "branch-" : "row-") + id);
+    auto preview = key(node ? "project-drag-preview" : "chat-drag-preview");
+    const auto source = row.One().bounds;
+    PointerEvent pointer{.type = PointerEventType::Down, .pointer_id = 7,
+        .position = {source.x + source.width * 0.6F, source.y + source.height * 0.3F},
+        .device_kind = PointerDeviceKind::Mouse, .changed_button = PointerButton::Primary,
+        .pressed_buttons = PointerButton::Primary};
+    f.ui.SendPointer(pointer);
+    pointer.type = PointerEventType::Move;
+    pointer.changed_button = PointerButton::None;
+    pointer.position.x += 280;
+    pointer.position.y += 48;
+    f.ui.SendPointer(pointer);
+    f.Wait([&] { return preview.Exists(); });
+    const auto lifted = preview.One().bounds;
+    Check(lifted.width == source.width && lifted.height == source.height, "preview changed row size");
+    Check(std::abs(lifted.x - source.x - 280) < 0.01F && std::abs(lifted.y - source.y - 48) < 0.01F,
+          "preview shifted relative to the grab point");
+    Check(row.One().bounds == source, "drag changed the original row slot");
+    pointer.type = PointerEventType::Cancel;
+    pointer.pressed_buttons = PointerButton::None;
+    f.ui.SendPointer(pointer);
+    f.Wait([&] { return !preview.Exists(); });
+    Check(row.One().bounds == source, "cancel moved the row");
+  };
+  check_preview(a);
+  check_preview(project, true);
+  auto drag_node = [&](const std::string& from, const std::string& to, float fraction) {
+    f.ui.Pump(std::chrono::milliseconds(300));
+    const auto start = key("branch-" + from).One().bounds;
+    const auto end = key(to).One().bounds;
+    f.ui.Drag({start.x + 50, start.y + start.height / 2},
+              {end.x + 50, end.y + end.height * fraction},
+              {.pointer = {.device_kind = PointerDeviceKind::Mouse}});
+    f.ui.Pump();
+    f.Wait([&] { return !state->busy; });
+  };
+  auto before = [&](const std::string& first, const std::string& second) {
+    return key("branch-" + first).One().bounds.y < key("branch-" + second).One().bounds.y;
+  };
+  drag_node(project, "branch-" + other, 0.8F);
+  Check(before(other, project), "could not move project down");
+  drag_node(project, "branch-" + other, 0.2F);
+  Check(before(project, other), "could not move project up");
+  drag_node(other, "branch-" + group, 0.5F);
+  Check(state->Projects().Find(other)->parent == group, "group center did not accept project");
+  const auto nested = state->Projects();
+  drag_node(group, "branch-" + other, 0.2F);
+  Check(state->Projects() == nested, "group moved inside itself");
+  drag_node(project, "branch-" + group, 0.9F);
+  Check(before(group, project) && state->Projects().Find(project)->parent.empty(), "group edge nested project");
+  auto drag = [&](const std::string& from, const std::string& to, float fraction = 0.5F) {
+    f.ui.Pump(std::chrono::milliseconds(300));
+    auto start = key("open-" + from).One().bounds;
+    auto end = key(to).One().bounds;
+    f.ui.Drag({start.x + 50, start.y + start.height / 2},
+              {end.x + 50, end.y + end.height * fraction},
+              {.pointer = {.device_kind = PointerDeviceKind::Mouse}});
+    f.ui.Pump();
+    f.Wait([&] { return !state->busy; });
+  };
+  auto above = [&](std::string first, std::string second) {
+    return key("open-" + first).One().bounds.y < key("open-" + second).One().bounds.y;
+  };
+  drag(a, "open-" + b, 0.8F);
+  f.Wait([&] { return above(b, a); });
+  drag(b, "toggle-" + project);
+  f.Wait([&] { return state->Projects().Of(b).project == project; });
+  const auto assigned = state->Projects().Of(b);
+  drag_node(project, "branch-" + other, 0.2F);
+  Check(before(project, other) && state->Projects().Find(project)->parent == group, "cross-group insertion failed");
+  drag_node(project, "section-projects", 0.5F);
+  Check(state->Projects().Find(project)->parent.empty() && state->Projects().Of(b) == assigned,
+        "moving project to root changed chat membership");
+  check_preview(b);
+  drag(a, "open-" + b, 0.2F);
+  f.Wait([&] { return state->Projects().Of(a).project == project && above(a, b); });
+  const auto membership = state->Projects().Of(a);
+  drag(a, "open-" + b, 0.8F);
+  f.Wait([&] { return above(b, a); });
+  Check(state->Projects().Of(a) == membership, "sorting changed session membership");
+  Check(ariamist::ProjectTree::Decode(state->Projects().Encode()) == state->Projects(), "lost chat order");
+  drag(b, "toggle-");
+  auto confirm = f.ui.Find(UiSelector::Text("Move to"));
+  f.Wait([&] { return confirm.Exists(); });
+  Check(state->Projects().Of(b).project == project, "chat moved before confirmation");
+  confirm.Tap();
+  f.Wait([&] { return !state->busy && state->Projects().Of(b).project.empty(); });
+
+  f.Wait([&] { return !confirm.Exists(); });
+  f.ui.Pump(std::chrono::milliseconds(300));
+  key("sidebar-ami").Tap();
+  f.Wait([&] { return key("ami-manage").Exists(); });
+  Check(!key("toggle-right-sidebar").Exists() && !key("composer").Exists(), "Ami still inside chat");
+  key("ami-manage").Tap();
+  f.Wait([&] { return key("cloud-url").Exists(); });
+  state->SetPreference("cloud_agents", R"({"http://127.0.0.1:8765/rpc":"Demo","https://example.org/rpc":"Other"})");
+  f.Wait([&] { return key("cloud-token-http://127.0.0.1:8765/rpc").Exists(); });
+  key("settings-back").Tap();
+  f.Wait([&] { return key("cloud-prompt").Exists(); });
+  key("cloud-prompt").Tap();
+  key("cloud-prompt").ReplaceText("Private draft");
+  key("cloud-select-https://example.org/rpc").Tap();
+  f.ui.Pump();
+  Check(!f.ui.Find(UiSelector::Text("Private draft")).Exists(), "draft leaked between Ami services");
+  key("open-" + b).Tap();
+  f.Wait([&] { return key("composer").Exists() && state->active->value == b; });
+  f.Close();
 }
 
 void PaginationTest() {
+  SidebarDragTest();
   CheckProjectDraft();
   Fixture f;
   auto state = f.state;
@@ -950,6 +1198,14 @@ void PaginationTest() {
   for (const auto& row : state->sessions.Get()) tree.Assign(row.id.value, first, {});
   auto second = tree.nodes.back().id;
   Check(tree.Attach(second, "two", "kit"), "cannot share a folder across projects");
+  auto edited = tree;
+  const auto roots = tree.Find(first)->roots;
+  Check(!edited.SetFolders(first, {"one", "one"}) && !edited.SetFolders(top, {"one"}) && edited == tree,
+        "invalid folder edits changed a project or group");
+  Check(edited.SetFolders(first, {"two", "three", "one"}) && edited.Find(first)->roots[0] == roots[1] &&
+        edited.Find(first)->roots[2] == roots[0] && edited.Valid(), "edit lost custom aliases or root IDs");
+  Check(edited.SetFolders(first, {"three"}) && edited.Find(second)->roots == tree.Find(second)->roots &&
+        edited.Of(last.value).current.empty(), "edit redirected a chat or affected a shared folder");
   Check(!tree.Detach(first, "one") && tree.Detach(first, "two") && tree.Find(second)->roots.size() == 1,
         "primary removal or shared folder isolation");
   tree.Find(top)->collapsed = true;
@@ -1218,6 +1474,7 @@ void ScheduleTest(const char* path) {
   f.Wait([&] { return !state->busy && !state->sessions->empty(); });
   const auto target = state->active.Get();
   tap("toggle-right-sidebar");
+  f.WaitForTools();
   tap("right-tab-close-1");
   f.Wait([&] { return !key("right-tab-1").Exists() && !state->Preference("right_sidebar/" + target.value).empty(); });
   tap("sidebar-settings");
@@ -2023,10 +2280,10 @@ void SideChatTest(std::string_view mode, const char* path) {
     key("toggle-right-sidebar").Tap();
     auto panels = key("agent-chat-composer");
     f.Wait([&] { return panels.Count() == 2; });
-    ui.Pump(std::chrono::milliseconds(350));
+    f.WaitForTools();
     const auto tab = key("right-tab-1").One().bounds;
-    Check(std::abs(tab.y + tab.height - key("right-header-divider").One().bounds.y) <= 0.5F,
-          "desktop tab does not meet the header divider");
+    Check(std::abs(tab.y + tab.height + 6.0F - key("right-header-divider").One().bounds.y) <= 0.5F,
+          "desktop tab lost its bottom inset");
     const auto boxes = panels.All();
     const auto main = boxes.front().bounds;
     const auto side = boxes.back().bounds;
@@ -2040,6 +2297,7 @@ void SideChatTest(std::string_view mode, const char* path) {
     f.Wait([&] { return panels.Count() == 1; });
     key("toggle-right-sidebar").Tap();
     f.Wait([&] { return panels.Count() == 2 && side_input.One().value == "independent draft"; });
+    f.WaitForTools();
     key("right-tab-close-1").Tap();
     f.Wait([&] { return !key("right-tab-1").Exists() && panels.Count() == 1; });
   }

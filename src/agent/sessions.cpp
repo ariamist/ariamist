@@ -197,9 +197,9 @@ void AgentAppState::Update(const kit::SessionSummary& session, kit::SessionMetad
       auto revoked = co_await self->mcp_->Revoke(id, {}, deleted);
       if (!revoked.Succeeded()) self->error = revoked.Error();
       if (deleted) {
-        if (self->projects_.chats.contains(id.value)) {
+        if (self->projects_.chats.contains(id.value) || self->projects_.chat_order.contains("")) {
           auto tree = self->projects_;
-          tree.chats.erase(id.value);
+          tree.ForgetChat(id.value);
           auto saved = co_await self->StoreProjects(std::move(tree));
           if (!saved.Succeeded()) self->error = saved.Error();
         }
