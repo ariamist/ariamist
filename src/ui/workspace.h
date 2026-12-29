@@ -255,7 +255,10 @@ huxerui::View PluginsSection();
 void InstallGit(huxerui::ApplicationContext& context);
 void InstallSpeech(huxerui::ApplicationContext& context);
 huxerui::View ComposerAddMenu();
-huxerui::View ProjectActions(std::string id);
+std::vector<huxerui::MenuEntry> ProjectMenuItems(std::shared_ptr<AgentAppState> host,
+                                                  std::shared_ptr<Workspace> workspace, std::string id,
+                                                  huxerui::DialogHandle dialogs, huxerui::TaskScope tasks,
+                                                  std::shared_ptr<huxerui::FilePicker> picker);
 huxerui::View ProjectFolders();
 huxerui::View FolderDropTarget(huxerui::View content, std::string path, std::function<huxerui::View()> preview,
                                huxerui::State<ProjectDraft> draft);

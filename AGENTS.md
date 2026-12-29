@@ -7,7 +7,7 @@
 - 开始前运行 `git status --short`，保留用户改动和未跟踪文件。未经要求不提交、不打标签、不推送，不执行丢失工作区内容的操作。
 - 快速开始见 `README.md`，构建与测试见 `docs/build.md`，阶段目标见 `docs/development-plan.md`。只改当前任务相关内容，行为或构建变化时更新文档。
 - 构建依赖见 `CMakeLists.txt`、`HuxerUIProject.cmake`、`cmake/Dependencies.cmake`。应用与界面见 `src/application.cpp`、`src/app.cpp` 和 `src/ui/`，运行时装配见 `src/agent/`，项目树与迁移见 `src/projects/` 和 `src/agent/projects.cpp`，工作区权限、分层规范与工具见 `src/workspace/`，MCP 连接见 `src/mcp/` 和 `platform/linux/mcp.cpp`，桌面更新见 `src/updates/`，离线发布工具见 `tools/release/`，模型配置与持久化见 `src/config/`、`src/storage/`，平台入口和打包配置见 `platform/<os>/`。
-- HuxerUI 开发按需查阅 `.agents/skills/huxerui-app-development/`。API 以本次构建解析版本的公开接口为准。
+- **修改 UI 前必须阅读 HuxerUI 的 UI 技能**（`.agents/skills/huxerui-app-development/SKILL.md` 和 `references/ui-patterns.md`）。**涉及生命周期、状态或重组时必须另外阅读该技能的生命周期指南**（`references/fundamentals.md` 的组合、状态、Lifecycle 与任务章节，以及本次构建解析的 HuxerUI 源码中 `skills/huxerui-app-development/references/performance-and-recomposition.md`）。API 以本次构建解析版本的公开接口为准。
 
 ## C++23 与模块
 

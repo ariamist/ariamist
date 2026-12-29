@@ -1439,14 +1439,15 @@ View SettingsPage() {
 namespace {
 
 [[huxerui::composable]]
-View ComposerPicker(StringVariant label, std::function<void()> on_click, ViewHandle anchor, bool enabled, const char* key) {
+View ComposerPicker(StringVariant label, std::function<void()> on_click, ViewHandle anchor, bool enabled,
+                    const char* key, std::optional<float> width = {}) {
   const auto& theme = UseTheme();
   return Row {
     Text(std::move(label), TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
         .With(Foreground(theme.colors.on_surface)),
     Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
   }.With(anchor, Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
-         Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.height = kComposerActionSize},
+         Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.width = width, .height = kComposerActionSize},
          CornerRadius(kComposerActionRadius), SurfaceHover(theme, kComposerActionRadius), Enabled{enabled})
       .OnClick(std::move(on_click)).Key(key);
 }
@@ -1469,22 +1470,17 @@ View EffortBar(ModelVersion initial) {
   // A saved change can bind a new model revision while the same popup stays open.
   const auto model = state->SelectedModel();
   if (!model || model->ref.id != initial.ref.id) return {};
-  const auto found = std::ranges::find(levels, model->reasoning_effort);
+  const auto requested = state->pending_effort->value_or(model->reasoning_effort);
+  const auto found = std::ranges::find(levels, requested);
   const auto saved = found == levels.end() ? 0U : static_cast<std::size_t>(found - levels.begin());
   auto preview = UseState(std::optional<std::size_t>{});
-  const auto selected = preview.Get().value_or(saved);
-  const auto& current = levels.at(selected);
-  const bool busy = state->busy.Get();
-  Lifecycle([preview, busy] {
-    if (!busy) preview = std::nullopt;
-  }, busy, saved);
-  auto commit = [state, preview, id = initial.ref.id](std::size_t index, const std::string& effort) {
+  const auto selected = std::min(preview->value_or(saved), levels.size() - 1);
+  const auto& current = levels[selected];
+  // The local preview belongs to the drag. The host owns a committed choice until the save finishes.
+  auto commit = [state, preview, id = initial.ref.id](const std::string& effort) {
+    preview = std::nullopt;
     auto active = state->SelectedModel();
-    if (state->busy || !active || active->ref.id != id || active->reasoning_effort == effort) {
-      preview = std::nullopt;
-      return;
-    }
-    preview = index;
+    if (state->busy || !active || active->ref.id != id || active->reasoning_effort == effort) return;
     state->SetReasoningEffort(*active, effort);
   };
 
@@ -1509,7 +1505,7 @@ View EffortBar(ModelVersion initial) {
       .OnCanceled([preview] { preview = std::nullopt; })
       .OnCommitted([commit, levels](float value) {
         const auto index = static_cast<std::size_t>(value);
-        commit(index, levels.at(index));
+        commit(levels.at(index));
       })
       .With(Enabled{last > 0}, Semantics{.label = app::strings::effort_title, .value = title})
       .Key("effort-slider");
@@ -1539,11 +1535,15 @@ View EffortPicker(ModelVersion model) {
   auto popup = UsePopup();
   auto label = model.reasoning_effort.empty() ? StringVariant(app::strings::effort_title)
                                               : EffortText(model.reasoning_effort, model.endpoint.protocol);
+  // Reserve the localized title width. Changing the level must not wrap the toolbar
+  // onto a different line or move the editor while the popup is still open.
+  const auto& type = UseTheme().typography;
+  const TextStyle style{Font::System(type.label_large).WithWeight(type.label_weight)};
+  const float width = UseTextMeasurer().MeasureText(UseString(app::strings::effort_title), style).size.width + 32.0F;
   return ComposerPicker(std::move(label), [popup, anchor, model] {
-    // The trigger changes width with its label. Keep the track still between selections.
     popup.ShowAtAnchor(anchor, {0, 0, kComposerActionSize, kComposerActionSize}, [model] { return EffortBar(model); },
                        {.placement = {AnchorSide::Above, AnchorAlignment::Center}, .gap = 6.0F, .trap_focus = true});
-  }, anchor, !state->busy, "effort-picker");
+  }, anchor, !state->ComposerBusy(), "effort-picker", width);
 }
 
 std::vector<MenuEntry> ModelMenu(const std::shared_ptr<AgentAppState>& state, const std::string& echo,
@@ -1625,7 +1625,7 @@ View ModelPicker(std::optional<kit::RunStartBinding>) {
     ComposerAddMenu(),
     ComposerPicker(next, [state, anchor, menu, echo, workspace] {
       menu.Show(anchor, ModelMenu(state, echo, workspace), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
-    }, anchor, !state->busy, "model-picker"),
+    }, anchor, !state->ComposerBusy(), "model-picker"),
     selected_model ? EffortPicker(*selected_model) : View{},
     !draft.skills->empty() ? Badge("skills/" + draft.skills->front().id.value, BadgeTone::Accent) : View{},
   }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center));

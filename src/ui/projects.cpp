@@ -419,117 +419,92 @@ std::vector<MenuEntry> ChatDestinations(DialogHandle dialogs, Host host, std::st
   return items;
 }
 
-[[huxerui::composable]]
-View ProjectActions(std::string id) {
-  auto host = UseService<AgentAppState>();
-  auto workspace = UseService<Workspace>();
-  auto dialogs = UseDialog();
-  auto menu = UseMenu();
-  auto anchor = UseViewHandle();
-  auto tasks = UseTaskScope();
-  auto picker = UseService<FilePicker>();
-  const auto& theme = UseTheme();
-  const float btn_size = UseCompactWorkspace() ? 40.0F : 22.0F;
-  return Row {
-    Icon(app::images::ic_more, 14.0F, theme.colors.on_surface_variant),
-  }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
-         Frame{.width = btn_size, .height = btn_size},
-         CornerRadius(btn_size * 0.5F), CircleHover(theme),
-         Enabled{!host->busy},
-         Semantics{
-             .role = SemanticRole::Button,
-             .label = app::strings::project_menu,
-             .identifier = "project-menu-" + id,
-             .descendants = SemanticDescendantPolicy::Exclude,
-         },
-         Tooltip(app::strings::project_menu))
-      .OnClick([=] {
-    const auto& tree = host->Projects();
-    const auto p = tree.Find(id);
-    std::vector<MenuEntry> items;
-    if (p->group) {
-      for (bool group : {true, false}) {
-        auto title = group ? app::strings::new_group : app::strings::new_project;
-        items.emplace_back(MenuItem(group ? app::images::ic_folder_plus : app::images::ic_project_plus, title, [=] {
-          ShowNewNodeDialog(dialogs, host, id, group);
-        }));
-      }
-    } else {
-      items.emplace_back(MenuItem(app::images::ic_side_chat, app::strings::new_chat, [=] {
-        workspace->ReturnToChat();
-        host->NewProjectChat(id);
+std::vector<MenuEntry> ProjectMenuItems(Host host, std::shared_ptr<Workspace> workspace, std::string id,
+                                        DialogHandle dialogs, TaskScope tasks, std::shared_ptr<FilePicker> picker) {
+  const auto& tree = host->Projects();
+  const auto p = tree.Find(id);
+  if (!p) return {};
+  std::vector<MenuEntry> items;
+  if (p->group) {
+    for (bool group : {true, false}) {
+      auto title = group ? app::strings::new_group : app::strings::new_project;
+      items.emplace_back(MenuItem(group ? app::images::ic_folder_plus : app::images::ic_project_plus, title, [=] {
+        ShowNewNodeDialog(dialogs, host, id, group);
       }));
-      items.emplace_back(MenuItem(app::images::ic_edit, app::strings::edit_project, [=] {
-        const auto node = host->Projects().Find(id);
-        if (!node) return;
-        ProjectDraft initial{.name = TextEditingValue::FromText(node->name), .use_folder_name = false};
-        for (const auto& root : node->roots) initial.folders.push_back(host->ProjectFolderPath(root));
-        dialogs.Show([id, initial](DialogContext d) {
-          return ProjectDialog(d, {}, id, initial);
-        });
-      }));
-      if (host->CanOpenFolder()) {
-        items.emplace_back(MenuItem(app::images::ic_folder_plus, app::strings::project_add, [=] {
-          tasks.Launch(PickRoot(host, dialogs, picker, id, {}));
-        }));
-        for (const auto& root : p->roots) {
-          bool primary = root.id == p->roots.front().id;
-          auto actions = RootActions(host, dialogs, id, root, primary, p->roots.size() == 1, [=] {
-            tasks.Launch(PickRoot(host, dialogs, picker, id, root.folder));
-          });
-          items.emplace_back(MenuItem(primary ? app::images::ic_star : app::images::ic_folder,
-                                      root.alias, std::move(actions)));
-        }
-      }
-      items.emplace_back(MenuItem(app::images::ic_file_text, app::strings::project_rules, [=] { dialogs.Show(RuleEditor, id); }));
     }
-    if (p) {
-      if (p->group) items.emplace_back(MenuItem(app::images::ic_edit, app::strings::rename, [=, name = p->name] {
-        dialogs.Show([=](DialogContext d) {
-          return EditName(d, app::strings::rename, name, [=](std::string value) {
-            auto updated = host->Projects();
-            if (auto node = updated.Find(id)) node->name = value;
-            if (!updated.Valid()) return false;
-            host->SaveProjects(std::move(updated));
-            return true;
-          });
-        });
+  } else {
+    items.emplace_back(MenuItem(app::images::ic_side_chat, app::strings::new_chat, [=] {
+      workspace->ReturnToChat();
+      host->NewProjectChat(id);
+    }));
+    items.emplace_back(MenuItem(app::images::ic_edit, app::strings::edit_project, [=] {
+      const auto node = host->Projects().Find(id);
+      if (!node) return;
+      ProjectDraft initial{.name = TextEditingValue::FromText(node->name), .use_folder_name = false};
+      for (const auto& root : node->roots) initial.folders.push_back(host->ProjectFolderPath(root));
+      dialogs.Show([id, initial](DialogContext d) {
+        return ProjectDialog(d, {}, id, initial);
+      });
+    }));
+    if (host->CanOpenFolder()) {
+      items.emplace_back(MenuItem(app::images::ic_folder_plus, app::strings::project_add, [=] {
+        tasks.Launch(PickRoot(host, dialogs, picker, id, {}));
       }));
-      auto move = [=](std::string parent) {
+      for (const auto& root : p->roots) {
+        bool primary = root.id == p->roots.front().id;
+        auto actions = RootActions(host, dialogs, id, root, primary, p->roots.size() == 1, [=] {
+          tasks.Launch(PickRoot(host, dialogs, picker, id, root.folder));
+        });
+        items.emplace_back(MenuItem(primary ? app::images::ic_star : app::images::ic_folder,
+                                    root.alias, std::move(actions)));
+      }
+    }
+    items.emplace_back(MenuItem(app::images::ic_file_text, app::strings::project_rules, [=] { dialogs.Show(RuleEditor, id); }));
+  }
+  if (p->group) items.emplace_back(MenuItem(app::images::ic_edit, app::strings::rename, [=, name = p->name] {
+    dialogs.Show([=](DialogContext d) {
+      return EditName(d, app::strings::rename, name, [=](std::string value) {
         auto updated = host->Projects();
-        if (updated.Move(id, parent)) host->SaveProjects(std::move(updated));
-      };
-      std::vector<MenuEntry> destinations;
-      destinations.emplace_back(MenuItem(app::images::ic_arrow_up, app::strings::project_top, [=] { move({}); }));
-      for (const auto& target : tree.nodes) if (target.group && target.id != id)
-        destinations.emplace_back(MenuItem(app::images::ic_group, tree.Path(target.id), [=, key = target.id] { move(key); }));
-      items.emplace_back(MenuItem(app::images::ic_move, app::strings::project_move, std::move(destinations)));
-      for (int direction : {-1, 1})
-        items.emplace_back(MenuItem(direction < 0 ? app::images::ic_arrow_up : app::images::ic_arrow_down,
-                                    direction < 0 ? app::strings::project_up : app::strings::project_down, [=] {
-          auto updated = host->Projects();
-          if (updated.Shift(id, direction)) host->SaveProjects(std::move(updated));
-        }));
-      items.emplace_back(MenuItem(app::images::ic_trash, app::strings::project_remove, [=, group = p->group] {
-        const auto& current = host->Projects();
-        auto details = current.Path(id);
-        for (const auto& child : current.nodes) if (child.parent == id) details += "\n" + child.name;
-        if (auto node = current.Find(id); node && !group) {
-          details += " · " + std::to_string(std::ranges::count_if(current.chats, [&](const auto& pair) {
-            return pair.second.project == id;
-          }));
-          for (const auto& root : node->roots) details += "\n" + root.alias;
-        }
-        dialogs.Show(group ? app::strings::group_confirm : app::strings::project_confirm, details,
-                     app::strings::project_remove, app::strings::cancel, [=] {
-          auto updated = host->Projects();
-          updated.Remove(id);
-          host->SaveProjects(std::move(updated));
-        });
+        if (auto node = updated.Find(id)) node->name = value;
+        if (!updated.Valid()) return false;
+        host->SaveProjects(std::move(updated));
+        return true;
+      });
+    });
+  }));
+  auto move = [=](std::string parent) {
+    auto updated = host->Projects();
+    if (updated.Move(id, parent)) host->SaveProjects(std::move(updated));
+  };
+  std::vector<MenuEntry> destinations;
+  destinations.emplace_back(MenuItem(app::images::ic_arrow_up, app::strings::project_top, [=] { move({}); }));
+  for (const auto& target : tree.nodes) if (target.group && target.id != id)
+    destinations.emplace_back(MenuItem(app::images::ic_group, tree.Path(target.id), [=, key = target.id] { move(key); }));
+  items.emplace_back(MenuItem(app::images::ic_move, app::strings::project_move, std::move(destinations)));
+  for (int direction : {-1, 1})
+    items.emplace_back(MenuItem(direction < 0 ? app::images::ic_arrow_up : app::images::ic_arrow_down,
+                                direction < 0 ? app::strings::project_up : app::strings::project_down, [=] {
+      auto updated = host->Projects();
+      if (updated.Shift(id, direction)) host->SaveProjects(std::move(updated));
+    }));
+  items.emplace_back(MenuItem(app::images::ic_trash, app::strings::project_remove, [=, group = p->group] {
+    const auto& current = host->Projects();
+    auto details = current.Path(id);
+    for (const auto& child : current.nodes) if (child.parent == id) details += "\n" + child.name;
+    if (auto node = current.Find(id); node && !group) {
+      details += " · " + std::to_string(std::ranges::count_if(current.chats, [&](const auto& pair) {
+        return pair.second.project == id;
       }));
+      for (const auto& root : node->roots) details += "\n" + root.alias;
     }
-    menu.Show(anchor, std::move(items));
-  }).Key("project-actions-" + id);
+    dialogs.Show(group ? app::strings::group_confirm : app::strings::project_confirm, details,
+                 app::strings::project_remove, app::strings::cancel, [=] {
+      auto updated = host->Projects();
+      updated.Remove(id);
+      host->SaveProjects(std::move(updated));
+    });
+  }));
+  return items;
 }
 
 [[huxerui::composable]]

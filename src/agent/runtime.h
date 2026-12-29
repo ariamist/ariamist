@@ -236,6 +236,9 @@ public:
   huxerui::State<Rows> sessions{Rows{}};
   huxerui::State<bool> has_more{false};
   huxerui::State<bool> busy{false};
+  // An effort save still serializes model writes, but keeps the current composer interactive.
+  huxerui::State<std::optional<std::string>> pending_effort{std::nullopt};
+  bool ComposerBusy() const { return busy && !pending_effort->has_value(); }
 
 private:
   ProjectTree projects_;

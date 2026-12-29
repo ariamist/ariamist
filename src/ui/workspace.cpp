@@ -81,6 +81,33 @@ constexpr bool ShowSidebarActionsByDefault([[maybe_unused]] bool compact) {
 #endif
 }
 
+std::vector<MenuEntry> ChatMenuItems(std::shared_ptr<AgentAppState> state, DialogHandle dialog,
+                                     const kit::SessionSummary& row, const std::string& title) {
+  const bool archived = row.lifecycle == kit::SessionLifecycle::Archived;
+  return {
+    MenuItem(app::images::ic_edit, app::strings::rename, [dialog, row] {
+      dialog.Show([row](DialogContext context) { return RenameDialog(context, row); });
+    }),
+    MenuItem(archived ? app::images::ic_undo : app::images::ic_archive,
+             archived ? app::strings::unarchive : app::strings::archive, [state, row, archived] {
+      if (archived) state->Update(row, kit::UnarchiveSession{});
+      else state->Update(row, kit::ArchiveSession{});
+    }),
+    MenuItem(app::images::ic_move, app::strings::project_move, ChatDestinations(dialog, state, row.id.value)),
+    MenuSection{},
+    MenuItem(app::images::ic_trash, app::strings::delete_action, [dialog, state, row, title] {
+      dialog.Show(app::strings::delete_chat, title, app::strings::delete_action, app::strings::cancel,
+                  [state, row] { state->Update(row, kit::DeleteSession{}); });
+    }),
+  };
+}
+
+void ShowRowMenu(MenuHandle menu, ViewHandle anchor, std::optional<Point> position, std::vector<MenuEntry> items) {
+  if (items.empty()) return;
+  if (position) menu.ShowAt(*position, std::move(items));
+  else menu.Show(anchor, std::move(items));
+}
+
 [[huxerui::composable]]
 View ChatRow(kit::SessionSummary row, float indent_left, std::optional<SidebarRowActions> actions = {}) {
   auto state = UseService<AgentAppState>();
@@ -115,6 +142,10 @@ View ChatRow(kit::SessionSummary row, float indent_left, std::optional<SidebarRo
            SurfaceFocusPress(theme, theme.shapes.small));
   };
   if (!actions) return surface(std::move(label), {});
+  auto show_menu = [=](std::optional<Point> position) {
+    if (state->busy) return;
+    ShowRowMenu(menu, anchor, position, ChatMenuItems(state, dialog, row, title));
+  };
   auto more = Row {
     Icon(app::images::ic_more, 13.0F, foreground),
   }.With(MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
@@ -130,24 +161,8 @@ View ChatRow(kit::SessionSummary row, float indent_left, std::optional<SidebarRo
           }
         }).Key("open-" + row.id.value),
       actions->Action(std::move(more).With(anchor, CircleHover(theme))
-        .OnClick([=] {
-          menu.Show(anchor, {
-              MenuItem(app::images::ic_edit, app::strings::rename, [dialog, row] {
-                dialog.Show([row](DialogContext context) { return RenameDialog(context, row); });
-              }),
-              MenuItem(archived ? app::images::ic_undo : app::images::ic_archive,
-                       archived ? app::strings::unarchive : app::strings::archive, [state, row, archived] {
-                if (archived) state->Update(row, kit::UnarchiveSession{});
-                else state->Update(row, kit::ArchiveSession{});
-              }),
-              MenuItem(app::images::ic_move, app::strings::project_move, ChatDestinations(dialog, state, row.id.value)),
-              MenuSection{},
-              MenuItem(app::images::ic_trash, app::strings::delete_action, [dialog, state, row, title] {
-                dialog.Show(app::strings::delete_chat, title, app::strings::delete_action, app::strings::cancel,
-                            [state, row] { state->Update(row, kit::DeleteSession{}); });
-              }),
-          });
-        }).Key("actions-" + row.id.value)));
+        .OnClick([show_menu] { show_menu(std::nullopt); }).Key("actions-" + row.id.value)))
+      .On<ViewEvents::ContextMenuRequested>(show_menu);
 }
 
 Task<void> PickFolderAsync(std::shared_ptr<FilePicker> picker, std::shared_ptr<AgentAppState> state,
@@ -646,6 +661,31 @@ View BranchRow(Branch branch, State<Pages> pages) {
   }
 
   if (branch.kind == Branch::Kind::SectionProjects) {
+    auto show_menu = [=](std::optional<Point> position) {
+      if (host->busy) return;
+      std::vector<MenuEntry> items;
+      items.emplace_back(MenuItem(app::images::ic_project_plus, app::strings::new_project, [=] {
+        ShowNewNodeDialog(dialogs, host, "", false);
+      }));
+      items.emplace_back(MenuItem(app::images::ic_folder_plus, app::strings::new_group, [=] {
+        ShowNewNodeDialog(dialogs, host, "", true);
+      }));
+      if (host->CanOpenFolder()) {
+        items.emplace_back(MenuSection{});
+        items.emplace_back(MenuItem(app::images::ic_folder_open, app::strings::open_folder, [=] {
+          LaunchPickFolder(host, workspace, picker, tasks, dialogs);
+        }));
+      }
+      items.emplace_back(MenuSection{});
+      items.emplace_back(MenuItem(app::images::ic_compact, app::strings::project_fold, [=] {
+        auto updated = host->Projects();
+        for (auto& node : updated.nodes) node.collapsed = true;
+        updated.collapsed = true;
+        workspace->projects_section_collapsed = true;
+        host->SaveProjects(std::move(updated));
+      }));
+      ShowRowMenu(menu, anchor, position, std::move(items));
+    };
     View row = Row {
       Row {
         Text(branch.name, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
@@ -672,42 +712,24 @@ View BranchRow(Branch branch, State<Pages> pages) {
                  .descendants = SemanticDescendantPolicy::Exclude,
              },
              Tooltip(app::strings::sidebar_new_project_or_group))
-          .OnClick([=] {
-            std::vector<MenuEntry> items;
-            items.emplace_back(MenuItem(app::images::ic_project_plus, app::strings::new_project, [=] {
-              ShowNewNodeDialog(dialogs, host, "", false);
-            }));
-            items.emplace_back(MenuItem(app::images::ic_folder_plus, app::strings::new_group, [=] {
-              ShowNewNodeDialog(dialogs, host, "", true);
-            }));
-            if (host->CanOpenFolder()) {
-              items.emplace_back(MenuSection{});
-              items.emplace_back(MenuItem(app::images::ic_folder_open, app::strings::open_folder, [=] {
-                LaunchPickFolder(host, workspace, picker, tasks, dialogs);
-              }));
-            }
-            items.emplace_back(MenuSection{});
-            items.emplace_back(MenuItem(app::images::ic_compact, app::strings::project_fold, [=] {
-              auto updated = host->Projects();
-              for (auto& node : updated.nodes) node.collapsed = true;
-              updated.collapsed = true;
-              workspace->projects_section_collapsed = true;
-              host->SaveProjects(std::move(updated));
-            }));
-            menu.Show(anchor, std::move(items));
-          }).Key("sidebar-new-project")),
+          .OnClick([show_menu] { show_menu(std::nullopt); }).Key("sidebar-new-project")),
       actions.Action(FilterButton()),
     }.With(CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets{.right = 2.0F}),
            CornerRadius(theme.shapes.small),
            Background(RowSurfaceColor(theme, false, actions.hovered.Get())),
            SurfaceFocusPress(theme, theme.shapes.small))
+     .On<ViewEvents::ContextMenuRequested>(show_menu)
      .On<ViewEvents::Hover>(actions.TrackHover()).Key("section-projects");
     return Column {SidebarDropTarget(std::move(row), DropRow::Projects, {})}
         .With(CrossAlign(CrossAxisAlignment::Stretch), Padding(EdgeInsets{.top = 4.0F}));
   }
 
   if (branch.kind == Branch::Kind::SectionChats) {
+    auto new_chat = [host, workspace] {
+      workspace->ReturnToChat();
+      host->NewChat();
+    };
     View row = Row {
       Row {
         Text(branch.name, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
@@ -726,15 +748,16 @@ View BranchRow(Branch branch, State<Pages> pages) {
             host->SaveProjects(std::move(tree));
             if (!branch.expanded && host->has_more) host->LoadDirectory();
           }).Key("toggle-"),
-      actions.Action(ActionIcon(app::images::ic_plus, app::strings::new_chat, [host, workspace] {
-        workspace->ReturnToChat();
-        host->NewChat();
-      }, false, !host->busy, "sidebar-new-standalone-chat", button)),
+      actions.Action(ActionIcon(app::images::ic_plus, app::strings::new_chat, new_chat,
+                                false, !host->busy, "sidebar-new-standalone-chat", button)),
     }.With(CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets{.right = 2.0F}),
            CornerRadius(theme.shapes.small),
            Background(RowSurfaceColor(theme, false, actions.hovered.Get())),
            SurfaceFocusPress(theme, theme.shapes.small))
+     .On<ViewEvents::ContextMenuRequested>([host, menu, new_chat](Point point) {
+       if (!host->busy) menu.ShowAt(point, {MenuItem(app::images::ic_side_chat, app::strings::new_chat, new_chat)});
+     })
      .On<ViewEvents::Hover>(actions.TrackHover()).Key("branch-");
     return Column {SidebarDropTarget(std::move(row), DropRow::ChatList, {})}
         .With(CrossAlign(CrossAxisAlignment::Stretch), Padding(EdgeInsets{.top = 6.0F}));
@@ -782,6 +805,24 @@ View BranchRow(Branch branch, State<Pages> pages) {
       ? Icon(branch.expanded ? app::images::ic_chevron_down : app::images::ic_chevron_right, 11.0F,
              theme.colors.on_surface_variant).With(actions.Visibility())
       : View{};
+  auto show_menu = [=](std::optional<Point> position) {
+    if (host->busy) return;
+    ShowRowMenu(menu, anchor, position, ProjectMenuItems(host, workspace, id, dialogs, tasks, picker));
+  };
+  auto more = Row {
+    Icon(app::images::ic_more, 14.0F, theme.colors.on_surface_variant),
+  }.With(anchor, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
+         Frame{.width = button, .height = button},
+         CornerRadius(button * 0.5F), CircleHover(theme),
+         Enabled{!host->busy},
+         Semantics{
+             .role = SemanticRole::Button,
+             .label = app::strings::project_menu,
+             .identifier = "project-menu-" + id,
+             .descendants = SemanticDescendantPolicy::Exclude,
+         },
+         Tooltip(app::strings::project_menu))
+      .OnClick([show_menu] { show_menu(std::nullopt); }).Key("project-actions-" + id);
   View row = Row {
     label(std::move(chevron)).With(Grow(), Indication{}, Tooltip(host->Projects().Path(id)))
         .OnClick(toggle).Key("toggle-" + id),
@@ -789,12 +830,13 @@ View BranchRow(Branch branch, State<Pages> pages) {
       workspace->ReturnToChat();
       host->NewProjectChat(id);
     }, false, !host->busy, "project-new-chat-" + id, button)) : View{},
-    p ? actions.Action(ProjectActions(id)) : View{},
+    p ? actions.Action(std::move(more)) : View{},
   }.With(CrossAlign(CrossAxisAlignment::Center),
          Padding(EdgeInsets{.right = 2.0F}),
          CornerRadius(theme.shapes.small),
          Background(RowSurfaceColor(theme, false, actions.hovered.Get())),
          SurfaceFocusPress(theme, theme.shapes.small))
+   .On<ViewEvents::ContextMenuRequested>(show_menu)
    .On<ViewEvents::Hover>(actions.TrackHover()).Key("branch-" + id);
   return SidebarDropTarget(std::move(row), is_group ? DropRow::Group : DropRow::Project, id, [label] {
     const auto& theme = UseTheme();
@@ -932,7 +974,12 @@ View SessionSearch(std::optional<DialogContext> dialog) {
   const auto placeholder = UseString(app::strings::new_conversation);
   auto query = UseState(TextEditingValue{});
   auto input_focus = UseViewHandle();
-  if (dialog) Lifecycle([input_focus] { input_focus.RequestFocus(true); });
+  auto menu = UseMenu();
+  auto dialogs = UseDialog();
+  const bool modal = dialog.has_value();
+  Lifecycle([input_focus, modal] {
+    if (modal) input_focus.RequestFocus(true);
+  }, modal);
   const auto needle = Lower(query->text);
   const auto& tree = state->Projects();
   const bool show_results = dialog || !needle.empty();
@@ -1002,7 +1049,10 @@ View SessionSearch(std::optional<DialogContext> dialog) {
              CrossAlign(CrossAxisAlignment::Center),
              CornerRadius(theme.shapes.small),
              SurfaceHover(theme, theme.shapes.small))
-          .OnClick(open).Key("open-" + row.id.value));
+          .OnClick(open)
+          .On<ViewEvents::ContextMenuRequested>([menu, dialogs, state, row, title](Point point) {
+            if (!state->busy) menu.ShowAt(point, ChatMenuItems(state, dialogs, row, title));
+          }).Key("open-" + row.id.value));
       if (++shown >= 30) break;
     }
   }
@@ -1111,7 +1161,7 @@ View ComposerAddMenu() {
         Background(Color::Transparent()),
         CornerRadius(kComposerActionRadius),
         CircleHover(theme),
-        Enabled{!state->busy},
+        Enabled{!state->ComposerBusy()},
         Tooltip(app::strings::composer_add)
     ).OnClick([=, selected_skills = draft.skills, route = draft.review] {
       std::vector<MenuEntry> items;
@@ -1193,7 +1243,8 @@ View SideChatPanel(std::uint64_t id) {
       return std::function<void()>{[] {}};
     chat = nullptr;
     failed = false;
-    draft = TextEditingValue{};
+    // A revision change (including reasoning effort) must not discard unsent text.
+    if (!model || !side_options->model || side_options->model->id != model->id) draft = TextEditingValue{};
     if (restart_needed || state->phase.Get() != Phase::Ready || !state->next->model) {
       return std::function<void()>{[] {}};
     }
@@ -1409,12 +1460,32 @@ View RightSidebarHeader() {
   const auto active_id = pane->active.Get();
   auto side = UseService<SideChats>();
 
+  auto new_tabs = [workspace, pane] {
+    const auto item = [workspace, pane](RightTabKind kind) {
+      const auto [icon, label] = RightTabInfo(kind);
+      return MenuItem(icon, label, [workspace, pane, kind] { AddRightTab(workspace, pane, kind); });
+    };
+    return std::vector<MenuEntry>{
+        item(RightTabKind::SideChat),
+        item(RightTabKind::Context),
+        item(RightTabKind::Terminal),
+        item(RightTabKind::Browser),
+#if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
+        item(RightTabKind::Changes),
+#endif
+        item(RightTabKind::Files),
+    };
+  };
   std::vector<View> tab_items;
   tab_items.reserve(tabs.size());
   for (const auto& tab : tabs) {
     const bool active = tab.id == active_id;
     const auto [icon, label] = RightTabInfo(tab.kind);
     const auto foreground = active ? theme.colors.on_surface : theme.colors.on_surface_variant;
+    auto close = [pane, side, id = tab.id] {
+      side->entries.erase({pane->session, id});
+      CloseRightTab(pane, id);
+    };
     tab_items.push_back(Row {
       Icon(icon, 15.0F, foreground),
       Text(label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
@@ -1424,38 +1495,27 @@ View RightSidebarHeader() {
       }.With(MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center),
              Frame{.width = close_size, .height = close_size}, CornerRadius(close_size * 0.5F),
              CircleHover(theme), Tooltip(app::strings::close))
-          .OnClick([pane, side, id = tab.id] {
-            side->entries.erase({pane->session, id});
-            CloseRightTab(pane, id);
-          })
+          .OnClick(close)
           .Key("right-tab-close-" + std::to_string(tab.id)),
     }.With(Frame{.height = height - 12.0F}, Padding(EdgeInsets{.right = 4.0F, .left = 10.0F}),
            CrossAlign(CrossAxisAlignment::Center), Spacing(6.0F),
            Background(active ? theme.colors.surface_container_high : Color::Transparent()),
            CornerRadius(tab_radius), SurfaceHover(theme, tab_radius))
         .OnClick([pane, id = tab.id] { pane->active = id; })
-        .Key("right-tab-" + std::to_string(tab.id)));
+        .On<ViewEvents::ContextMenuRequested>([menu, close, new_tabs](Point point) {
+          menu.ShowAt(point, {
+            MenuItem(app::images::ic_plus, app::strings::right_tab_add, new_tabs()),
+            MenuItem(app::images::ic_window_close, app::strings::close, close),
+          });
+        }).Key("right-tab-" + std::to_string(tab.id)));
   }
 
   return Row {
     ScrollView {
       Row(std::move(tab_items)).With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center)),
     }.ScrollAxis(Axis::Horizontal).With(Grow(), Padding(EdgeInsets::Symmetric(0.0F, 6.0F))),
-    ActionIcon(app::images::ic_plus, app::strings::right_tab_add, [workspace, pane, menu, anchor] {
-      const auto item = [workspace, pane](RightTabKind kind) {
-        const auto [icon, label] = RightTabInfo(kind);
-        return MenuItem(icon, label, [workspace, pane, kind] { AddRightTab(workspace, pane, kind); });
-      };
-      menu.Show(anchor, {
-          item(RightTabKind::SideChat),
-          item(RightTabKind::Context),
-          item(RightTabKind::Terminal),
-          item(RightTabKind::Browser),
-#if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
-          item(RightTabKind::Changes),
-#endif
-          item(RightTabKind::Files),
-      });
+    ActionIcon(app::images::ic_plus, app::strings::right_tab_add, [new_tabs, menu, anchor] {
+      menu.Show(anchor, new_tabs());
     }, false, true, "right-tab-add", compact ? 40.0F : 24.0F).With(anchor),
   }.With(Frame{.height = height},
          Padding(compact ? EdgeInsets{} : EdgeInsets{.right = 12.0F, .left = 10.0F}),

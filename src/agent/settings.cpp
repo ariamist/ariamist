@@ -290,11 +290,13 @@ void AgentAppState::SelectModel(kit::ModelId id, std::optional<std::string> effo
   if (!profile_ || phase.Get() != Phase::Ready || busy || active->value.empty() || id.value.empty() ||
       std::ranges::none_of(Models(), [&](const auto& m) { return m.ref.id == id; })) return;
   error = std::nullopt;
+  if (effort && next->model && next->model->id == id) pending_effort = effort;
   busy = true;
   tasks_.Launch([self = shared_from_this(), id, effort]() -> huxerui::Task<void> {
     auto saved = co_await self->RememberModel(self->active->value, id.value, true, effort);
     if (saved.Succeeded()) self->RefreshSelection();
     else self->error = saved.Error();
+    self->pending_effort = std::nullopt;
     self->FinishOperation();
   });
 }

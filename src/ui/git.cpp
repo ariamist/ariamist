@@ -130,7 +130,6 @@ View ChatContextBar() {
   const auto picker = UseService<FilePicker>();
   const auto path = folder ? folder->path : std::string{};
   const auto revision = workspace->git_revision.Get();
-  const auto settings = state->settings_revision.Get();
 
   Lifecycle([workspace, tasks, path] {
 #if ARIAMIST_HAS_GIT
@@ -147,7 +146,7 @@ View ChatContextBar() {
     workspace->git_info = GitInfo{.path = path};
     return std::function<void()>{[] {}};
 #endif
-  }, path, revision, settings);
+  }, path, revision);
 
   std::vector<View> chips;
   const auto folders = state->Folders();
@@ -157,7 +156,7 @@ View ChatContextBar() {
     const auto project = state->Projects().Of(session).project;
     chips.push_back(CompactPillButton(app::strings::attach_workspace, [=] {
       LaunchPickFolder(state, workspace, picker, tasks, dialogs, project);
-    }, app::images::ic_folder_plus, false, !state->busy, "attach-workspace")
+    }, app::images::ic_folder_plus, false, !state->ComposerBusy(), "attach-workspace")
         .With(Tooltip(project.empty() ? app::strings::attach_workspace_chat : app::strings::attach_workspace_project)));
   }
   if (folder && !folder->granted && !folder->path.empty()) {
@@ -168,7 +167,7 @@ View ChatContextBar() {
             StringVariant::Format(app::strings::allow_folder_message, label, folder->path),
             app::strings::allow_folder, app::strings::cancel,
             [state, folder] { state->SetFolderRead(*folder, true); });
-      }, app::images::ic_unlock, false, !state->busy, "authorize-workspace"));
+      }, app::images::ic_unlock, false, !state->ComposerBusy(), "authorize-workspace"));
     } else {
       chips.push_back(Text(app::strings::select_tool_model, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)));
     }
@@ -244,7 +243,7 @@ View ChatContextBar() {
 
   if (state->CanGrantMcp() && (!folder || !folder->granted)) {
     chips.push_back(CompactPillButton(app::strings::mcp_servers, [dialogs] { dialogs.Show(McpDialog); },
-                                      app::images::ic_plug, false, !state->busy, "connect-chat-tools")
+                                      app::images::ic_plug, false, !state->ComposerBusy(), "connect-chat-tools")
         .With(Tooltip(app::strings::connect_chat_tools)));
   }
   if (chips.empty()) return View{};
@@ -279,7 +278,7 @@ View PermissionButton() {
     Icon(icon, kComposerIconSize, tint),
   }.With(anchor, MainAlign(MainAxisAlignment::Center),
          CrossAlign(CrossAxisAlignment::Center), kComposerActionFrame,
-         CornerRadius(kComposerActionRadius), CircleHover(theme), Enabled{!state->busy},
+         CornerRadius(kComposerActionRadius), CircleHover(theme), Enabled{!state->ComposerBusy()},
          Tooltip(tip))
       .OnClick([=] {
         auto choice = [state, mode](ImageResource icon, StringResource label, SessionApproval value) {

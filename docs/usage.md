@@ -219,7 +219,7 @@ Folder access enables local file tools and supported command tools. Edits and co
 
 Linux uses the desktop FileChooser portal. On Wayland, Ariamist exports a temporary window handle to associate the chooser with the requesting window when the compositor supports it. X11 uses the native window ID. Selecting a folder still requires the usual workspace permission checks.
 
-Hover anywhere on a sidebar row to reveal its actions, or use Tab to focus a button. Buttons stay visible on Android, iOS and narrow Web screens.
+Hover anywhere on a sidebar row to reveal its actions, or use Tab to focus a button. Right-click a conversation, project, group or section heading to open its menu. You can also right-click a conversation in search results without switching chats. Right-click a tab in **Details** to add a tab or close the one you clicked. Buttons stay visible on Android, iOS and narrow Web screens.
 
 Use **+** next to **Projects** to create a group or a project. Open a group’s **…** menu to add subgroups and projects. Choose **… → Edit project** on a project to change its name and folders. Changes take effect when you save.
 

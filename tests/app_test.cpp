@@ -769,29 +769,32 @@ void CommandsTest() {
   auto editor = ui.Find(UiSelector::Key("composer"));
   f.Wait([&] { return editor.Exists(); });
   editor.Tap();
-  auto pause_typing = [&] {
-    ui.Pump();
-    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(180);
-    while (std::chrono::steady_clock::now() < until) {
-      ui.Pump(std::chrono::milliseconds(10));
-      std::this_thread::sleep_for(std::chrono::milliseconds(3));
-    }
+  auto hint = ui.Find(UiSelector::Key("inline-completion"));
+  auto wait_prediction = [&](std::string_view suffix, std::source_location at = std::source_location::current()) {
+    f.Wait([&] { return hint.Exists() && hint.One().in_viewport && hint.One().text == suffix; }, at);
+    Check(editor.One().focused, "composer lost focus while showing prediction");
+    const auto box = editor.One().bounds;
+    const auto label = hint.One().bounds;
+    Check(label.x > box.x && label.x + label.width <= box.x + box.width + 0.5F &&
+          label.y >= box.y - 0.5F && label.y + label.height <= box.y + box.height + 0.5F,
+          "prediction outside composer");
   };
   editor.ReplaceText("请帮我");
-  pause_typing();
+  wait_prediction("分析一下这个问题");
   Check(editor.One().value == "请帮我" && script->observed.empty(), "prediction changed or sent the draft");
   ui.PressKey(Key::Tab);
   ui.Pump();
-  Check(editor.One().value == "请帮我分析一下这个问题" && editor.One().focused, "Tab did not accept inline completion");
+  Check(editor.One().value == "请帮我分析一下这个问题", "Tab did not accept inline completion");
+  Check(editor.One().focused && !hint.Exists(), "accepting prediction lost focus or left stale hint");
   editor.ReplaceText("第一行\n请帮我");
-  pause_typing();
+  wait_prediction("分析一下这个问题");
   ui.PressKey(Key::Tab);
   ui.Pump();
   Check(editor.One().value == "第一行\n请帮我分析一下这个问题", "multiline prediction lost earlier text");
   editor.ReplaceText("Please expl");
-  pause_typing();
+  wait_prediction("ain how this works");
   ui.PressKey(Key::Escape);
-  ui.Pump();
+  f.Wait([&] { return !hint.Exists(); });
   ui.PressKey(Key::Tab);
   ui.Pump();
   Check(editor.One().value == "Please expl" && !editor.One().focused, "dismissed prediction captured Tab");
@@ -837,7 +840,7 @@ void CommandsTest() {
   Check(script->observed.size() == 1, "normal message not sent");
   editor.Tap();
   editor.ReplaceText("hel");
-  pause_typing();
+  wait_prediction("lo");
   ui.PressKey(Key::Tab);
   ui.Pump();
   Check(editor.One().value == "hello" && script->observed.size() == 1, "local prediction missed this chat's history");
@@ -1201,6 +1204,32 @@ void SidebarDragTest() {
   Check(!tree.PlaceChat(a, group, {}, {}, false), "group accepted a chat");
   state->SaveProjects(tree);
   f.Wait([&] { return !state->busy && key("toggle-" + project).Exists(); });
+
+  const auto active = state->active.Get();
+  auto check_menu = [&](std::string target, std::string action,
+                        std::source_location at = std::source_location::current()) {
+    f.ui.Pump(std::chrono::milliseconds(300));
+    const auto bounds = key(target).One().visible_bounds;
+    PointerEvent event{.type = PointerEventType::Down, .pointer_id = 8,
+        .position = {bounds.x + 24, bounds.y + bounds.height / 2},
+        .device_kind = PointerDeviceKind::Mouse, .changed_button = PointerButton::Secondary,
+        .pressed_buttons = PointerButton::Secondary};
+    f.ui.SendPointer(event);
+    event.type = PointerEventType::Up;
+    event.pressed_buttons = PointerButton::None;
+    f.ui.SendPointer(event);
+    auto item = f.ui.Find(UiSelector::Text(action));
+    f.Wait([&] { return item.Exists(); }, at);
+    Check(state->active.Get() == active && !state->busy && !key("chat-drag-preview").Exists() &&
+          !key("project-drag-preview").Exists(), "right click activated or dragged the target");
+    f.ui.PressKey(Key::Escape);
+    f.Wait([&] { return !item.Exists(); }, at);
+  };
+  check_menu("open-" + (a == active.value ? b : a), "Archive");
+  check_menu("toggle-" + project, "Edit project");
+  check_menu("toggle-" + group, "New group");
+  check_menu("toggle-section-projects", "New project");
+  check_menu("toggle-", "New chat");
 
   auto check_preview = [&](const std::string& id, bool node = false) {
     f.ui.Pump(std::chrono::milliseconds(300));
@@ -1904,6 +1933,19 @@ void ProviderTest(const char* path) {
     ui.TapAt({760, 320});
     f.Wait([&] { return !key("effort-popup").Exists(); });
   };
+  auto editor = key("composer");
+  tap("composer");
+  f.Wait([&] { return editor.One().focused; });
+  editor.ReplaceText("Keep this draft");
+  ui.Pump();
+  const auto editor_bounds = editor.One().bounds;
+  const auto effort_bounds = key("effort-picker").One().bounds;
+  auto check_composer = [&] {
+    Check(editor.One().value == "Keep this draft" && editor.One().bounds == editor_bounds &&
+          key("effort-picker").One().bounds == effort_bounds, "effort change shifted the composer or reset its draft");
+    Check(key("model-picker").One().enabled && key("effort-picker").One().enabled &&
+          key("composer-add").One().enabled, "effort change disabled the toolbar");
+  };
   tap("effort-picker");
   f.Wait([&] { return effort_is("Auto"); });
   Check(key("effort-shortcut").Exists(), "Missing effort shortcut");
@@ -1928,8 +1970,10 @@ void ProviderTest(const char* path) {
   ui.SendPointer(drag);
   f.Wait([&] { return effort_is("Auto"); });
   ui.Drag({track.x + 8, y}, {track.x + track.width - 8, y});
+  check_composer();
   f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha" &&
                       state->next->model && state->next->model->version == alpha_version + 1; });
+  check_composer();
   Check(state->SelectedModel()->reasoning_effort == "xhigh", "Drag failed to commit the last level");
 #if defined(__APPLE__)
   ui.PressKey(Key::T, {.meta = true});
@@ -1937,9 +1981,26 @@ void ProviderTest(const char* path) {
   ui.PressKey(Key::T, {.control = true});
 #endif
   f.Wait([&] { return !state->busy && effort_is("Auto"); });
+  check_composer();
   Check(state->SelectedModel()->reasoning_effort.empty(), "Auto did not clear effort");
   pick_effort(0.95F, "xhigh");
   Check(std::abs(key("effort-slider").One().bounds.x - track.x) <= 0.5F, "Effort slider moved between choices");
+  close_effort();
+  check_composer();
+  tap("composer");
+  f.Wait([&] { return editor.One().focused; });
+#if defined(__APPLE__)
+  ui.PressKey(Key::T, {.meta = true});
+#else
+  ui.PressKey(Key::T, {.control = true});
+#endif
+  f.Wait([&] { return !state->busy && state->SelectedModel()->reasoning_effort.empty(); });
+  check_composer();
+  Check(editor.One().focused, "changing effort via shortcut dropped text input focus");
+  editor.ReplaceText("");
+  tap("effort-picker");
+  f.Wait([&] { return effort_is("Auto"); });
+  pick_effort(0.95F, "xhigh");
   close_effort();
   tap("model-picker");
   pick("Show flat list");

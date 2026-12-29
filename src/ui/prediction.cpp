@@ -1,6 +1,8 @@
 #include "ui/workspace.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <stop_token>
 
 #if ARIAMIST_USE_MODULES
@@ -25,65 +27,51 @@ struct Query {
 struct Suggestion {
   Query query;
   std::string suffix;
+  std::shared_ptr<bool> placed;
   bool operator==(const Suggestion&) const = default;
 };
 
-// Paint outside the editor's value so copying, sending and IME edits see only the real draft.
-struct InlineHint {
-  class Extension;
-  TextStyle style;
-  TextLayoutOptions options;
-  float gutter;
-  TextPosition end;
-  std::string prefix, suffix;
-  std::shared_ptr<bool> visible;
-  bool operator==(const InlineHint&) const = default;
+// Record the actual editor width before the asynchronous prediction arrives.
+struct EditorWidth {
+  using Value = std::shared_ptr<float>;
 };
 
-class InlineHint::Extension final : public NodeExtension {
+struct InlineHint {
+  struct Value {
+    float editor_width;
+    float gutter;
+    float paragraph_height;
+    Point origin;
+    std::shared_ptr<bool> placed;
+    bool operator==(const Value&) const = default;
+  };
+};
+
+// Keep the hint out of the editable value. Tab follows layout, even before the next paint.
+class PredictionLayout final : public Layout<PredictionLayout> {
 public:
-  Extension(ViewNode&, const InlineHint& hint) : hint_(hint) {}
-  void Update(ViewNode&, const InlineHint& hint) {
-    if (hint_ == hint) return;
-    hint_ = hint;
-    width_ = -1;
-    InvalidatePaint();
+  using Layout::Layout;
+
+  static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+    auto& field = node.ChildAt(0);
+    if (std::isfinite(constraints.max_width)) constraints.min_width = constraints.max_width;
+    const auto size = context.Measure(field, constraints);
+    **field.LayoutValue<EditorWidth>() = size.width;
+    LayoutResult result;
+    result.SetSize(size).Place(field, {});
+    if (node.ChildCount() < 2) return result;
+    auto& label = node.ChildAt(1);
+    const auto& hint = *label.LayoutValue<InlineHint>();
+    *hint.placed = false;
+    // Never use stale caret coordinates after the editor reflows.
+    if (size.width != hint.editor_width || hint.paragraph_height > size.height + 0.5F) return result;
+    const auto suffix = context.Measure(label, {});
+    if (hint.origin.x + suffix.width > size.width - hint.gutter || suffix.height > size.height) return result;
+    const float y = std::clamp(hint.origin.y, 0.0F, size.height - suffix.height);
+    result.Place(label, {hint.origin.x, y});
+    *hint.placed = true;
+    return result;
   }
-  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer& measurer) override {
-    const auto bounds = node.ContentBounds();
-    if (width_ == bounds.width && height_ == bounds.height) return PaintInvalidation::None;
-    width_ = bounds.width;
-    height_ = bounds.height;
-    layout_.reset();
-    *hint_.visible = false;
-    const float width = width_ - hint_.gutter;
-    if (hint_.suffix.empty() || width <= 0) return PaintInvalidation::None;
-    const auto prefix = measurer.CreateTextLayout(AttributedText(hint_.prefix), hint_.style, width, hint_.options);
-    if (prefix.Lines().empty()) return PaintInvalidation::None;
-    const auto caret = prefix.CaretRect(hint_.end);
-    const auto line = prefix.Lines().back();
-    // Avoid covering text in scrolled or bidirectional paragraphs.
-    if (prefix.Metrics().size.height > height_ + 0.5F ||
-        caret.x + 1 < line.bounds.x + line.bounds.width) return PaintInvalidation::None;
-    const float available = width - caret.x - 1;
-    if (available <= 0) return PaintInvalidation::None;
-    auto suffix = measurer.CreateTextLayout(AttributedText(hint_.suffix), hint_.style, available, hint_.options);
-    const float y = line.baseline - suffix.Metrics().first_baseline;
-    if (suffix.Lines().size() != 1 || suffix.Lines().front().bounds.width > available + 0.5F ||
-        y + suffix.Metrics().size.height > height_ + 0.5F) return PaintInvalidation::None;
-    origin_ = {bounds.x + caret.x + 1, bounds.y + y};
-    layout_ = std::move(suffix);
-    *hint_.visible = true;
-    return PaintInvalidation::Content;
-  }
-  void PaintAboveContent(const ViewNode&, PaintContext& paint) const override {
-    if (layout_) paint.DrawText(origin_, *layout_);
-  }
-private:
-  InlineHint hint_;
-  float width_ = -1, height_ = -1;
-  Point origin_{};
-  std::optional<TextLayout> layout_;
 };
 
 bool CanPredict(const TextEditingValue& value) {
@@ -106,8 +94,8 @@ View PredictiveEditor(View editor, TextStyle style, float gutter, bool focused) 
   const auto& value = draft.Get();
   auto mode = state->Preference("draft_prediction");
   auto suggestion = UseState(Suggestion{});
+  auto editor_width = UseState(std::make_shared<float>(0.0F)).Get();
   auto previous = UseState(std::make_shared<Query>()).Get();
-  auto visible = UseState(std::make_shared<bool>(false)).Get();
   const bool enabled = focused && mode != "off" && CanPredict(value);
   Query query{session, mode, state->next->model, enabled ? value.text : std::string{}};
   Lifecycle([=]() -> std::function<void()> {
@@ -128,7 +116,7 @@ View PredictiveEditor(View editor, TextStyle style, float gutter, bool focused) 
       auto suffix = co_await state->PredictDraft(query.prefix, stop);
       if (!stop.stop_requested() && !suffix.empty() && draft->text == query.prefix &&
           state->active->value == query.session && state->next->model == query.model)
-        suggestion = Suggestion{query, std::move(suffix)};
+        suggestion = Suggestion{query, std::move(suffix), std::make_shared<bool>(false)};
     });
     return [cancel, worker]() mutable { cancel.request_stop(); worker.Cancel(); };
   }, query);
@@ -137,12 +125,31 @@ View PredictiveEditor(View editor, TextStyle style, float gutter, bool focused) 
   ink.foreground.alpha *= 0.62F;
   const TextPosition end{value.selection.active, value.selection.affinity};
   const TextLayoutOptions options{.shaping = {.locale = std::string(UseEnvironment<Locale>().LanguageTag())}};
-  return Row {
-    std::move(field).With(InlineHint{ink, options, gutter, end, query.prefix, suffix, visible}),
+  auto& measurer = UseTextMeasurer();
+  Views hints;
+  if (!suffix.empty() && *editor_width > gutter) {
+    const auto prefix = measurer.CreateTextLayout(AttributedText(query.prefix), ink, *editor_width - gutter, options);
+    if (!prefix.Lines().empty()) {
+      const auto& line = prefix.Lines().back();
+      const auto caret = prefix.CaretRect(end);
+      // Avoid covering bidirectional text without relying on the platform's full line box.
+      const auto runs = prefix.RangeRects(line.range);
+      if (std::ranges::none_of(runs, [&](const Rect& run) { return run.x + run.width > caret.x + 1; })) {
+        const auto baseline = measurer.MeasureText(suffix, ink).first_baseline;
+        hints.Add(Text(suffix).Style(ink).LineLimit(1).Key("inline-completion")
+            .LayoutValue<InlineHint>({*editor_width, gutter, prefix.Metrics().size.height,
+                                      {caret.x + 1, line.baseline - baseline}, suggestion->placed}));
+      }
+    }
+  }
+  const bool has_hint = hints.Size() != 0;
+  return PredictionLayout {
+    std::move(field).LayoutValue<EditorWidth>(editor_width), std::move(hints),
   }.With(Grow()).On<ViewEvents::KeyIntercept>([=](const KeyEvent& event) {
     if (event.type != KeyEventType::Down || event.repeat || event.modifiers != KeyModifiers{} ||
-        (event.key != Key::Tab && event.key != Key::Escape) || suffix.empty() || !*visible ||
-        suggestion->query != query || !CanPredict(draft.Get()) || draft->text != query.prefix ||
+        (event.key != Key::Tab && event.key != Key::Escape) || !has_hint ||
+        suggestion->query != query || !suggestion->placed || !*suggestion->placed ||
+        !CanPredict(draft.Get()) || draft->text != query.prefix ||
         state->active->value != session || state->next->model != query.model) return false;
     suggestion = Suggestion{};
     if (event.key == Key::Tab) {

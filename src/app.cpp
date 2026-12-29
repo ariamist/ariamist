@@ -284,6 +284,19 @@ View AnimatedPane(View child, float slide_from, bool fade) {
   return view;
 }
 
+// Keep permission retries subscribed to host operations without rebuilding the whole chat
+// on every busy transition. Access belongs to a model revision as well as a session.
+[[huxerui::composable]]
+View FolderAccessObserver() {
+  const auto state = UseService<ariamist::AgentAppState>();
+  const auto folder = state->Folder();
+  Lifecycle([state] { state->AutoGrantFolder(); },
+            state->phase.Get(), state->busy.Get(), state->active.Get(), state->next->model,
+            folder ? folder->id.value : std::string{}, folder && folder->granted,
+            folder && folder->supported, folder && folder->other_grant);
+  return {};
+}
+
 [[huxerui::composable]]
 View AgentWorkspace() {
   using ariamist::Phase;
@@ -308,14 +321,6 @@ View AgentWorkspace() {
   const auto workspace = UseService<ariamist::Workspace>();
   const auto composer_focus = UseViewHandle();
   workspace->composer_focus = composer_focus;
-  const auto current_folder = state->Folder();
-  const auto folder_key = current_folder ? current_folder->id.value : std::string{};
-  const auto model_key = state->next->model ? state->next->model->id.value : std::string{};
-  const bool folder_granted = current_folder && current_folder->granted;
-  const bool folder_supported = current_folder && current_folder->supported;
-  Lifecycle([state] { state->AutoGrantFolder(); },
-            state->phase.Get(), state->busy.Get(), state->active.Get(),
-            folder_key, model_key, folder_granted, folder_supported);
   const bool compact = ariamist::UseCompactWorkspace();
   const Phase phase = state->phase;
   const auto& theme = UseTheme();
@@ -465,7 +470,7 @@ View AgentWorkspace() {
 #if ARIAMIST_DESKTOP
     body = SettledChat(std::move(body));
 #endif
-    body = ariamist::ChatMedia(std::move(body));
+    body = ariamist::ChatMedia(std::move(body)).Key("chat-media-" + id);
   }
 
   const bool show_settings = phase == Phase::Ready && workspace->show_settings.Get();
@@ -582,6 +587,7 @@ View AgentWorkspace() {
   const bool compact_content = compact && (show_settings || !show_sidebar);
   const auto background = compact_content ? theme.colors.surface : theme.colors.surface_container_low;
   View root = Column {
+    FolderAccessObserver(),
     ariamist::WorkspaceTitleBar(),
     std::move(content).With(Grow(1.0F)),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background{background}, SafeAreaPadding{},
