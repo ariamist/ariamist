@@ -6,6 +6,7 @@ namespace test {
 namespace kit = huxerui::agentkit;
 
 struct Script {
+  bool questions = false;
   bool fail = false;
   bool malformed = false;
   int reject_first = 0;
@@ -15,6 +16,31 @@ struct Script {
   int completions = 0;
   std::shared_ptr<kit::ModelProvider> echo;
   std::vector<kit::ModelTurnRequest> observed;
+};
+
+class QuestionStream final : public kit::ModelTurnStream {
+public:
+  kit::Async<std::optional<kit::ModelEvent>> ReadAsync() override {
+    using Result = kit::AgentResult<std::optional<kit::ModelEvent>>;
+    switch (step_++) {
+      case 0: co_return Result::Success(kit::ModelToolStarted{"choices", "ask_user"});
+      case 1: co_return Result::Success(kit::ModelToolArguments{"choices", R"({"questions":[
+        {"question":"Choose one","options":["A","B"],"recommended":"A"},
+        {"question":"Choose several","options":["X","Y","Z"],"multi_select":true},
+        {"question":"Optional"},
+        {"question":"Other?","options":["Predefined"]},
+        {"question":"Language?"}]})"});
+      case 2: co_return Result::Success(kit::ModelToolFinished{"choices"});
+      case 3: co_return Result::Success(kit::ModelFinished{.reason = kit::ModelFinishReason::ToolCalls});
+      default: co_return Result::Success(std::nullopt);
+    }
+  }
+
+  kit::Async<kit::ModelStopOutcome> StopAsync() override {
+    co_return kit::AgentResult<kit::ModelStopOutcome>::Success(kit::ModelStopOutcome::LocalStopped);
+  }
+private:
+  int step_ = 0;
 };
 
 class Stream final : public kit::ModelTurnStream {
@@ -61,11 +87,13 @@ class Model final : public kit::ModelProvider {
 public:
   explicit Model(std::shared_ptr<Script> script) : script_(std::move(script)) {}
 
-  kit::ModelCapabilities Capabilities() const override { return {.text_stream = true}; }
+  kit::ModelCapabilities Capabilities() const override { return {.text_stream = true, .tool_calls = script_->questions}; }
 
   kit::Async<std::unique_ptr<kit::ModelTurnStream>> StartTurnAsync(kit::ModelTurnRequest request) override {
     if (script_->echo) {
       script_->observed.push_back(request);
+      if (script_->questions && script_->observed.size() == 1)
+        co_return kit::AgentResult<std::unique_ptr<kit::ModelTurnStream>>::Success(std::make_unique<QuestionStream>());
       co_return co_await script_->echo->StartTurnAsync(std::move(request));
     }
     ++script_->turns;

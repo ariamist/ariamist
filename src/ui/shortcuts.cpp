@@ -145,6 +145,11 @@ std::vector<MenuEntry> WorkspaceCommands(DialogHandle dialogs, bool compact, std
   const auto state = UseService<AgentAppState>();
   const auto workspace = UseService<Workspace>();
   const auto bindings = LoadBindings(state->Preference("shortcuts"));
+  static const std::array<ImageResource, Count> icons{
+    app::images::ic_side_chat, app::images::ic_search, app::images::ic_sidebar,
+    app::images::ic_sidebar_right, app::images::ic_edit, app::images::ic_settings,
+    app::images::ic_keyboard, app::images::ic_skill,
+  };
   const auto labels = Labels();
   const auto run = [=](int action) {
     if (state->phase.Get() != Phase::Ready) return false;
@@ -197,7 +202,7 @@ std::vector<MenuEntry> WorkspaceCommands(DialogHandle dialogs, bool compact, std
     if (workspace->show_settings.Get() && (i == Left || i == Right || i == Focus)) continue;
     if (workspace->show_cloud.Get() && (i == Right || i == Focus)) continue;
     if (i == Settings) entries.emplace_back(MenuSection{});
-    entries.emplace_back(MenuItem(labels[i], [run, i] { run(i); }));
+    entries.emplace_back(MenuItem(icons[i], labels[i], [run, i] { run(i); }));
   }
   return entries;
 }

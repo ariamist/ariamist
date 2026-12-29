@@ -54,7 +54,7 @@ Task<void> PickRoot(Host host, DialogHandle dialogs, std::shared_ptr<FilePicker>
 std::vector<MenuEntry> RootActions(Host host, DialogHandle dialogs, std::string id, ProjectRoot root,
                                     bool primary, bool last, std::function<void()> relocate) {
   std::vector<MenuEntry> actions;
-  actions.emplace_back(MenuItem(app::strings::project_alias, [=] {
+  actions.emplace_back(MenuItem(app::images::ic_edit, app::strings::project_alias, [=] {
     dialogs.Show([=](DialogContext d) {
       return EditName(d, app::strings::project_alias, root.alias, [=](std::string alias) {
         auto tree = host->Projects();
@@ -67,7 +67,7 @@ std::vector<MenuEntry> RootActions(Host host, DialogHandle dialogs, std::string 
       });
     });
   }));
-  if (!primary) actions.emplace_back(MenuItem(app::strings::project_primary, [=] {
+  if (!primary) actions.emplace_back(MenuItem(app::images::ic_star, app::strings::project_primary, [=] {
     auto tree = host->Projects();
     if (auto p = tree.Find(id)) {
       auto it = std::ranges::find(p->roots, root.id, &ProjectRoot::id);
@@ -75,8 +75,8 @@ std::vector<MenuEntry> RootActions(Host host, DialogHandle dialogs, std::string 
       host->SaveProjects(std::move(tree));
     }
   }));
-  actions.emplace_back(MenuItem(app::strings::project_relocate, std::move(relocate)));
-  if (!primary || last) actions.emplace_back(MenuItem(app::strings::project_detach, [=] {
+  actions.emplace_back(MenuItem(app::images::ic_folder_open, app::strings::project_relocate, std::move(relocate)));
+  if (!primary || last) actions.emplace_back(MenuItem(app::images::ic_window_close, app::strings::project_detach, [=] {
     dialogs.Show(app::strings::project_detach, root.alias, app::strings::project_detach, app::strings::cancel, [=] {
       auto tree = host->Projects();
       if (tree.Detach(id, root.folder)) host->SaveProjects(std::move(tree));
@@ -412,10 +412,10 @@ void MoveChat(DialogHandle dialogs, Host host, std::string chat, std::string pro
 
 std::vector<MenuEntry> ChatDestinations(DialogHandle dialogs, Host host, std::string chat) {
   std::vector<MenuEntry> items;
-  items.emplace_back(MenuItem(app::strings::project_unassigned, [=] { MoveChat(dialogs, host, chat, {}); }));
+  items.emplace_back(MenuItem(app::images::ic_chat, app::strings::project_unassigned, [=] { MoveChat(dialogs, host, chat, {}); }));
   const auto& tree = host->Projects();
   for (const auto& p : tree.nodes) if (!p.group)
-    items.emplace_back(MenuItem(tree.Path(p.id), [=, id = p.id] { MoveChat(dialogs, host, chat, id); }));
+    items.emplace_back(MenuItem(app::images::ic_project, tree.Path(p.id), [=, id = p.id] { MoveChat(dialogs, host, chat, id); }));
   return items;
 }
 
@@ -450,16 +450,16 @@ View ProjectActions(std::string id) {
     if (p->group) {
       for (bool group : {true, false}) {
         auto title = group ? app::strings::new_group : app::strings::new_project;
-        items.emplace_back(MenuItem(title, [=] {
+        items.emplace_back(MenuItem(group ? app::images::ic_folder_plus : app::images::ic_project_plus, title, [=] {
           ShowNewNodeDialog(dialogs, host, id, group);
         }));
       }
     } else {
-      items.emplace_back(MenuItem(app::strings::new_chat, [=] {
+      items.emplace_back(MenuItem(app::images::ic_side_chat, app::strings::new_chat, [=] {
         workspace->ReturnToChat();
         host->NewProjectChat(id);
       }));
-      items.emplace_back(MenuItem(app::strings::edit_project, [=] {
+      items.emplace_back(MenuItem(app::images::ic_edit, app::strings::edit_project, [=] {
         const auto node = host->Projects().Find(id);
         if (!node) return;
         ProjectDraft initial{.name = TextEditingValue::FromText(node->name), .use_folder_name = false};
@@ -469,19 +469,22 @@ View ProjectActions(std::string id) {
         });
       }));
       if (host->CanOpenFolder()) {
-        items.emplace_back(MenuItem(app::strings::project_add, [=] { tasks.Launch(PickRoot(host, dialogs, picker, id, {})); }));
+        items.emplace_back(MenuItem(app::images::ic_folder_plus, app::strings::project_add, [=] {
+          tasks.Launch(PickRoot(host, dialogs, picker, id, {}));
+        }));
         for (const auto& root : p->roots) {
           bool primary = root.id == p->roots.front().id;
           auto actions = RootActions(host, dialogs, id, root, primary, p->roots.size() == 1, [=] {
             tasks.Launch(PickRoot(host, dialogs, picker, id, root.folder));
           });
-          items.emplace_back(MenuItem((primary ? "★ " : "") + root.alias, std::move(actions)));
+          items.emplace_back(MenuItem(primary ? app::images::ic_star : app::images::ic_folder,
+                                      root.alias, std::move(actions)));
         }
       }
-      items.emplace_back(MenuItem(app::strings::project_rules, [=] { dialogs.Show(RuleEditor, id); }));
+      items.emplace_back(MenuItem(app::images::ic_file_text, app::strings::project_rules, [=] { dialogs.Show(RuleEditor, id); }));
     }
     if (p) {
-      if (p->group) items.emplace_back(MenuItem(app::strings::rename, [=, name = p->name] {
+      if (p->group) items.emplace_back(MenuItem(app::images::ic_edit, app::strings::rename, [=, name = p->name] {
         dialogs.Show([=](DialogContext d) {
           return EditName(d, app::strings::rename, name, [=](std::string value) {
             auto updated = host->Projects();
@@ -497,16 +500,17 @@ View ProjectActions(std::string id) {
         if (updated.Move(id, parent)) host->SaveProjects(std::move(updated));
       };
       std::vector<MenuEntry> destinations;
-      destinations.emplace_back(MenuItem(app::strings::project_top, [=] { move({}); }));
+      destinations.emplace_back(MenuItem(app::images::ic_arrow_up, app::strings::project_top, [=] { move({}); }));
       for (const auto& target : tree.nodes) if (target.group && target.id != id)
-        destinations.emplace_back(MenuItem(tree.Path(target.id), [=, key = target.id] { move(key); }));
-      items.emplace_back(MenuItem(app::strings::project_move, std::move(destinations)));
+        destinations.emplace_back(MenuItem(app::images::ic_group, tree.Path(target.id), [=, key = target.id] { move(key); }));
+      items.emplace_back(MenuItem(app::images::ic_move, app::strings::project_move, std::move(destinations)));
       for (int direction : {-1, 1})
-        items.emplace_back(MenuItem(direction < 0 ? app::strings::project_up : app::strings::project_down, [=] {
+        items.emplace_back(MenuItem(direction < 0 ? app::images::ic_arrow_up : app::images::ic_arrow_down,
+                                    direction < 0 ? app::strings::project_up : app::strings::project_down, [=] {
           auto updated = host->Projects();
           if (updated.Shift(id, direction)) host->SaveProjects(std::move(updated));
         }));
-      items.emplace_back(MenuItem(app::strings::project_remove, [=, group = p->group] {
+      items.emplace_back(MenuItem(app::images::ic_trash, app::strings::project_remove, [=, group = p->group] {
         const auto& current = host->Projects();
         auto details = current.Path(id);
         for (const auto& child : current.nodes) if (child.parent == id) details += "\n" + child.name;
@@ -545,7 +549,7 @@ View ProjectFolders() {
     const bool current = root.folder == member.current;
     if (current) label = root.alias;
     entries.push_back({
-        .label = root.alias,
+        .icon = app::images::ic_folder, .label = root.alias,
         .checked = current,
         .on_click = [=] {
           auto updated = host->Projects();
@@ -555,7 +559,7 @@ View ProjectFolders() {
     });
   }
   entries.push_back({.kind = CheckPopupEntry::Kind::Section});
-  entries.push_back({.label = app::strings::rule_preview, .on_click = [=] { dialogs.Show(Preview); }});
+  entries.push_back({.icon = app::images::ic_file_text, .label = app::strings::rule_preview, .on_click = [=] { dialogs.Show(Preview); }});
   const auto& theme = UseTheme();
   return Row {
     Icon(app::images::ic_folder, 13.0F, theme.colors.on_surface_variant),

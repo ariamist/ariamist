@@ -132,16 +132,17 @@ View ChatRow(kit::SessionSummary row, float indent_left, std::optional<SidebarRo
       actions->Action(std::move(more).With(anchor, CircleHover(theme))
         .OnClick([=] {
           menu.Show(anchor, {
-              MenuItem(app::strings::rename, [dialog, row] {
+              MenuItem(app::images::ic_edit, app::strings::rename, [dialog, row] {
                 dialog.Show([row](DialogContext context) { return RenameDialog(context, row); });
               }),
-              MenuItem(archived ? app::strings::unarchive : app::strings::archive, [state, row, archived] {
+              MenuItem(archived ? app::images::ic_undo : app::images::ic_archive,
+                       archived ? app::strings::unarchive : app::strings::archive, [state, row, archived] {
                 if (archived) state->Update(row, kit::UnarchiveSession{});
                 else state->Update(row, kit::ArchiveSession{});
               }),
-              MenuItem(app::strings::project_move, ChatDestinations(dialog, state, row.id.value)),
+              MenuItem(app::images::ic_move, app::strings::project_move, ChatDestinations(dialog, state, row.id.value)),
               MenuSection{},
-              MenuItem(app::strings::delete_action, [dialog, state, row, title] {
+              MenuItem(app::images::ic_trash, app::strings::delete_action, [dialog, state, row, title] {
                 dialog.Show(app::strings::delete_chat, title, app::strings::delete_action, app::strings::cancel,
                             [state, row] { state->Update(row, kit::DeleteSession{}); });
               }),
@@ -151,19 +152,20 @@ View ChatRow(kit::SessionSummary row, float indent_left, std::optional<SidebarRo
 
 Task<void> PickFolderAsync(std::shared_ptr<FilePicker> picker, std::shared_ptr<AgentAppState> state,
                            std::shared_ptr<Workspace> workspace, DialogHandle dialogs,
-                           State<bool> picking, std::string project = {}) {
+                           std::optional<std::string> project) {
+  const auto session = project ? std::optional{state->active.Get()} : std::nullopt;
   auto selected = co_await picker->OpenDirectoryAsync();
-  picking = false;
-  if (!selected) co_return;
+  if (!selected || (session && *session != state->active.Get())) co_return;
   auto file = selected->AsFile();
   if (!file || selected->Type() != FileType::Directory) {
     state->folder_unavailable = true;
     co_return;
   }
   const auto path = file->Path();
-  ShowTrustFolderDialog(dialogs, path, [state, workspace, path, project = std::move(project)](bool trust) {
+  ShowTrustFolderDialog(dialogs, path, [state, workspace, path, project, session](bool trust) {
+    if (session && *session != state->active.Get()) return;
     workspace->ReturnToChat();
-    state->OpenFolder(path, project, {}, trust);
+    state->OpenFolder(path, project.value_or(""), {}, trust, session);
   });
 }
 
@@ -174,10 +176,10 @@ void LaunchPickFolder(std::shared_ptr<AgentAppState> host,
                       std::shared_ptr<FilePicker> picker,
                       TaskScope tasks,
                       DialogHandle dialogs,
-                      std::string project) {
+                      std::optional<std::string> project) {
   if (!picker || !picker->CanOpenDirectories() || host->busy) return;
-  auto picking = State<bool>{true};
-  tasks.Launch(PickFolderAsync(std::move(picker), std::move(host), std::move(workspace), std::move(dialogs), picking, std::move(project)));
+  tasks.Launch(PickFolderAsync(std::move(picker), std::move(host), std::move(workspace), std::move(dialogs),
+                               std::move(project)));
 }
 
 namespace {
@@ -589,16 +591,16 @@ View FilterButton(std::string key = "sidebar-filter") {
   const bool filtered = archive || sort != SidebarSort::Tree;
   return ActionIcon(app::images::ic_filter, app::strings::sidebar_filter, [workspace, popup, anchor, archive, sort] {
     ShowCheckPopup(popup, anchor, {
-        {.label = app::strings::chats, .checked = !archive,
+        {.icon = app::images::ic_chat, .label = app::strings::chats, .checked = !archive,
          .on_click = [workspace] { workspace->sidebar_archive = false; }},
-        {.label = app::strings::archived, .checked = archive,
+        {.icon = app::images::ic_archive, .label = app::strings::archived, .checked = archive,
          .on_click = [workspace] { workspace->sidebar_archive = true; }},
         {.kind = CheckPopupEntry::Kind::Section},
-        {.label = app::strings::sidebar_sort_tree, .checked = sort == SidebarSort::Tree,
+        {.icon = app::images::ic_group, .label = app::strings::sidebar_sort_tree, .checked = sort == SidebarSort::Tree,
          .on_click = [workspace] { workspace->sidebar_sort = SidebarSort::Tree; }},
-        {.label = app::strings::sidebar_sort_recent, .checked = sort == SidebarSort::Recent,
+        {.icon = app::images::ic_clock, .label = app::strings::sidebar_sort_recent, .checked = sort == SidebarSort::Recent,
          .on_click = [workspace] { workspace->sidebar_sort = SidebarSort::Recent; }},
-        {.label = app::strings::sidebar_sort_title, .checked = sort == SidebarSort::Title,
+        {.icon = app::images::ic_list, .label = app::strings::sidebar_sort_title, .checked = sort == SidebarSort::Title,
          .on_click = [workspace] { workspace->sidebar_sort = SidebarSort::Title; }},
     });
   }, filtered, true, std::move(key), UseCompactWorkspace() ? 40.0F : 22.0F).With(anchor);
@@ -672,20 +674,20 @@ View BranchRow(Branch branch, State<Pages> pages) {
              Tooltip(app::strings::sidebar_new_project_or_group))
           .OnClick([=] {
             std::vector<MenuEntry> items;
-            items.emplace_back(MenuItem(app::strings::new_project, [=] {
+            items.emplace_back(MenuItem(app::images::ic_project_plus, app::strings::new_project, [=] {
               ShowNewNodeDialog(dialogs, host, "", false);
             }));
-            items.emplace_back(MenuItem(app::strings::new_group, [=] {
+            items.emplace_back(MenuItem(app::images::ic_folder_plus, app::strings::new_group, [=] {
               ShowNewNodeDialog(dialogs, host, "", true);
             }));
             if (host->CanOpenFolder()) {
               items.emplace_back(MenuSection{});
-              items.emplace_back(MenuItem(app::strings::open_folder, [=] {
+              items.emplace_back(MenuItem(app::images::ic_folder_open, app::strings::open_folder, [=] {
                 LaunchPickFolder(host, workspace, picker, tasks, dialogs);
               }));
             }
             items.emplace_back(MenuSection{});
-            items.emplace_back(MenuItem(app::strings::project_fold, [=] {
+            items.emplace_back(MenuItem(app::images::ic_compact, app::strings::project_fold, [=] {
               auto updated = host->Projects();
               for (auto& node : updated.nodes) node.collapsed = true;
               updated.collapsed = true;
@@ -1114,19 +1116,19 @@ View ComposerAddMenu() {
     ).OnClick([=, selected_skills = draft.skills, route = draft.review] {
       std::vector<MenuEntry> items;
       if (can_image) {
-        items.emplace_back(MenuItem(app::strings::add_image, [=] {
+        items.emplace_back(MenuItem(app::images::ic_image, app::strings::add_image, [=] {
           LaunchPickImages(state, workspace, picker, tasks, img_failed);
         }));
       }
       if (can_skill) {
-        items.emplace_back(MenuItem(skill_label, [=] {
+        items.emplace_back(MenuItem(app::images::ic_skill, skill_label, [=] {
           LaunchSkillsMenu(state, selected_skills, tasks, popup, anchor);
         }));
       }
 #if ARIAMIST_HAS_PLUGINS
       if (workspace->plugins) {
         for (const auto& prompt : workspace->plugins->Prompts()) {
-          items.emplace_back(MenuItem(StringVariant(prompt.name),
+          items.emplace_back(MenuItem(app::images::ic_plugin, StringVariant(prompt.name),
               [plugins = workspace->plugins, draft_text = draft.text, id = prompt.plugin_id] {
                 auto text = plugins->Prompt(id);
                 if (!text.empty()) draft_text = TextEditingValue::FromText(std::move(text));
@@ -1135,32 +1137,32 @@ View ComposerAddMenu() {
       }
 #endif
       if (can_folder) {
-        items.emplace_back(MenuItem(app::strings::project_add, [=] {
+        items.emplace_back(MenuItem(app::images::ic_folder_plus, app::strings::project_add, [=] {
           LaunchPickFolder(state, workspace, picker, tasks, dialogs, project_id);
         }));
       }
       if (!items.empty()) items.emplace_back(MenuSection{});
       if (can_history) {
-        items.emplace_back(MenuItem(app::strings::review_history, [=] {
+        items.emplace_back(MenuItem(app::images::ic_history, app::strings::review_history, [=] {
           dialogs.Show([=](DialogContext d) { return VersionListDialog(d, chat, route); });
         }));
       }
       if (can_rules) {
-        items.emplace_back(MenuItem(app::strings::rule_preview, [dialogs] {
+        items.emplace_back(MenuItem(app::images::ic_file_text, app::strings::rule_preview, [dialogs] {
           dialogs.Show(RulePreviewDialog);
         }));
       }
       if (can_collab) {
-        items.emplace_back(MenuItem(app::strings::exchange, [dialogs] {
+        items.emplace_back(MenuItem(app::images::ic_exchange, app::strings::exchange, [dialogs] {
           dialogs.Show(CollaborationDialog);
         }));
       }
       if (chat) {
-        items.emplace_back(MenuItem(app::strings::agent_activity, [=] {
+        items.emplace_back(MenuItem(app::images::ic_agents, app::strings::agent_activity, [=] {
           dialogs.Show([=](DialogContext d) { return AgentActivityDialog(d, chat); });
         }));
       }
-      items.emplace_back(MenuItem(app::strings::mcp_servers, [dialogs] {
+      items.emplace_back(MenuItem(app::images::ic_plug, app::strings::mcp_servers, [dialogs] {
         dialogs.Show(McpDialog);
       }));
       menu.Show(anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
@@ -1221,7 +1223,7 @@ View SideChatPanel(std::uint64_t id) {
     kit::AgentChatOptions options{.composer = {.draft = draft}};
     options.composer.run_controls = kit::AgentChatRunControls{
         .next = side_options,
-        .describe = [state](const kit::RunStartBinding& binding) { return state->Describe(binding.model); },
+        .describe = [state](const kit::RunStartBinding& binding) { return state->Describe(binding.model, false); },
     };
     EnableQueueReordering(*options.composer.run_controls, current);
     options.selection = kit::AgentChatTextSelection::Binding{std::shared_ptr<const kit::AgentChatTextSelection>{}};
@@ -1380,6 +1382,18 @@ void CloseRightTab(const std::shared_ptr<ToolPane>& pane, std::uint64_t id) {
 
 } // namespace
 
+static auto RightTabInfo(RightTabKind kind) {
+  switch (kind) {
+    case RightTabKind::SideChat: return std::pair{app::images::ic_side_chat, app::strings::side_chat_tab};
+    case RightTabKind::Context: return std::pair{app::images::ic_info, app::strings::context_tab};
+    case RightTabKind::Terminal: return std::pair{app::images::ic_terminal, app::strings::terminal_tab};
+    case RightTabKind::Browser: return std::pair{app::images::ic_globe, app::strings::browser_tab};
+    case RightTabKind::Changes: return std::pair{app::images::ic_git, app::strings::changes_tab};
+    case RightTabKind::Files: return std::pair{app::images::ic_folder, app::strings::files_tab};
+  }
+  std::unreachable();
+}
+
 [[huxerui::composable]]
 View RightSidebarHeader() {
   auto workspace = UseService<Workspace>();
@@ -1399,17 +1413,7 @@ View RightSidebarHeader() {
   tab_items.reserve(tabs.size());
   for (const auto& tab : tabs) {
     const bool active = tab.id == active_id;
-    const auto [icon, label] = [kind = tab.kind] {
-      switch (kind) {
-        case RightTabKind::SideChat: return std::pair{app::images::ic_side_chat, app::strings::side_chat_tab};
-        case RightTabKind::Context: return std::pair{app::images::ic_info, app::strings::context_tab};
-        case RightTabKind::Terminal: return std::pair{app::images::ic_terminal, app::strings::terminal_tab};
-        case RightTabKind::Browser: return std::pair{app::images::ic_globe, app::strings::browser_tab};
-        case RightTabKind::Changes: return std::pair{app::images::ic_git, app::strings::changes_tab};
-        case RightTabKind::Files: return std::pair{app::images::ic_folder, app::strings::files_tab};
-      }
-      std::unreachable();
-    }();
+    const auto [icon, label] = RightTabInfo(tab.kind);
     const auto foreground = active ? theme.colors.on_surface : theme.colors.on_surface_variant;
     tab_items.push_back(Row {
       Icon(icon, 15.0F, foreground),
@@ -1438,15 +1442,19 @@ View RightSidebarHeader() {
       Row(std::move(tab_items)).With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center)),
     }.ScrollAxis(Axis::Horizontal).With(Grow(), Padding(EdgeInsets::Symmetric(0.0F, 6.0F))),
     ActionIcon(app::images::ic_plus, app::strings::right_tab_add, [workspace, pane, menu, anchor] {
+      const auto item = [workspace, pane](RightTabKind kind) {
+        const auto [icon, label] = RightTabInfo(kind);
+        return MenuItem(icon, label, [workspace, pane, kind] { AddRightTab(workspace, pane, kind); });
+      };
       menu.Show(anchor, {
-          MenuItem(app::strings::side_chat_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::SideChat); }),
-          MenuItem(app::strings::context_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Context); }),
-          MenuItem(app::strings::terminal_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Terminal); }),
-          MenuItem(app::strings::browser_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Browser); }),
+          item(RightTabKind::SideChat),
+          item(RightTabKind::Context),
+          item(RightTabKind::Terminal),
+          item(RightTabKind::Browser),
 #if ARIAMIST_DESKTOP && ARIAMIST_HAS_GIT
-          MenuItem(app::strings::changes_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Changes); }),
+          item(RightTabKind::Changes),
 #endif
-          MenuItem(app::strings::files_tab, [workspace, pane] { AddRightTab(workspace, pane, RightTabKind::Files); }),
+          item(RightTabKind::Files),
       });
     }, false, true, "right-tab-add", compact ? 40.0F : 24.0F).With(anchor),
   }.With(Frame{.height = height},

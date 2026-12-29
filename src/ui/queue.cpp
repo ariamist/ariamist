@@ -25,8 +25,8 @@ View MovableInput(View content, QueueDrag row, std::optional<kit::QueueItemId> p
   const auto destination = UseState(false);
   const auto open = [=] {
     std::vector<MenuEntry> actions;
-    if (previous) actions.emplace_back(MenuItem(app::strings::queue_move_up, [=] { move(row.item, *previous); }));
-    if (next) actions.emplace_back(MenuItem(app::strings::queue_move_down, [=] { move(row.item, *next); }));
+    if (previous) actions.emplace_back(MenuItem(app::images::ic_arrow_up, app::strings::queue_move_up, [=] { move(row.item, *previous); }));
+    if (next) actions.emplace_back(MenuItem(app::images::ic_arrow_down, app::strings::queue_move_down, [=] { move(row.item, *next); }));
     menu.Show(anchor, std::move(actions));
   };
   const float size = UseCompactWorkspace() ? 40.0F : 30.0F;

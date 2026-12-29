@@ -148,11 +148,12 @@ View WorkspaceTitleBar() {
       if (shell->hidden) shell->Show();
       return;
     }
+    // Native tray menus require raster ImageAsset resources, even for monochrome icons.
     ShowTray(tray, {
         .tooltip = "Ariamist",
         .menu = {
-            MenuItem(show_label, [shell] { shell->Show(); }),
-            MenuItem(new_label, [shell, state, workspace] {
+            MenuItem(app::images::ariamist, show_label, [shell] { shell->Show(); }),
+            MenuItem(app::images::tray_side_chat, new_label, [shell, state, workspace] {
               shell->Show();
               workspace->LeaveProvider([workspace, state] {
                 workspace->ReturnToChat();
@@ -160,7 +161,7 @@ View WorkspaceTitleBar() {
               });
             }),
             MenuSection{},
-            MenuItem(quit_label, [shell] {
+            MenuItem(app::images::tray_window_close, quit_label, [shell] {
               shell->force_quit = true;
               if (shell->window) shell->window->Close();
             }),

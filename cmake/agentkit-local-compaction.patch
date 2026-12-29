@@ -1,0 +1,274 @@
+--- a/include/huxerui/agentkit/runtime.h
++++ b/include/huxerui/agentkit/runtime.h
+@@ -14,6 +14,7 @@
+ #include <huxerui/agentkit/project.h>
+ #include <huxerui/agentkit/goals.h>
+ #include <huxerui/agentkit/skill.h>
++#include <span>
+ 
+ namespace huxerui::agentkit {
+ 
+@@ -375,6 +376,15 @@
+   JsonSchema payload_schema;
+   /// Handler that prepares input for the resulting Run.
+   ArtifactActionHandler prepare;
++};
++
++/// Optional host policy for reducing completed conversation history.
++struct HistoryCompaction {
++  enum class Mode { Hybrid, Local, Model };
++  Mode mode = Mode::Model;
++  using Estimate = std::uint64_t (*)(std::string_view);
++  /// Empty result declines local extraction. Only Hybrid may then request a model summary.
++  std::string (*extract)(std::span<const ModelItem>, std::uint64_t budget, Estimate, Mode) = nullptr;
+ };
+ 
+ /// @brief Application-owned execution, policy and persistence adapters passed to AgentRuntime::Create().
+@@ -417,6 +427,8 @@
+   std::size_t max_delegation_depth = 3;
+   /// Maximum concurrently scheduled delegated Runs in a tree.
+   std::size_t max_parallel_delegates = 4;
++  /// Resolved when automatic or explicit context compaction starts.
++  std::function<HistoryCompaction()> history_compaction;
+ };
+ 
+ /// @brief Application-scoped engine that owns registrations, session state and execution tasks.
+--- a/src/run.cpp
++++ b/src/run.cpp
+@@ -5,6 +5,9 @@
+ 
+ #include <algorithm>
+ #include <nlohmann/json.hpp>
++#include <map>
++#include <set>
++#include <utility>
+ 
+ namespace huxerui::agentkit::detail {
+ namespace {
+@@ -336,12 +339,31 @@
+ void ShortenOldToolResults(RunExecution& run, ModelTurnRequest& request, std::size_t offset,
+     std::uint64_t& used, std::uint64_t limit) {
+   const auto newest = MostRecentToolBatch(run.items);
++  // Repeated successful full-file reads supersede older snapshots with the same arguments.
++  // Preserve the result and its call ID even when the old bytes are no longer needed.
++  std::map<std::string, std::string> reads;
++  std::map<std::string, std::size_t> latest;
++  std::set<std::size_t> stale;
++  for (std::size_t i = 0; i < run.items.size(); ++i) {
++    if (auto call = std::get_if<ModelToolCall>(&run.items[i])) {
++      if (call->name == "read_file") reads[call->provider_call_id] = ToWireJson(call->arguments).dump();
++    } else if (auto result = std::get_if<ModelToolResult>(&run.items[i])) {
++      auto read = reads.extract(result->provider_call_id);
++      if (read.empty() || result->error || !result->value) continue;
++      auto [it, first] = latest.emplace(read.mapped(), i);
++      if (!first) stale.insert(std::exchange(it->second, i));
++    }
++  }
+   for (std::size_t i = 0; i < newest && used > limit; ++i) {
+     auto* result = std::get_if<ModelToolResult>(&run.items[i]);
+     if (!result) continue;
+-    auto shortened = ShortenToolResult(*result);
++    auto shortened = stale.contains(i)
++        ? std::optional{JsonValue{std::string("Superseded by a later read of the same file.")}}
++        : ShortenToolResult(*result);
+     if (!shortened) continue;
+     const auto before = EstimateTokens(run.items[i]);
++    if (stale.contains(i) && before <= EstimateTokens(ModelItem{ModelToolResult{
++            .provider_call_id = result->provider_call_id, .value = shortened}})) continue;
+     result->value = std::move(*shortened);
+     request.items[offset + i] = *result;
+     const auto after = EstimateTokens(run.items[i]);
+@@ -447,12 +469,40 @@
+   used = EstimateTokens(request);
+   record_usage();
+   const auto summary_tokens = std::min<std::uint64_t>(512, limits.max_output_tokens.value_or(512));
++  const auto policy = state.options.history_compaction ? state.options.history_compaction() : HistoryCompaction{};
+   while (used > limit) {
+     const auto& history = run.model_history;
+     if (run.stop.stop_requested()) co_return Fail<void>(ErrorCode::AlreadyClosed, "Run closed");
+     if (authorized_at != state.access_revision)
+       co_return Fail<void>(ErrorCode::Conflict, "Model input access changed during context compaction");
+     if (history.messages.empty()) co_return exhausted("Current input and reserved work exceed the model context window");
++    if (policy.mode != HistoryCompaction::Mode::Model) {
++      // Select a prefix of whole historical messages. Leave the current input and tool pairs intact.
++      const auto overhead = EstimateTokens(ModelItem{SummaryItem("")});
++      const auto needed = used - limit + overhead;
++      std::size_t count = 0, end = 0;
++      std::uint64_t cost = 0;
++      for (const auto& [ref, next] : history.messages) {
++        if (next <= end || next > run.items.size())
++          co_return Fail<void>(ErrorCode::InvalidState, "Invalid history boundary");
++        while (end < next) cost += EstimateTokens(run.items[end++]);
++        ++count;
++        if (cost >= needed + 512) break;
++      }
++      if (cost <= needed) co_return exhausted("No room for a history summary alongside the current input");
++      const auto room = std::min<std::uint64_t>(512, cost - needed);
++      auto text = policy.extract ? policy.extract(std::span(run.items).first(end), room, EstimateTokens, policy.mode)
++                                 : std::string{};
++      if (!text.empty() && EstimateTokens(ModelItem{SummaryItem(text)}) <= cost - (used - limit)) {
++        if (!ReplaceHistoryPrefix(run, request, *model.provider, offset, count, std::move(text)))
++          co_return exhausted("Could not rebase after local compaction");
++        used = EstimateTokens(request);
++        record_usage();
++        continue;
++      }
++      if (policy.mode == HistoryCompaction::Mode::Local)
++        co_return exhausted("Local summary does not fit the remaining context");
++    }
+     const auto budget = state.RunBudget(run);
+     if (run.view.usage.model_turns + 1 >= budget.model_turns.value_or(32) || AtTokenBudget(run, budget))
+       co_return Fail<void>(ErrorCode::BudgetExceeded, "The Run has no budget for context compaction and the next model turn");
+@@ -1437,15 +1487,19 @@
+     co_return Fail<CommandReceipt>(ErrorCode::InvalidState, "Session is not open");
+   if (session.summary.active_run || session.consuming || session.summary.queued_inputs)
+     co_return Fail<CommandReceipt>(ErrorCode::Busy, "Finish active or queued work before compacting context");
+-  auto binding = co_await self->ResolveStart(session, user, start);
+-  if (!binding.Succeeded()) co_return Result::Failure(binding.Error());
+-  auto permit = self->Request(user, Capability::SendToModel, &session);
+-  permit.run_configuration = binding.Value();
+-  permit.recipient_model = binding.Value().model.id;
+-  auto allowed = co_await self->Require(std::move(permit));
+-  if (!allowed.Succeeded()) co_return Result::Failure(allowed.Error());
+-  const auto* model = self->ResolveModel(binding.Value().model);
+-  if (!model) co_return Fail<CommandReceipt>(ErrorCode::Conflict, "Model registration changed");
++  const auto policy = self->options.history_compaction ? self->options.history_compaction() : HistoryCompaction{};
++  const ModelRegistration* model = nullptr;
++  if (policy.mode != HistoryCompaction::Mode::Local) {
++    auto binding = co_await self->ResolveStart(session, user, start);
++    if (!binding.Succeeded()) co_return Result::Failure(binding.Error());
++    auto permit = self->Request(user, Capability::SendToModel, &session);
++    permit.run_configuration = binding.Value();
++    permit.recipient_model = binding.Value().model.id;
++    auto allowed = co_await self->Require(std::move(permit));
++    if (!allowed.Succeeded()) co_return Result::Failure(allowed.Error());
++    model = self->ResolveModel(binding.Value().model);
++    if (!model) co_return Fail<CommandReceipt>(ErrorCode::Conflict, "Model registration changed");
++  }
+ 
+   struct Entry {
+     MessageRef ref;
+@@ -1492,55 +1546,75 @@
+   if (begin >= entries.size())
+     co_return Fail<CommandReceipt>(ErrorCode::InvalidState, "There is no new conversation content to compact");
+ 
+-  const auto max_output = model->context_limits.max_output_tokens;
+-  const auto summary_tokens = max_output && *max_output ? std::min<std::uint64_t>(512, *max_output) : std::uint64_t{512};
+-  const auto instruction = SummaryInstruction(summary_tokens);
+-  const auto hint = SummaryHint("Update the context summary for future turns.");
+-  const bool limited = model->context_limits.context_window || model->context_limits.max_input_tokens;
+-  const auto input_limit = limited ? ModelInputLimit(model->context_limits, summary_tokens + 128) : std::uint64_t{8192};
+-  const auto base_tokens = EstimateTokens(instruction) + EstimateTokens(hint) + 64;
+-
+-  while (begin < entries.size()) {
+-    const auto summary_overhead = rolling.empty() ? std::uint64_t{0} :
+-        EstimateTokens(ModelItem{ModelContent{ModelContent::Role::Context, "Existing summary of earlier conversation:\n" + rolling}}) + 16;
+-    const auto fixed = base_tokens + summary_overhead + summary_tokens;
+-    const auto chunk_budget = input_limit > fixed ? input_limit - fixed : std::uint64_t{2048};
+-    std::vector<ModelItem> chunk;
+-    std::uint64_t chunk_tokens = 0;
++  if (policy.mode != HistoryCompaction::Mode::Model) {
++    std::vector<ModelItem> items;
++    if (!rolling.empty()) items.push_back(SummaryItem(rolling));
++    for (auto i = begin; i < entries.size(); ++i)
++      for (auto& item : entries[i].items) items.push_back(std::move(item));
++    auto text = policy.extract ? policy.extract(items, 512, EstimateTokens, policy.mode) : std::string{};
++    if (!text.empty() && EstimateTokens(std::string_view(text)) <= 512) {
++      rolling = std::move(text);
++      while (begin < entries.size()) summarized.push_back(entries[begin++].ref);
++    } else if (policy.mode == HistoryCompaction::Mode::Local) {
++      co_return Fail<CommandReceipt>(ErrorCode::BudgetExceeded, "Could not extract a local summary");
++    } else {
++      auto index = rolling.empty() ? 0u : 1u;
++      for (auto i = begin; i < entries.size(); ++i)
++        for (auto& item : entries[i].items) item = std::move(items[index++]);
++    }
++  }
++
++  if (begin < entries.size()) {
++    const auto max_output = model->context_limits.max_output_tokens;
++    const auto summary_tokens = max_output && *max_output ? std::min<std::uint64_t>(512, *max_output) : std::uint64_t{512};
++    const auto instruction = SummaryInstruction(summary_tokens);
++    const auto hint = SummaryHint("Update the context summary for future turns.");
++    const bool limited = model->context_limits.context_window || model->context_limits.max_input_tokens;
++    const auto input_limit = limited ? ModelInputLimit(model->context_limits, summary_tokens + 128) : std::uint64_t{8192};
++    const auto base_tokens = EstimateTokens(instruction) + EstimateTokens(hint) + 64;
++
+     while (begin < entries.size()) {
+-      std::uint64_t cost = 0;
+-      for (const auto& item : entries[begin].items) cost += EstimateTokens(item);
+-      if (!chunk.empty() && chunk_tokens + cost > chunk_budget) break;
+-      for (auto& item : entries[begin].items) chunk.push_back(std::move(item));
+-      chunk_tokens += cost;
+-      summarized.push_back(entries[begin].ref);
+-      ++begin;
+-      if (chunk_tokens >= chunk_budget) break;
+-    }
+-    RunExecution temporary;
+-    temporary.view.id = RunId{MakeId()};
+-    temporary.view.session = id;
+-    temporary.view.agent = session.summary.agent;
+-    temporary.view.model = model->ref;
+-    temporary.view.state = RunState::Running;
+-    temporary.view.usage = Usage{};
+-    temporary.principal = user;
+-    temporary.model_boundary = true;
+-    ModelTurnRequest request{.turn = {MakeId()}, .run = temporary.view.id, .provider = model->ref,
+-        .allow_server_state = false, .instructions = instruction, .items = {},
+-        .deadline = {}, .stop = temporary.stop.get_token()};
+-    request.items.push_back(hint);
+-    if (!rolling.empty()) request.items.push_back(
+-        ModelContent{ModelContent::Role::Context, "Existing summary of earlier conversation:\n" + rolling});
+-    for (auto& item : chunk) request.items.push_back(std::move(item));
+-    auto response = co_await ReadRound(*self, session, temporary, *model, std::move(request),
+-                                       self->access_revision, false);
+-    if (!response.Succeeded()) co_return Result::Failure(response.Error());
+-    auto round = std::move(response).Value();
+-    if (!round.calls.empty() || round.structured ||
+-        round.text.find_first_not_of(" \t\r\n") == std::string::npos)
+-      co_return Fail<CommandReceipt>(ErrorCode::ProtocolError, "The model did not return a usable context summary");
+-    rolling = std::move(round.text);
++      const auto summary_overhead = rolling.empty() ? std::uint64_t{0} :
++          EstimateTokens(ModelItem{ModelContent{ModelContent::Role::Context, "Existing summary of earlier conversation:\n" + rolling}}) + 16;
++      const auto fixed = base_tokens + summary_overhead + summary_tokens;
++      const auto chunk_budget = input_limit > fixed ? input_limit - fixed : std::uint64_t{2048};
++      std::vector<ModelItem> chunk;
++      std::uint64_t chunk_tokens = 0;
++      while (begin < entries.size()) {
++        std::uint64_t cost = 0;
++        for (const auto& item : entries[begin].items) cost += EstimateTokens(item);
++        if (!chunk.empty() && chunk_tokens + cost > chunk_budget) break;
++        for (auto& item : entries[begin].items) chunk.push_back(std::move(item));
++        chunk_tokens += cost;
++        summarized.push_back(entries[begin].ref);
++        ++begin;
++        if (chunk_tokens >= chunk_budget) break;
++      }
++      RunExecution temporary;
++      temporary.view.id = RunId{MakeId()};
++      temporary.view.session = id;
++      temporary.view.agent = session.summary.agent;
++      temporary.view.model = model->ref;
++      temporary.view.state = RunState::Running;
++      temporary.view.usage = Usage{};
++      temporary.principal = user;
++      temporary.model_boundary = true;
++      ModelTurnRequest request{.turn = {MakeId()}, .run = temporary.view.id, .provider = model->ref,
++          .allow_server_state = false, .instructions = instruction, .items = {},
++          .deadline = {}, .stop = temporary.stop.get_token()};
++      request.items.push_back(hint);
++      if (!rolling.empty()) request.items.push_back(
++          ModelContent{ModelContent::Role::Context, "Existing summary of earlier conversation:\n" + rolling});
++      for (auto& item : chunk) request.items.push_back(std::move(item));
++      auto response = co_await ReadRound(*self, session, temporary, *model, std::move(request),
++                                         self->access_revision, false);
++      if (!response.Succeeded()) co_return Result::Failure(response.Error());
++      auto round = std::move(response).Value();
++      if (!round.calls.empty() || round.structured ||
++          round.text.find_first_not_of(" \t\r\n") == std::string::npos)
++        co_return Fail<CommandReceipt>(ErrorCode::ProtocolError, "The model did not return a usable context summary");
++      rolling = std::move(round.text);
++    }
+   }
+ 
+   session.compaction.messages.clear();

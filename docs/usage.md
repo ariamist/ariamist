@@ -101,7 +101,9 @@ In tree view, drag a chat above or below another chat to set its position. Drop 
 
 ### Ami
 
-Open **Settings → Ami** to connect A2A 1.0 services using a service origin or public Agent Card URL. Verify the same-origin JSON-RPC endpoint and enter an optional Bearer token. Open **Ami** in the left sidebar, select a service and submit a text task. You can track multiple tasks, check progress and request cancellation. Only the submitted text is shared with the service. The app remembers service names and endpoints. Tokens and task records are cleared on exit, and remote work can continue. See the [protocol guide](cloud-agent.md) and [local demo](../examples/cloud_agent.py).
+Choose **Ami** in the left sidebar to open a separate chat. Ami only uses A2A. If you have no connections, select **Connect Ami** and enter an A2A 1.0 service origin or public Agent Card URL. Verify the same-origin JSON-RPC endpoint, enter a Bearer token if needed, and return to Ami.
+
+Select a service and press Enter to send a message or Shift+Enter for a new line. Use **New chat** to start a separate conversation and **Chat history** to return to an earlier one on that service. You can answer follow-up questions, check progress and request cancellation. Only the current message and remote conversation or task identifiers are sent. Your local chats and files stay on this device. The app saves service names and endpoints. Tokens, drafts and Ami chat history are cleared on exit. Remote work can continue. See the [protocol guide](cloud-agent.md) and [local demo](../examples/cloud_agent.py).
 
 ### Scheduled tasks
 
@@ -151,7 +153,15 @@ Rotating a key keeps the provider ID and publishes new model revisions. Changing
 
 In the provider editor, expand a model ID to set its token limits and image support independently. New models start with blank limits and image input off. Set **Context window** to the combined input and output capacity and **Max output** to the maximum generated tokens per request. Use positive whole token counts, for example 65536 and 4096. Leave the output blank to use the adapter default. If no context window is specified or reported, Ariamist uses a 131,072-token estimate. With both values set, the input budget reserves the requested output space, so the output must be smaller than the window.
 
-After subtracting the configured output allowance, Ariamist reserves another 10% of the remaining input space. AgentKit can reserve additional space for tools. Before a request exceeds the input budget it shortens older tool output and, if needed, asks the same model to summarize earlier turns. The original messages stay in the conversation. Summary calls consume model tokens. You can still use `/compact` manually.
+After subtracting the configured output allowance, Ariamist reserves another 10% of the remaining input space. AgentKit can reserve additional space for tools. When a request exceeds the input budget it shortens older tool output and tries to reuse an existing summary. The original messages stay in the conversation.
+
+**Settings → General → Context compaction** controls automatic history summaries and the manual `/compact` command.
+
+- **Smart hybrid** (default) removes repeated lines and prioritizes user requirements, decisions, errors and unfinished work. If substantive text would be lost, the current model summarizes the history.
+- **Local only** extracts and, if necessary, shortens earlier text without a summary request. It can omit details. If the current input and reserved work leave no room for a summary, shorten the input or start a new chat.
+- **Selected model** uses the current model for new history summaries.
+
+Model summaries consume extra tokens and can require multiple requests for long conversations. Local extraction adds no model calls. Normal messages and their included context still count toward model usage. Switching modes affects future compaction and keeps existing summaries.
 
 The context meter and automatic compaction use the saved budget. Ariamist sends the output limit with each model request, including connection tests. The provider may enforce a smaller limit. Editing only these values or reasoning effort can reuse the saved credential. Changes create a new model revision for subsequent requests.
 
@@ -203,6 +213,10 @@ In the receiving chat, open **Collaboration** to check the source and deadline. 
 
 ## Projects and folders
 
+If the assistant can only delegate tasks or ask questions, check the folder and tools available to this chat. On desktop, choose **Add workspace folder** above the composer. Choose a directory you trust, or leave it untrusted and use **Allow access** to review the model and endpoint before granting access. An unassigned chat moves into a new project named after the folder. A chat in an empty project stays there. Both keep their history.
+
+Folder access enables local file tools and supported command tools. Edits and commands follow the chat’s approval policy. For web search, connect an **MCP server** that provides search and approve its use in this chat. Opening the Browser tab alone does not give the model web access.
+
 Linux uses the desktop FileChooser portal. On Wayland, Ariamist exports a temporary window handle to associate the chooser with the requesting window when the compositor supports it. X11 uses the native window ID. Selecting a folder still requires the usual workspace permission checks.
 
 Hover anywhere on a sidebar row to reveal its actions, or use Tab to focus a button. Buttons stay visible on Android, iOS and narrow Web screens.
@@ -228,6 +242,30 @@ Switch folders using the alias next to the path above the composer. **Allow acce
 On desktop, open **+ → Changes** in the right sidebar for the current authorized folder. **Unstaged** compares working files with the index and includes untracked files. **Staged** compares the index with HEAD. A file can appear in both groups. If you opened a subfolder, the list stays inside that folder.
 
 Select a file to read its diff. Use the back arrow to return to the list or refresh to pick up external edits. The panel also refreshes when reopened or when a run finishes. This view is read-only. Binary files have no text preview. Previews are limited to 1 MiB or 10,000 lines and stop at lines larger than 16 KiB.
+
+### Answer an agent question
+
+In the main chat, a model with tool calling enabled can use `ask_user` to pause a task for your input. A card above the composer shows one question at a time. A recommendation is a hint and leaves the choice to you.
+
+- For a single choice, select an option or type your own answer. Typing replaces the selection.
+- For multiple choices, select one or more options, add a note, or just type an answer.
+- For a free-text question, enter your answer in the card.
+
+Use **Next** and **Back** to review the group. **Skip** clears the current answer and moves on. **Submit** on the last question sends the answers together to the current model and resumes the task. Skipping the last question also submits the group. Skipped questions are marked explicitly. Answers never grant workspace permissions or approve tool execution. Avoid entering credentials in responses.
+
+Each call can include up to six questions and eight options per question. The tool is available in regular and folder chats and eligible tool-enabled agent presets. Side chats, Echo, environment models and text-only providers do not offer it.
+
+### Inline predictions
+
+In the main chat, type at the end of a draft and pause. Press **Tab** to insert a gray suggestion or **Esc** to dismiss it. Copying or sending the draft excludes the suggestion until you accept it. With no visible suggestion, Tab keeps its normal focus behavior.
+
+Choose a mode in **Settings → General → Inline predictions**.
+
+- **Local** (default) matches the end of your draft against your recent messages in this chat and common Chinese and English phrases. It uses no model tokens.
+- **Selected model** sends the unsent draft to the selected provider after an 800 ms pause. Each request may cost tokens even if you ignore the result. It includes a completion instruction and up to 1,024 bytes of draft text, without chat history, attachments or tools. The output limit is at most 32 tokens. Predictions are separate from chat runs. The built-in Echo model uses local matching.
+- **Off** disables both modes.
+
+The composer skips slash commands, drafts over 1,024 UTF-8 bytes, active text selections and unfinished IME input. Accepted text is part of the normal message when you send it.
 
 ### Composer commands
 

@@ -895,6 +895,18 @@ View GeneralSection(bool show_header = true) {
   };
   const std::size_t lang_index = language == "en" ? 1 : language == "zh" ? 2 : 0;
 
+  const auto prediction = state->Preference("draft_prediction");
+  const auto compaction = state->Preference("context_compaction");
+  const std::vector<ChoiceItem> compaction_modes{
+      {"compaction-hybrid", app::strings::compaction_hybrid, ""},
+      {"compaction-local", app::strings::compaction_local, ""},
+      {"compaction-model", app::strings::compaction_model, ""},
+  };
+  const std::vector<ChoiceItem> prediction_modes{
+      {"prediction-local", app::strings::prediction_local, ""},
+      {"prediction-model", app::strings::prediction_model, ""},
+      {"prediction-off", app::strings::prediction_off, ""},
+  };
   const bool queue_default = state->Preference("send_mode") == "queue";
   const std::vector<ChoiceItem> send_modes{
       {"send-mode-steer", app::strings::send_mode_steer, ""},
@@ -920,6 +932,18 @@ View GeneralSection(bool show_header = true) {
                 state->SetPreference("send_mode", idx == 1 ? "queue" : "steer");
               }).With(Frame{.width = 176.0F}).Key("setting-send-mode"),
           app::strings::settings_send_mode_desc),
+      SettingRow(app::strings::settings_prediction,
+          Select(prediction_modes, prediction == "model" ? 1 : prediction == "off" ? 2 : 0, ChoiceText)
+              .OnChanged([state](std::size_t idx) {
+                state->SetPreference("draft_prediction", idx == 1 ? "model" : idx == 2 ? "off" : "local");
+              }).With(Frame{.width = 176.0F}).Key("setting-prediction"),
+          app::strings::settings_prediction_desc),
+      SettingRow(app::strings::settings_compaction,
+          Select(compaction_modes, compaction == "local" ? 1 : compaction == "model" ? 2 : 0, ChoiceText)
+              .OnChanged([state](std::size_t idx) {
+                state->SetPreference("context_compaction", idx == 1 ? "local" : idx == 2 ? "model" : "hybrid");
+              }).With(Frame{.width = 176.0F}).Key("setting-compaction"),
+          app::strings::settings_compaction_desc),
       SettingRow(app::strings::settings_notifications,
           Switch(state->Preference("task_notifications") == "on").OnChanged([=](bool on) {
             denied = false;
@@ -1526,12 +1550,13 @@ std::vector<MenuEntry> ModelMenu(const std::shared_ptr<AgentAppState>& state, co
                                  const std::shared_ptr<Workspace>& workspace) {
   const bool grouped = state->Preference("model_layout") != "flat";
   std::vector<MenuEntry> entries;
-  entries.emplace_back(MenuItem(grouped ? app::strings::models_flat : app::strings::models_group, [state, grouped] {
+  entries.emplace_back(MenuItem(grouped ? app::images::ic_list : app::images::ic_group,
+                                grouped ? app::strings::models_flat : app::strings::models_group, [state, grouped] {
     state->SetPreference("model_layout", grouped ? "flat" : "grouped");
   }));
   entries.emplace_back(MenuSection{});
   auto item = [state](const ModelVersion& model, const std::string& label) {
-    return MenuItem(label, [state, id = model.ref.id] { state->SelectModel(id); })
+    return MenuItem(app::images::ic_model, label, [state, id = model.ref.id] { state->SelectModel(id); })
         .Checked(state->next->model && state->next->model->id == model.ref.id);
   };
   auto providers = state->Providers();
@@ -1551,17 +1576,20 @@ std::vector<MenuEntry> ModelMenu(const std::shared_ptr<AgentAppState>& state, co
       if (grouped) children.emplace_back(item(model, name));
       else flat.emplace_back(name, item(model, model_counts[name] > 1 ? name + " · " + label : name));
     }
-    if (!children.empty()) entries.emplace_back(MenuItem(label, std::move(children)));
+    if (!children.empty()) {
+      const auto& preset = PresetFor(provider.models.front().endpoint.base_url.value_or(""));
+      entries.emplace_back(MenuItem(preset.logo, label, std::move(children)));
+    }
   }
   std::ranges::stable_sort(flat, {}, &std::pair<std::string, MenuEntry>::first);
   for (auto& row : flat) entries.push_back(std::move(row.second));
   for (const auto& model : state->Models()) {
     if (!model.ref.id.value.starts_with("user-") || model.credential_ref.empty())
-      entries.emplace_back(item(model, model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref)));
+      entries.emplace_back(item(model, model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref, false)));
   }
   if (providers.empty()) {
     entries.emplace_back(MenuSection{});
-    entries.emplace_back(MenuItem(app::strings::provider_new, [workspace] {
+    entries.emplace_back(MenuItem(app::images::ic_plus, app::strings::provider_new, [workspace] {
       workspace->settings_section = kModels;
       workspace->show_settings = true;
     }));

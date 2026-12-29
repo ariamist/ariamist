@@ -149,7 +149,8 @@ public:
   void UpdateMcp(std::string id, McpAction action);
   huxerui::State<std::optional<huxerui::agentkit::ErrorCode>> mcp_error{std::nullopt};
   void OpenFolder(std::string path, std::string project = {}, std::string relocate = {},
-                  std::optional<bool> trust = std::nullopt);
+                  std::optional<bool> trust = std::nullopt,
+                  std::optional<huxerui::agentkit::SessionId> attach_to = std::nullopt);
   void CreateProject(std::string parent, std::string name, std::vector<ProjectFolder> folders = {});
   void EditProject(std::string project, std::string name, std::vector<ProjectFolder> folders);
   std::string ProjectFolderPath(const ProjectRoot& root) const;
@@ -199,6 +200,7 @@ public:
   bool UseTemporaryKey(const huxerui::agentkit::ModelProviderRef& ref, std::string key);
   void SelectModel(huxerui::agentkit::ModelId id, std::optional<std::string> effort = {});
   std::optional<ModelVersion> SelectedModel() const;
+  huxerui::Task<std::string> PredictDraft(std::string text, std::stop_token stop);
   std::function<void()> on_task_completed;
   huxerui::Task<UsageReport> ReadUsage() const;
   void SaveLayout(std::string key, std::string value);
@@ -209,7 +211,7 @@ public:
   void StopCommand(const huxerui::agentkit::SessionId& session, const std::string& call);
   huxerui::Task<std::vector<ShellOption>> AvailableShells() const;
   std::vector<ModelVersion> Models(bool include_disabled = false) const;
-  std::string Describe(const huxerui::agentkit::ModelProviderRef& ref) const;
+  std::string Describe(const huxerui::agentkit::ModelProviderRef& ref, bool show_revision = true) const;
   huxerui::State<huxerui::agentkit::UserRunOptions> next{huxerui::agentkit::UserRunOptions{}};
   huxerui::State<ModelNotice> notice{ModelNotice::None};
   huxerui::agentkit::ModelCapabilities tested_capabilities{};

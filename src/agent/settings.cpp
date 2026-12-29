@@ -86,13 +86,14 @@ std::vector<ModelVersion> AgentAppState::Models(bool include_disabled) const {
   return result;
 }
 
-std::string AgentAppState::Describe(const kit::ModelProviderRef& ref) const {
+std::string AgentAppState::Describe(const kit::ModelProviderRef& ref, bool show_revision) const {
   if (profile_) {
     for (const auto& model : profile_->models) {
       if (model.ref == ref) {
         if (ref.id.value == "ariamist.echo") return model.endpoint.model;
         const auto info = ProviderInfo::Decode(Preference("provider/" + model.credential_ref));
-        const auto label = model.endpoint.model + " · v" + std::to_string(ref.version);
+        auto label = model.endpoint.model;
+        if (show_revision) label += " · v" + std::to_string(ref.version);
         if (!info.name.empty()) return info.name + " / " + label;
         return label;
       }
@@ -193,7 +194,7 @@ void AgentAppState::RefreshSelection() {
   BindSideChat(ref);
   if (folders_) folders_->ModelChanged(active.Get(), ref);
   next = kit::UserRunOptions{.model = ref};
-  model_label = MissingSelection() ? std::string{} : Describe(ref);
+  model_label = MissingSelection() ? std::string{} : Describe(ref, false);
 }
 
 kit::Async<void> AgentAppState::RememberModel(std::string session, std::string id, bool manual,
@@ -328,7 +329,7 @@ void AgentAppState::SaveLayout(std::string key, std::string value) {
 void AgentAppState::SetPreference(std::string key, std::string value) {
   if (key == "sidebar" || key == "appearance") return SaveLayout(std::move(key), std::move(value));
   if (key != "shortcuts" && key != "language" &&
-      key != "tray_enabled" && key != "send_mode" &&
+      key != "tray_enabled" && key != "send_mode" && key != "draft_prediction" && key != "context_compaction" &&
       key != "default_shell" && key != "model_layout" && key != "task_notifications" &&
       key != "minimize_to_tray" && key != "close_action" && key != "connections" && key != "cloud_agents") return;
   if (key == "default_shell" && folders_) folders_->SetShell(value);

@@ -110,21 +110,45 @@ kit::Async<std::string> AgentAppState::ReadFileAsync(std::string path) {
 }
 
 void AgentAppState::OpenFolder(std::string path, std::string project, std::string relocate,
-                               std::optional<bool> trust) {
+                               std::optional<bool> trust, std::optional<kit::SessionId> attach_to) {
   if (busy || !CanOpenFolder()) return;
+  if (attach_to && (*attach_to != active.Get() || projects_.Of(attach_to->value).project != project ||
+                    !trust.has_value() || !relocate.empty())) return;
   busy = true;
   error = std::nullopt;
   folder_unavailable = false;
-  tasks_.Launch([self = shared_from_this(), path = std::move(path), project, relocate, trust]() -> huxerui::Task<void> {
+  tasks_.Launch([self = shared_from_this(), path = std::move(path), project, relocate, trust, attach_to]() mutable -> huxerui::Task<void> {
     auto directory = co_await self->folders_->Inspect(path);
     if (!directory || !self->CanOpenFolder()) {
       self->folder_unavailable = true;
     } else {
       auto id = self->folders_->Identify(*directory);
       auto tree = self->projects_;
+      if (attach_to && project.empty()) {
+        // An ordinary chat keeps its original AgentKit workspace identity. Only its
+        // project membership changes, just as when moving a chat into a project.
+        auto chat = self->conversation.Get();
+        auto snapshot = chat ? chat->Snapshot() : nullptr;
+        if (!snapshot || snapshot->summary.id != *attach_to || snapshot->summary.active_run ||
+            snapshot->summary.pending_interactions || snapshot->summary.queued_inputs) {
+          self->error = kit::AgentError{.code = kit::ErrorCode::InvalidState,
+              .message = "Finish pending work before attaching a folder.", .provider_code = "project_busy"};
+          self->FinishOperation();
+          co_return;
+        }
+        auto name = path.substr(path.find_last_of("/\\") + 1);
+        project = tree.Add({}, name, false);
+        if (project.empty()) project = tree.Add({}, id.value, false);
+        if (project.empty()) {
+          self->folder_unavailable = true;
+          self->FinishOperation();
+          co_return;
+        }
+        tree.Assign(attach_to->value, project, snapshot->summary.workspace.value_or(kit::WorkspaceId{}).value);
+      }
       if (!project.empty()) {
         auto p = tree.Find(project);
-        std::string alias = "root" + std::to_string(p ? p->roots.size() + 1 : 1);
+        std::string alias = p && p->roots.empty() ? "main" : "root" + std::to_string(p ? p->roots.size() + 1 : 1);
         if (p) {
           while (std::ranges::any_of(p->roots, [&](const auto& root) { return root.alias == alias; })) alias += "_";
         }

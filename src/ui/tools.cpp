@@ -307,21 +307,21 @@ View TerminalPanel() {
     auto open_menu = [=, connections = connections, dialogs = dialogs] {
       std::vector<CheckPopupEntry> items;
       items.push_back({
-          .label = app::strings::connection_local,
+          .icon = app::images::ic_terminal, .label = app::strings::connection_local,
           .checked = selected_id.empty(),
           .on_click = [selected_connection] { selected_connection = std::string{}; },
       });
       if (!connections.empty()) items.push_back({.kind = CheckPopupEntry::Kind::Section});
       for (const auto& item : connections) {
         items.push_back({
-            .label = StringVariant(ConnectionLabel(item)),
+            .icon = app::images::ic_plug, .label = StringVariant(ConnectionLabel(item)),
             .checked = selected_id == item.id,
             .on_click = [selected_connection, id = item.id] { selected_connection = id; },
         });
       }
       items.push_back({.kind = CheckPopupEntry::Kind::Section});
       items.push_back({
-          .label = app::strings::connection_manage,
+          .icon = app::images::ic_settings, .label = app::strings::connection_manage,
           .on_click = [dialogs] { dialogs.Show(ConnectionDialog); },
       });
       ShowCheckPopup(popup, anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});

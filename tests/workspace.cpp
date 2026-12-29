@@ -286,14 +286,20 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
       co_await Ready(host);
       host->SelectModel(host->Models().back().ref.id);
       co_await Ready(host);
+      host->OpenFolder(path, {}, {}, true, kit::SessionId{"stale"});
+      Require(!host->busy && !host->Folder(), "A stale picker attached a folder to another chat");
+      host->OpenFolder(path, {}, {}, false, host->active.Get());
+      co_await Ready(host);
+      Require(host->active->value == session && host->conversation.Get() == chat && host->Folder() &&
+              !host->Folder()->granted && !host->FolderTrusted(host->Folder()->id),
+              "Attaching a directory replaced the chat or skipped the trust decision");
       auto tree = host->Projects();
+      auto project = tree.Of(session).project;
       auto group = tree.Add("", "Community", true);
       auto sub = tree.Add(group, "Libraries", true);
-      auto project = tree.Add(sub, "Workspace", false);
-      tree.Assign(session, project, "");
+      Require(tree.Move(project, sub), "Failed to group a newly attached workspace");
+      tree.Find(project)->name = "Workspace";
       host->SaveProjects(tree);
-      co_await Ready(host);
-      host->OpenFolder(path, project);
       co_await Ready(host);
       host->OpenFolder(path + "/docs", project);
       co_await Ready(host);

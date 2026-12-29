@@ -1,0 +1,33 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -298,2 +298,4 @@
+ struct AgentChatComposerOptions {
++  /// Optional host decoration on the editor, with text style, trailing gutter and current focus.
++  std::function<View(View, const TextStyle&, float, bool)> decorate_editor;
+   /// Optional host-owned editor value, including selection and composition.
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -487,2 +487,3 @@
+ View ChatComposerInput(State<TextEditingValue> draft, ViewHandle focus, State<bool> focused,
++                       std::function<View(View, const TextStyle&, float, bool)> decorate,
+                        StringVariant placeholder, const char* key, std::function<void()> submit,
+@@ -503,4 +504,3 @@
+   style.icon_spacing = 2.0F * bar.margin;
+-  return ProvideEnvironment(style, Row{
+-      TextField(draft).TrailingIcon(gutter).Placeholder(std::move(placeholder)).Label(huxerui_agentkit::strings::ui_message)
++  View editor = TextField(draft).TrailingIcon(gutter).Placeholder(std::move(placeholder)).Label(huxerui_agentkit::strings::ui_message)
+           .LineLimits(TextFieldLineLimits::MultiLine((dense && !bubbles) ? 1 : 2, 5)).Variant(TextFieldVariant::Standard)
+@@ -518,4 +518,6 @@
+           })
+-          .OnSubmitted(submit).With(focus, Grow(), ScrollBar{bar}, Enabled(enabled)).Key(key),
+-  }.With(Frame{.min_height = (dense && !bubbles) ? 38.0F : bubbles ? 46.0F : 59.0F},
++          .OnSubmitted(submit).With(focus, Grow(), ScrollBar{bar}, Enabled(enabled)).Key(key);
++  if (decorate) editor = decorate(std::move(editor), style.text_style, style.trailing_icon_size + style.icon_spacing,
++                                  focused.Get() && enabled);
++  return ProvideEnvironment(style, Row{std::move(editor)}.With(Frame{.min_height = (dense && !bubbles) ? 38.0F : bubbles ? 46.0F : 59.0F},
+          // Extend only the editor through the panel inset. The toolbar keeps its own gutter.
+@@ -3468,3 +3470,3 @@
+   }
+-  composer.push_back(ChatComposerInput(draft, composer_focus, composer_focused,
++  composer.push_back(ChatComposerInput(draft, composer_focus, composer_focused, options.composer.decorate_editor,
+       side_chat ? huxerui_agentkit::strings::ui_ask_a_follow_up : huxerui_agentkit::strings::ui_send_a_message,

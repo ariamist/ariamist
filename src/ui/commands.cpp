@@ -98,7 +98,7 @@ void RunCommand(const std::shared_ptr<AgentAppState>& state, const std::shared_p
         SetError(workspace, "/" + std::string(command.name), app::strings::command_busy);
         return;
       }
-      if (state->MissingSelection() || state->MissingKey()) {
+      if (state->Preference("context_compaction") != "local" && (state->MissingSelection() || state->MissingKey())) {
         SetError(workspace, "/" + std::string(command.name), app::strings::command_no_model);
         return;
       }

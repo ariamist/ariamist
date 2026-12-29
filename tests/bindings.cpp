@@ -83,6 +83,18 @@ Task<void> TestBindings(std::string mode, const std::string& base, const std::st
     host->SelectModel(versions.at("B").ref.id);
     co_await Ready(host);
     co_await Send(host, "first");
+    const auto messages = chat->Snapshot()->messages.size();
+    Require((co_await host->PredictDraft("fir", {})) == "st", "local completion missed recent input");
+    host->SetPreference("draft_prediction", "model");
+    co_await Ready(host);
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    Require((co_await host->PredictDraft("cancelled", cancelled.get_token())).empty(), "cancelled prediction");
+    Require((co_await host->PredictDraft("unfinished draft", {})) == "OK", "model completion failed");
+    Require(chat->Snapshot()->messages.size() == messages, "prediction entered conversation history");
+    host->SetPreference("draft_prediction", "off");
+    co_await Ready(host);
+    Require((co_await host->PredictDraft("fir", {})).empty(), "disabled prediction was active");
     co_await Send(host, "second");
     host->NewChat();
     co_await Ready(host);

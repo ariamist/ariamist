@@ -63,7 +63,8 @@ Task<CloudAgent> DiscoverAgent(std::string address) {
   co_return CloudAgent{};
 }
 
-Task<CloudResult> RequestAgent(CloudAgent agent, std::string token, CloudAction action, std::string input) {
+Task<CloudResult> RequestAgent(CloudAgent agent, std::string token, CloudAction action,
+                               std::string input, std::string context_id, std::string task_id) {
   const CloudResult error{CloudStatus::Error};
   if (input.empty()) co_return error;
   const auto id = agentkit::NewCommandId().value;
@@ -72,6 +73,8 @@ Task<CloudResult> RequestAgent(CloudAgent agent, std::string token, CloudAction 
            {"method", send ? "SendMessage" : action == CloudAction::Poll ? "GetTask" : "CancelTask"}};
   if (send) {
     rpc["params"]["message"] = {{"role", "ROLE_USER"}, {"messageId", id}, {"parts", {{{"text", input}}}}};
+    if (!context_id.empty()) rpc["params"]["message"]["contextId"] = context_id;
+    if (!task_id.empty()) rpc["params"]["message"]["taskId"] = task_id;
     rpc["params"]["configuration"] = {{"returnImmediately", true}};
   } else {
     rpc["params"] = {{"id", input}};
@@ -81,23 +84,30 @@ Task<CloudResult> RequestAgent(CloudAgent agent, std::string token, CloudAction 
     co_return error;
   const auto& result = doc["result"];
   CloudResult response;
-  if (send && result.contains("message")) {
-    AppendParts(response.text, result["message"]);
+  const bool direct = send && result.contains("message");
+  if (send && !direct && !result.contains("task")) co_return error;
+  const auto& payload = !send ? result : result[direct ? "message" : "task"];
+  response.context_id = Field(payload, "contextId");
+  if (response.context_id.empty()) response.context_id = context_id;
+  else if (!context_id.empty() && response.context_id != context_id) co_return error;
+  if (direct) {
+    AppendParts(response.text, payload);
     if (response.text.empty()) co_return error;
     response.status = CloudStatus::Completed;
     co_return response;
   }
-  if (send && !result.contains("task")) co_return error;
-  const auto& task = send ? result["task"] : result;
+  const auto& task = payload;
   response.id = Field(task, "id");
   if (response.id.empty() || (!send && response.id != input) || !task.contains("status")) co_return error;
+  if (!task_id.empty() && response.id != task_id) co_return error;
   const auto& status = task["status"];
   const auto state = Field(status, "state");
   if (state == "TASK_STATE_COMPLETED") response.status = CloudStatus::Completed;
   else if (state == "TASK_STATE_WORKING" || state == "TASK_STATE_SUBMITTED") response.status = CloudStatus::Working;
   else if (state == "TASK_STATE_FAILED" || state == "TASK_STATE_REJECTED") response.status = CloudStatus::Failed;
   else if (state == "TASK_STATE_CANCELED") response.status = CloudStatus::Canceled;
-  else if (state == "TASK_STATE_INPUT_REQUIRED" || state == "TASK_STATE_AUTH_REQUIRED") response.status = CloudStatus::Waiting;
+  else if (state == "TASK_STATE_INPUT_REQUIRED") response.status = CloudStatus::Waiting;
+  else if (state == "TASK_STATE_AUTH_REQUIRED") response.status = CloudStatus::AuthRequired;
   else co_return error;
   if (status.contains("message")) AppendParts(response.text, status["message"]);
   if (task.contains("artifacts") && task["artifacts"].is_array())

@@ -242,6 +242,7 @@ huxerui::View ChangesPanel(std::string root, std::size_t completed_runs);
 #endif
 huxerui::View ChatContextBar();
 huxerui::View ComposerHeader();
+huxerui::View PredictiveEditor(huxerui::View editor, huxerui::TextStyle style, float gutter, bool focused);
 bool SubmitComposerCommand(std::shared_ptr<class AgentAppState> state,
                            std::shared_ptr<Workspace> workspace,
                            const std::string& session,
@@ -276,7 +277,7 @@ void LaunchPickFolder(std::shared_ptr<class AgentAppState> host,
                       std::shared_ptr<huxerui::FilePicker> picker,
                       huxerui::TaskScope tasks,
                       huxerui::DialogHandle dialogs,
-                      std::string project = {});
+                      std::optional<std::string> project = std::nullopt);
 void ShowTrustFolderDialog(huxerui::DialogHandle dialogs,
                            std::string path,
                            std::function<void(bool trusted)> on_decide);
@@ -303,6 +304,8 @@ huxerui::View UpdateSettings();
 huxerui::View SettingsPanel(std::vector<huxerui::View> fields, huxerui::View actions);
 huxerui::View AgentActivity();
 huxerui::View Collaboration();
+std::optional<huxerui::View> AskUserCard(const huxerui::agentkit::InteractionSnapshot& item,
+                                        std::shared_ptr<huxerui::agentkit::Conversation> chat);
 std::optional<huxerui::View> ReviewReply(const huxerui::agentkit::InteractionSnapshot& item,
                                          std::shared_ptr<huxerui::agentkit::Conversation> chat);
 huxerui::View PresetsDialog(huxerui::DialogContext dialog);

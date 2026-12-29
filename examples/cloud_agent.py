@@ -47,19 +47,19 @@ class Handler(BaseHTTPRequestHandler):
                 prompt = params["message"]["parts"][0]["text"]
                 if not isinstance(prompt, str):
                     return self.send_error(400)
-                self.tasks[task_id] = (time.monotonic(), prompt, False)
+                self.tasks[task_id] = (time.monotonic(), prompt, False, params["message"].get("contextId") or task_id)
             elif method in ("CancelTask", "GetTask"):
                 task_id = params["id"]
             else:
                 return self.reply({**response, "error": {"code": -32601, "message": "Unknown method"}})
             if task_id not in self.tasks:
                 return self.reply({**response, "error": {"code": -32001, "message": "Unknown task"}})
-            start, prompt, canceled = self.tasks[task_id]
+            start, prompt, canceled, context_id = self.tasks[task_id]
             if method == "CancelTask" and time.monotonic() - start < 6:
                 canceled = True
-                self.tasks[task_id] = (start, prompt, canceled)
+                self.tasks[task_id] = (start, prompt, canceled, context_id)
             state = "CANCELED" if canceled else "COMPLETED" if time.monotonic() - start >= 6 else "WORKING"
-            task = {"id": task_id, "contextId": task_id, "status": {"state": "TASK_STATE_" + state}}
+            task = {"id": task_id, "contextId": context_id, "status": {"state": "TASK_STATE_" + state}}
             if state == "COMPLETED":
                 task["artifacts"] = [{"artifactId": task_id, "parts": [{"text": "Echo: " + prompt}]}]
             self.reply({**response, "result": {"task": task} if method == "SendMessage" else task})

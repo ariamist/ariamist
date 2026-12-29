@@ -36,7 +36,8 @@ def model(body):
     response = messages[-1]["role"] == "tool"
     functions = [t["function"] for t in body.get("tools", [])]
     assert sum(f["name"] == "agentkit_delegate" for f in functions) == 1
-    tools = {f["description"]: f["name"] for f in functions if f["name"] != "agentkit_delegate"}
+    assert sum(f["name"] == "ask_user" for f in functions) == 1
+    tools = {f["description"]: f["name"] for f in functions if f["name"] not in ("agentkit_delegate", "ask_user")}
     prompts.append((prompt, response))
     assert not any("malformed" in key or "private" in key for key in tools)
     if prompt in ("unbound", "newversion"):

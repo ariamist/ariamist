@@ -1,0 +1,52 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -2291,6 +2291,6 @@
+     pending_->reset();
+     reflow_ = Reflow::Idle;
+-    if (activity.delta > 0.0F && activity.metrics.maximum_offset - activity.metrics.offset <= 24.0F && config_.paused.Get())
+-      config_.paused = false;
++    // An explicit scroll away from the tail must take precedence over streamed reflow.
++    config_.paused = activity.metrics.maximum_offset - activity.metrics.offset > 24.0F;
+   }
+ 
+@@ -2307,8 +2307,8 @@
+     const bool resized = width_ > 0.0F && std::abs(width_ - viewport.width) > 0.25F;
+     width_ = viewport.width;
+-    if (resized && at_end_) {
+-      MoveTo(metrics, metrics.maximum_offset);
+-      return PaintInvalidation::None;
+-    }
++    // Virtual rows, tool summaries and the composer can resize after the snapshot
++    // was delivered. Follow the measured tail until the reader scrolls away.
++    if (at_end_ && !config_.paused.Get() && metrics.maximum_offset - metrics.offset > 0.5F &&
++        MoveTo(metrics, metrics.maximum_offset)) return PaintInvalidation::None;
+     if (reading_ && (resized || reflow_ == Reflow::MountingRow)) {
+       if (const auto position = FindReadingPosition(node, viewport, reading_->position)) {
+@@ -2625,6 +2625,8 @@
+         if (track_history && !review_only && !incoming->messages.empty()) {
+           const auto pending = follow_sent_message.Get();
+-          const bool sent = pending && std::ranges::any_of(incoming->messages, [pending](const Message& message) {
+-            return message.author == MessageAuthor::User && message.sequence > *pending;
++          // The flat transcript and separate composers do not set the bubble-mode marker.
++          const auto boundary = pending ? pending : previous ? std::optional{previous->through_sequence} : std::nullopt;
++          const bool sent = boundary && std::ranges::any_of(incoming->messages, [boundary](const Message& message) {
++            return message.author == MessageAuthor::User && message.sequence > *boundary;
+           });
+           if (sent) {
+@@ -2632,5 +2634,5 @@
+             follow_paused = false;
+           }
+-          if (was_loading && requested_history) {
++          if (!sent && was_loading && requested_history) {
+             const auto start = std::ranges::lower_bound(incoming->messages, requested_history->first, {}, &Message::sequence);
+             if (start != incoming->messages.end()) history_scroll = ScrollRequest{start->sequence, ScrollAlignment::Start};
+@@ -2963,5 +2965,8 @@
+     const auto message = position == current->messages.end() ? current->messages.size() - 1 :
+         static_cast<std::size_t>(position - current->messages.begin());
+-    scroll_item = HistoryIndex(activity.get(), message, request->alignment);
++    if (!request->approval && request->alignment == ScrollAlignment::End && rows > earlier)
++      scroll_item = rows - earlier - 1;
++    else
++      scroll_item = HistoryIndex(activity.get(), message, request->alignment);
+   }
+   const auto scroll_metrics = history_controller.Metrics();

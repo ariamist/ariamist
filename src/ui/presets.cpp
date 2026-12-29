@@ -61,6 +61,7 @@ View EditPreset(DialogContext dialog, Preset initial) {
                 for (auto& item : host->Models()) {
                   auto id = item.ref.id;
                   entries.push_back({
+                      .icon = app::images::ic_model,
                       .label = id.value == "ariamist.echo" ? StringVariant(echo) : StringVariant(host->Describe(item.ref)),
                       .checked = id == model.Get(),
                       .on_click = [=] {

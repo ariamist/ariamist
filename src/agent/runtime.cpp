@@ -1,5 +1,7 @@
 #include "storage/diagnostics.h"
 #include "agent/runtime.h"
+#include "agent/compaction.h"
+#include "agent/questions.h"
 #include "agent/exchange.h"
 
 #include <algorithm>
@@ -129,11 +131,18 @@ kit::Async<void> AgentAppState::StartAsync() {
       .store = profile_ ? profile_->store : nullptr,
       .max_delegation_depth = 1,
       .max_parallel_delegates = 2,
+      .history_compaction = [weak = weak_from_this()] {
+        if (auto host = weak.lock()) return CompactionPolicy(host->Preference("context_compaction"));
+        return CompactionPolicy("local");
+      },
   });
   if (!created.Succeeded()) co_return kit::AgentResult<void>::Failure(created.Error());
   runtime_ = std::move(created).Value();
   folders_->BindRuntime(runtime_);
   const auto model_id = model.Value().ref.id;
+  const bool can_ask = model.Value().provider->Capabilities().tool_calls;
+  auto questions = runtime_->RegisterTool(AskUserTool());
+  if (!questions.Succeeded()) co_return questions;
   startup_model_ = model_id;
   model_label = model.Value().endpoint.model;
   if (!profile_) next = kit::UserRunOptions{.model = model.Value().ref};
@@ -167,7 +176,8 @@ kit::Async<void> AgentAppState::StartAsync() {
             .ref = {.id = kDefaultAgent, .version = 1},
             .display_name = "Ariamist Assistant",
             .instructions = "You are Ariamist, a concise cross-platform AI assistant.",
-            .model = model_id, .tool_catalogs = catalogs,
+            .model = model_id, .tools = can_ask ? std::vector<kit::ToolId>{{"ask_user"}} : std::vector<kit::ToolId>{},
+            .tool_catalogs = catalogs,
             .capabilities = {kit::Capability::ReadGoal},
         },
     });

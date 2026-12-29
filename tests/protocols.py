@@ -145,6 +145,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(401)
             return
         prompt = body["messages"][-1]["content"]
+        if prompt == "unfinished draft":
+            if (len(body["messages"]) != 2 or body["messages"][0]["role"] != "system" or
+                    body.get("tools") or body.get("max_completion_tokens", body.get("max_tokens")) != 32):
+                errors.append("Prediction included history or tools, or missed its output limit")
         turns.append((body["model"], prompt))
         run_efforts.append((body["model"], prompt, body.get("reasoning_effort")))
         self.send_response(200)
@@ -215,10 +219,28 @@ class Handler(BaseHTTPRequestHandler):
             rpc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             task = {"id": "fixture", "status": {"state": "TASK_STATE_CANCELED"}}
             if rpc["method"] == "SendMessage":
-                assert rpc["params"] == {"configuration": {"returnImmediately": True},
-                                        "message": {"role": "ROLE_USER", "messageId": rpc["id"], "parts": [{"text": "test"}]}}
-                task = {"task": {"id": "fixture", "status": {"state": "TASK_STATE_WORKING",
-                                 "message": {"parts": [{"text": "started"}]}}}}
+                message = rpc["params"]["message"]
+                prompt = message["parts"][0]["text"]
+                expected = {"role": "ROLE_USER", "messageId": rpc["id"], "parts": [{"text": prompt}]}
+                if prompt != "test":
+                    expected["contextId"] = "thread"
+                if prompt == "answer":
+                    expected["taskId"] = "question"
+                assert rpc["params"] == {"configuration": {"returnImmediately": True}, "message": expected}
+                if prompt == "test":
+                    task = {"task": {"id": "fixture", "contextId": "thread", "status": {"state": "TASK_STATE_WORKING",
+                                     "message": {"parts": [{"text": "started"}]}}}}
+                elif prompt == "follow up":
+                    task = {"task": {"id": "question", "contextId": "thread",
+                                     "status": {"state": "TASK_STATE_INPUT_REQUIRED",
+                                                "message": {"parts": [{"text": "which?"}]}}}}
+                elif prompt == "answer":
+                    task = {"task": {"id": "question", "status": {"state": "TASK_STATE_COMPLETED"}}}
+                elif prompt == "auth":
+                    task = {"task": {"id": "login", "status": {"state": "TASK_STATE_AUTH_REQUIRED"}}}
+                else:
+                    task = {"message": {"contextId": "other" if prompt == "wrong context" else "thread",
+                                        "parts": [{"text": "reply"}]}}
             elif rpc["method"] == "GetTask":
                 task["status"]["state"] = "TASK_STATE_COMPLETED"
                 task["artifacts"] = [{"parts": [{"text": "done"}]}]
@@ -331,8 +353,9 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         assert conn.execute("SELECT count(*) FROM ariamist_models WHERE model_id LIKE 'user-%'").fetchone() == (0,)
         assert not conn.execute("SELECT key FROM ariamist_settings WHERE key LIKE 'provider/%'").fetchall()
     run("publish", db)
-    assert turns == [("B", "first"), ("B", "second"), ("A", "third"), ("B", "hold")], turns
+    assert turns == [("B", "first"), ("B", "unfinished draft"), ("B", "second"), ("A", "third"), ("B", "hold")], turns
     with sqlite3.connect(db) as original, sqlite3.connect(missing) as copy:
+        assert original.execute("SELECT value FROM ariamist_settings WHERE key='draft_prediction'").fetchone() == ("off",)
         original.backup(copy)
         assert copy.execute("DELETE FROM ariamist_models WHERE name='B' AND version=1").rowcount == 1
     turns.clear()

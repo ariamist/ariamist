@@ -149,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                              if item["function"]["description"] == "external operation")
                 calls[prompt] = (alias, calls[prompt][1])
                 expected.append(alias)
-            assert sorted(tools) == sorted(expected + ["agentkit_delegate"])
+            assert sorted(tools) == sorted(expected + ["agentkit_delegate", "ask_user"])
             if prompt == "shell":
                 system = "\n".join(m["content"] for m in messages if m["role"] == "system")
                 assert "Workspace OS: Linux." in system and "Shell: /bin/sh -c" in system

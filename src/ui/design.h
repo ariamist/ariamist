@@ -41,6 +41,7 @@ huxerui::Color RowSurfaceColor(const huxerui::ThemeSpec& theme, bool selected, b
 struct CheckPopupEntry {
   enum class Kind { Item, Section, Header };
   Kind kind = Kind::Item;
+  std::optional<huxerui::ImageResource> icon;
   huxerui::StringVariant label = huxerui::StringVariant("");
   bool checked = false;
   bool enabled = true;

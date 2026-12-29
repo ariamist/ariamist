@@ -98,6 +98,12 @@ function(ariamist_adapt_agentkit)
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check
             "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/agentkit-timeline.patch"
             WORKING_DIRECTORY "${root}" RESULT_VARIABLE needs_timeline ERROR_QUIET)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/agentkit-editor-decoration.patch"
+            WORKING_DIRECTORY "${root}" RESULT_VARIABLE needs_editor ERROR_QUIET)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/agentkit-local-compaction.patch"
+            WORKING_DIRECTORY "${root}" RESULT_VARIABLE needs_local_compaction ERROR_QUIET)
     foreach (name IN ITEMS agentkit-huxer-design.patch agentkit-retry.patch agentkit-optional-catalog.patch
                            agentkit-side-model.patch agentkit-custom-effort.patch
                            agentkit-composer-hooks.patch agentkit-context-compaction.patch
@@ -109,9 +115,14 @@ function(ariamist_adapt_agentkit)
                            agentkit-composer-line-height.patch
                            agentkit-no-regenerate.patch agentkit-context-meter.patch agentkit-chat-media.patch
                            agentkit-output-tokens.patch agentkit-queue-reorder.patch agentkit-timeline.patch
-                           agentkit-empty-history.patch)
+                           agentkit-empty-history.patch agentkit-editor-decoration.patch agentkit-local-compaction.patch
+                           agentkit-follow-latest.patch)
         # These follow-up patches change lines produced by the base patch. Check the final state first.
-        if (NOT needs_empty_history AND name MATCHES "^agentkit-(message-actions|tool-failure|no-regenerate|timeline)[.]patch$")
+        if (NOT needs_local_compaction AND name STREQUAL "agentkit-context-compaction.patch")
+            file(APPEND "${ARIAMIST_REPORT}" "AgentKit patch ${name} (included in local compaction)\n")
+        elseif (NOT needs_editor AND name STREQUAL "agentkit-composer-layout.patch")
+            file(APPEND "${ARIAMIST_REPORT}" "AgentKit patch ${name} (included in editor decoration)\n")
+        elseif (NOT needs_empty_history AND name MATCHES "^agentkit-(message-actions|tool-failure|no-regenerate|timeline)[.]patch$")
             file(APPEND "${ARIAMIST_REPORT}" "AgentKit patch ${name} (included in empty history)\n")
         elseif (NOT needs_timeline AND name MATCHES "^agentkit-(message-actions|tool-failure|no-regenerate)[.]patch$")
             file(APPEND "${ARIAMIST_REPORT}" "AgentKit patch ${name} (included in timeline)\n")

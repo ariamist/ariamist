@@ -32,7 +32,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             assert self.path == "/v1/chat/completions"
             assert self.headers.get("Authorization") == "Bearer " + token
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            size = int(self.headers["Content-Length"])
+            payload = self.rfile.read(size)
+            # Parent cancellation may close the child connection before its body arrives.
+            if len(payload) < size and turns and turns[-1][:2] == ("cancel", False):
+                return
+            body = json.loads(payload)
             messages = body["messages"]
             functions = {f["function"]["name"]: f["function"] for f in body.get("tools", [])}
             prompt = next(m["content"] for m in reversed(messages) if m["role"] == "user")
@@ -45,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
                 assert not functions and "independent tasks" not in str(messages)
                 reply = prompt + " complete"
             elif prompt == "independent tasks":
-                assert set(functions) == {"agentkit_delegate"}
+                assert set(functions) == {"ask_user", "agentkit_delegate"}
                 if result:
                     children = json.loads(messages[-1]["content"])
                     assert [c["summary"] for c in children] == ["Analyze sample complete", "Review sample complete"]
@@ -56,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
                     args = {"requests": [{"agent": targets[0], "text": "Analyze sample"},
                                          {"agent": targets[1], "text": "Review sample"}]}
             elif child:
-                assert set(functions) == {"read", "search"}
+                assert set(functions) == {"ask_user", "read", "search"}
                 assert "Read only." in str(messages) and "Revised instructions." not in str(messages)
                 assert "Delegate a review." not in str(messages)
                 if prompt == "child-cancel":
@@ -67,7 +72,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     assert "color: green" in messages[-1]["content"]
             elif not result:
-                assert set(functions) == {"agentkit_delegate", "read", "search", "create", "edit", "revert_edit"}
+                expected = {"agentkit_delegate", "read", "search", "create", "edit", "revert_edit"}
+                if prompt != "budget":
+                    expected.add("ask_user")
+                assert set(functions) == expected
                 tool = "agentkit_delegate"
                 schema = functions[tool]["parameters"]["properties"]["requests"]["items"]
                 targets = schema["properties"]["agent"]["enum"]

@@ -314,10 +314,24 @@ Task<void> TestCloud(std::string base, std::string token) {
   auto skipped = co_await DiscoverAgent(base + "/different-origin");
   if (!skipped.endpoint.empty()) throw std::runtime_error("Cross-origin Agent Card");
   auto response = co_await RequestAgent(agent, token, CloudAction::Send, "test");
-  if (response.status != CloudStatus::Working || response.id != "fixture" || response.text != "started")
+  if (response.status != CloudStatus::Working || response.id != "fixture" || response.context_id != "thread" || response.text != "started")
     throw std::runtime_error("A2A submission");
-  response = co_await RequestAgent(agent, token, CloudAction::Poll, "fixture");
-  if (response.status != CloudStatus::Completed || response.text != "done") throw std::runtime_error("A2A poll");
+  response = co_await RequestAgent(agent, token, CloudAction::Poll, "fixture", response.context_id);
+  if (response.status != CloudStatus::Completed || response.text != "done" || response.context_id != "thread")
+    throw std::runtime_error("A2A poll lost context");
+  response = co_await RequestAgent(agent, token, CloudAction::Send, "follow up", response.context_id);
+  if (response.status != CloudStatus::Waiting || response.text != "which?" || response.id != "question")
+    throw std::runtime_error("A2A request for input");
+  response = co_await RequestAgent(agent, token, CloudAction::Send, "answer", response.context_id, response.id);
+  if (response.status != CloudStatus::Completed || response.context_id != "thread")
+    throw std::runtime_error("A2A task continuation");
+  response = co_await RequestAgent(agent, token, CloudAction::Send, "direct", response.context_id);
+  if (response.status != CloudStatus::Completed || response.context_id != "thread" || response.text != "reply")
+    throw std::runtime_error("A2A direct reply");
+  response = co_await RequestAgent(agent, token, CloudAction::Send, "auth", response.context_id);
+  if (response.status != CloudStatus::AuthRequired) throw std::runtime_error("A2A authentication prompt");
+  response = co_await RequestAgent(agent, token, CloudAction::Send, "wrong context", "thread");
+  if (response.status != CloudStatus::Error) throw std::runtime_error("Unrelated A2A context accepted");
   response = co_await RequestAgent(agent, token, CloudAction::Cancel, "fixture");
   if (response.status != CloudStatus::Canceled) throw std::runtime_error("A2A cancellation");
   response = co_await RequestAgent(agent, token, CloudAction::Poll, "wrong-id");

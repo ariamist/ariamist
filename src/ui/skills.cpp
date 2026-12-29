@@ -24,13 +24,13 @@ Task<void> ShowSkills(std::shared_ptr<AgentAppState> state, State<bool> loading,
   loading = false;
   std::vector<CheckPopupEntry> items;
   if (!selected->empty()) items.push_back({
-      .label = app::strings::skill_remove,
+      .icon = app::images::ic_window_close, .label = app::strings::skill_remove,
       .on_click = [selected] { selected = std::vector<kit::SkillRef>{}; },
   });
   if (catalog.Succeeded()) {
     for (const auto& skill : catalog.Value()) {
       items.push_back({
-          .label = SkillLabel(skill.ref),
+          .icon = app::images::ic_skill, .label = SkillLabel(skill.ref),
           .checked = selected.Get() == std::vector{skill.ref},
           .on_click = [selected, ref = skill.ref] { selected = std::vector{ref}; },
       });

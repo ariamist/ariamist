@@ -458,6 +458,7 @@ View CheckPopupRow(CheckPopupEntry entry, PopupHandle popup, std::shared_ptr<Lay
   const auto& theme = UseTheme();
   auto hovered = UseState(false);
   View row = Row {
+    entry.icon ? Icon(*entry.icon, 16.0F, theme.colors.on_surface_variant) : View{},
     Text(std::move(entry.label), TextRole::Label)
         .LineLimit(1)
         .Overflow(TextOverflow::Ellipsis)

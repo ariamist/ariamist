@@ -126,6 +126,8 @@ View ChatContextBar() {
   auto anchor = UseViewHandle();
   const auto& theme = UseTheme();
   auto folder = state->Folder();
+  const auto dialogs = UseDialog();
+  const auto picker = UseService<FilePicker>();
   const auto path = folder ? folder->path : std::string{};
   const auto revision = workspace->git_revision.Get();
   const auto settings = state->settings_revision.Get();
@@ -151,6 +153,26 @@ View ChatContextBar() {
   const auto folders = state->Folders();
   const auto session = state->active->value;
   const auto current_id = folder ? folder->id.value : std::string{};
+  if (folders.empty() && !state->UsingPreset() && state->CanOpenFolder() && picker && picker->CanOpenDirectories()) {
+    const auto project = state->Projects().Of(session).project;
+    chips.push_back(CompactPillButton(app::strings::attach_workspace, [=] {
+      LaunchPickFolder(state, workspace, picker, tasks, dialogs, project);
+    }, app::images::ic_folder_plus, false, !state->busy, "attach-workspace")
+        .With(Tooltip(project.empty() ? app::strings::attach_workspace_chat : app::strings::attach_workspace_project)));
+  }
+  if (folder && !folder->granted && !folder->path.empty()) {
+    if (folder->supported) {
+      chips.push_back(CompactPillButton(app::strings::allow_folder, [=] {
+        auto label = state->Describe(folder->model) + " (" + folder->endpoint + ")";
+        dialogs.Show(app::strings::allow_folder_title,
+            StringVariant::Format(app::strings::allow_folder_message, label, folder->path),
+            app::strings::allow_folder, app::strings::cancel,
+            [state, folder] { state->SetFolderRead(*folder, true); });
+      }, app::images::ic_unlock, false, !state->busy, "authorize-workspace"));
+    } else {
+      chips.push_back(Text(app::strings::select_tool_model, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)));
+    }
+  }
   for (const auto& entry : folders) {
     const bool current = entry.id == current_id;
     const bool granted = entry.granted;
@@ -183,12 +205,13 @@ View ChatContextBar() {
     auto branches = info.branches;
     auto open_menu = [=, workspace = workspace, path = path] {
       std::vector<CheckPopupEntry> items;
-      items.push_back({.label = app::strings::git_refresh, .on_click = [workspace] { ++workspace->git_revision; }});
+      items.push_back({.icon = app::images::ic_refresh, .label = app::strings::git_refresh,
+                       .on_click = [workspace] { ++workspace->git_revision; }});
       if (!branches.empty()) {
         items.push_back({.kind = CheckPopupEntry::Kind::Section});
         for (const auto& branch : branches) {
           items.push_back({
-              .label = StringVariant(branch),
+              .icon = app::images::ic_git, .label = StringVariant(branch),
               .checked = branch == info.branch && !info.detached,
               .on_click = [workspace, path, branch, tasks] {
                 if (workspace->git) tasks.Launch(SwitchGitBranch(workspace, workspace->git, path, branch));
@@ -219,6 +242,11 @@ View ChatContextBar() {
   }
 #endif
 
+  if (state->CanGrantMcp() && (!folder || !folder->granted)) {
+    chips.push_back(CompactPillButton(app::strings::mcp_servers, [dialogs] { dialogs.Show(McpDialog); },
+                                      app::images::ic_plug, false, !state->busy, "connect-chat-tools")
+        .With(Tooltip(app::strings::connect_chat_tools)));
+  }
   if (chips.empty()) return View{};
   return ScrollView {
     Row(std::move(chips)).With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
@@ -230,7 +258,7 @@ View PermissionButton() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto dialogs = UseDialog();
-  auto popup = UsePopup();
+  auto menu = UseMenu();
   auto anchor = UseViewHandle();
   const auto& theme = UseTheme();
   auto folder = state->Folder();
@@ -254,36 +282,22 @@ View PermissionButton() {
          CornerRadius(kComposerActionRadius), CircleHover(theme), Enabled{!state->busy},
          Tooltip(tip))
       .OnClick([=] {
-        std::vector<CheckPopupEntry> items;
-        items.push_back({
-            .label = app::strings::approval_ask,
-            .checked = mode == SessionApproval::Ask,
-            .on_click = [state] { state->SetApprovalMode(SessionApproval::Ask); },
-        });
-        items.push_back({
-            .label = app::strings::approval_edits,
-            .checked = mode == SessionApproval::AllowEdits,
-            .on_click = [state] { state->SetApprovalMode(SessionApproval::AllowEdits); },
-        });
-        items.push_back({
-            .label = app::strings::approval_all,
-            .checked = mode == SessionApproval::AllowAll,
-            .on_click = [state] { state->SetApprovalMode(SessionApproval::AllowAll); },
-        });
-        items.push_back({.kind = CheckPopupEntry::Kind::Section});
-        items.push_back({
-            .label = app::strings::permission_rules,
-            .on_click = [dialogs] { dialogs.Show(RulePreviewDialog); },
-        });
+        auto choice = [state, mode](ImageResource icon, StringResource label, SessionApproval value) {
+          return MenuItem(icon, label, [state, value] { state->SetApprovalMode(value); }).Checked(mode == value);
+        };
+        std::vector<MenuEntry> items{
+          choice(app::images::ic_lock, app::strings::approval_ask, SessionApproval::Ask),
+          choice(app::images::ic_edit, app::strings::approval_edits, SessionApproval::AllowEdits),
+          choice(app::images::ic_unlock, app::strings::approval_all, SessionApproval::AllowAll),
+          MenuSection{},
+          MenuItem(app::images::ic_file_text, app::strings::permission_rules, [dialogs] { dialogs.Show(RulePreviewDialog); }),
+        };
         if (granted && chat) {
-          items.push_back({
-              .label = app::strings::permission_history,
-              .on_click = [dialogs, chat, route = draft.review] {
-                dialogs.Show([=](DialogContext d) { return VersionListDialog(d, chat, route); });
-              },
-          });
+          items.emplace_back(MenuItem(app::images::ic_history, app::strings::permission_history, [dialogs, chat, route = draft.review] {
+            dialogs.Show([=](DialogContext d) { return VersionListDialog(d, chat, route); });
+          }));
         }
-        ShowCheckPopup(popup, anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::End}});
+        menu.Show(anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::End}});
       }).Key("permissions-button");
 }
 

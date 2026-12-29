@@ -123,12 +123,13 @@ struct Actions {
   void Menu(Point point, Target target, ImageAsset image = {}) const {
     const auto support = app.ExternalOpenSupport();
     std::vector<MenuEntry> entries;
-    entries.emplace_back(MenuItem(app::strings::chat_internal, [self = *this, target] { self.Open(target); }));
+    entries.emplace_back(MenuItem(app::images::ic_eye, app::strings::chat_internal, [self = *this, target] { self.Open(target); }));
     if (target.web ? support.can_open_uri : support.can_open_file && chat::ExternalDocument(target.path))
-      entries.emplace_back(MenuItem(app::strings::chat_external, [self = *this, target] { self.External(target); }));
-    entries.emplace_back(MenuItem(target.web ? app::strings::chat_copy_url : app::strings::chat_copy_path,
+      entries.emplace_back(MenuItem(app::images::ic_external, app::strings::chat_external,
+                                    [self = *this, target] { self.External(target); }));
+    entries.emplace_back(MenuItem(app::images::ic_copy, target.web ? app::strings::chat_copy_url : app::strings::chat_copy_path,
         [self = *this, target] { Copy(self.app, self.tasks, {.text = self.Absolute(target)}); }));
-    if (image.HasValue()) entries.emplace_back(MenuItem(app::strings::chat_copy_image,
+    if (image.HasValue()) entries.emplace_back(MenuItem(app::images::ic_image, app::strings::chat_copy_image,
         [self = *this, image] { Copy(self.app, self.tasks, {.image = image}); }));
     menu.ShowAt(point, std::move(entries));
   }
@@ -146,8 +147,8 @@ View Thumbnail(ImageAsset image, std::string name) {
       .OnClick([dialogs, image] { ShowImage(dialogs, image); })
       .On<ViewEvents::ContextMenuRequested>([=](Point point) {
         menu.ShowAt(point, {
-          MenuItem(app::strings::chat_internal, [dialogs, image] { ShowImage(dialogs, image); }),
-          MenuItem(app::strings::chat_copy_image, [=] { Copy(app, tasks, {.image = image}); }),
+          MenuItem(app::images::ic_eye, app::strings::chat_internal, [dialogs, image] { ShowImage(dialogs, image); }),
+          MenuItem(app::images::ic_image, app::strings::chat_copy_image, [=] { Copy(app, tasks, {.image = image}); }),
         });
       }).Key("chat-image-thumbnail");
 }

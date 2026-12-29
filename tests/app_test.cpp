@@ -404,6 +404,23 @@ void EchoTest(bool retry) {
     forward.Tap();
     ui.PumpUntil([&] { return f.state->active.Get() != id; });
   }
+  if (!retry) {
+    auto history = ui.Find(UiSelector::Key("agent-chat-history"));
+    auto jump = ui.Find(UiSelector::Key("jump-to-latest"));
+    for (int i = 0; i < 7; ++i) {
+      const auto line = "tail " + std::to_string(i);
+      f.Send(line);
+      auto reply = ui.Find(UiSelector::Text("Echo: " + line));
+      f.Wait([&] { return reply.Exists() && reply.One().in_viewport && !jump.Exists(); });
+    }
+    history.ScrollBy({0.0F, -480.0F});
+    f.Wait([&] { return jump.Exists(); });
+    ui.Pump(std::chrono::milliseconds(200));
+    Check(jump.Exists(), "reading an earlier response snapped back to the bottom");
+    f.Send("return to bottom");
+    auto latest = ui.Find(UiSelector::Text("Echo: return to bottom"));
+    f.Wait([&] { return latest.Exists() && latest.One().in_viewport && !jump.Exists(); });
+  }
   Check(f.attempts == (retry ? 2 : 1), "duplicate startup");
   f.Close();
 }
@@ -608,15 +625,23 @@ void CompactStopTest() {
   f.Close();
 }
 
-void AutomaticCompactionTest() {
+void AutomaticCompactionTest(std::string mode, bool repeated) {
   auto script = std::make_shared<test::Script>();
   script->echo = ariamist::EchoModel().provider;
   kit::ModelContextLimits limits{.context_window = 6144, .max_output_tokens = 1024};
   ariamist::SetCompactionBudget(limits);
   Fixture f(false, script, nullptr, {1080, 760}, false, limits);
+  f.Wait([&] { return f.state->phase.Get() == ariamist::Phase::Ready; });
+  if (!mode.empty()) f.state->SetPreference("context_compaction", mode);
   bool compacted = false;
   for (int turn = 1; turn <= 5 && !compacted; ++turn) {
-    f.Send(std::string(2100, char('a' + turn)));
+    std::string prompt = "必须保留用户的要求\n";
+    if (repeated) {
+      for (int i = 0; i < 90; ++i) prompt += "[INFO] repeated build output\n";
+    } else {
+      prompt += std::string(2100, char('a' + turn));
+    }
+    f.Send(prompt);
     f.Wait([&] {
       auto snapshot = f.state->conversation.Get()->Snapshot();
       return snapshot && snapshot->runs.size() == turn && !snapshot->summary.active_run;
@@ -628,8 +653,106 @@ void AutomaticCompactionTest() {
     compacted = usage.before_compaction_tokens && *usage.before_compaction_tokens > usage.input_budget_tokens &&
                 usage.estimated_input_tokens <= usage.input_budget_tokens;
     Check(snapshot->messages.size() == 2 * turn, "Compaction removed original messages");
+    if (compacted) {
+      const bool expect_model = mode == "model" || (mode.empty() && !repeated);
+      Check((script->observed.size() > turn) == expect_model, "unexpected automatic summary request count");
+      if (!expect_model) {
+        bool found = false;
+        for (const auto& item : script->observed.back().items) {
+          auto content = std::get_if<kit::ModelContent>(&item);
+          if (!content || content->role != kit::ModelContent::Role::Context) continue;
+          auto text = std::get_if<std::string>(&content->body);
+          if (text && text->contains("必须保留用户的要求") && text->size() < prompt.size()) found = true;
+        }
+        Check(found, "local extraction missed a constraint or failed to shorten history");
+      }
+    }
   }
   Check(compacted, "Long conversation never triggered automatic compaction");
+  f.Close();
+}
+
+void ManualCompactionTest() {
+  auto script = std::make_shared<test::Script>();
+  script->echo = ariamist::EchoModel().provider;
+  Fixture f(false, script);
+  auto send = [&](std::string text, std::size_t turns) {
+    f.Send(std::move(text));
+    f.Wait([&] {
+      auto snapshot = f.state->conversation.Get()->Snapshot();
+      return snapshot && snapshot->runs.size() == turns && !snapshot->summary.active_run;
+    });
+  };
+  auto compact = [&](std::size_t turns) {
+    f.Send("/compact");
+    f.Wait([&] { return !f.state->busy && f.ui.Find(UiSelector::Key("composer")).One().value == ""; });
+    Check(!f.state->error->has_value() && script->observed.size() == turns, "unexpected manual summary request");
+  };
+  send("不要提交改动\n不要提交改动", 1);
+  compact(1);
+  send("TODO: 检查结果\n" + std::string(3000, 'x') + "\nError: E404", 2);
+  f.state->SetPreference("context_compaction", "local");
+  compact(2);
+  send("继续", 3);
+  bool found = false;
+  for (const auto& item : script->observed.back().items) {
+    auto content = std::get_if<kit::ModelContent>(&item);
+    if (!content || content->role != kit::ModelContent::Role::Context) continue;
+    auto text = std::get_if<std::string>(&content->body);
+    if (text && text->contains("不要提交改动") && text->contains("TODO: 检查结果") &&
+        text->contains("Error: E404") && !text->contains(std::string(1000, 'x'))) found = true;
+  }
+  Check(found && f.state->conversation.Get()->Snapshot()->messages.size() == 6, "manual rolling summary lost context");
+  f.Close();
+}
+
+void QuestionsTest() {
+  auto script = std::make_shared<test::Script>();
+  script->echo = ariamist::EchoModel().provider;
+  script->questions = true;
+  Fixture f(false, script, nullptr, {440, 780});
+  auto key = [&](std::string name) { return f.ui.Find(UiSelector::Key(name)); };
+  auto tap = [&](const char* name) {
+    f.ui.Pump();
+    f.Wait([&] { return key(name).Exists() && key(name).One().enabled && key(name).One().in_viewport; });
+    key(name).Tap();
+    f.ui.Pump();
+  };
+  f.Send("ask for choices");
+  f.Wait([&] { return key("ask-next").Exists(); });
+  Check(!key("ask-next").One().enabled, "recommendation submitted without user selection");
+  tap("ask-option-0");
+  tap("ask-option-1");
+  tap("ask-next");
+  tap("ask-option-0");
+  tap("ask-option-2");
+  tap("ask-custom");
+  key("ask-custom").ReplaceText("额外说明");
+  tap("ask-previous");
+  tap("ask-next");
+  Check(key("ask-custom").One().value == "额外说明", "navigation lost a custom answer");
+  tap("ask-next");
+  tap("ask-skip");
+  tap("ask-option-0");
+  tap("ask-custom");
+  key("ask-custom").ReplaceText("我的方案");
+  tap("ask-next");
+  tap("ask-custom");
+  key("ask-custom").ReplaceText("使用中文");
+  tap("ask-submit");
+  f.Wait([&] { return script->observed.size() == 2 && !f.state->conversation.Get()->Snapshot()->summary.active_run; });
+  const auto& result = std::get<kit::ModelToolResult>(script->observed.back().items.back());
+  using Json = kit::JsonValue;
+  const auto& answers = std::get<Json::Array>(std::get<Json::Object>(result.value->value).at("answers").value);
+  auto answer = [&](std::size_t i, const char* key) {
+    return std::get<Json::Object>(answers.at(i).value).at(key);
+  };
+  Check(answers.size() == 5 && answer(0, "selected") == Json{Json::Array{Json{"B"}}}, "single choice not exclusive");
+  Check(answer(1, "selected") == Json{Json::Array{Json{"X"}, Json{"Z"}}} && answer(1, "custom") == Json{"额外说明"},
+        "multiple choices or note missing");
+  Check(answer(2, "skipped") == Json{true} && answer(3, "selected") == Json{Json::Array{}} &&
+        answer(3, "custom") == Json{"我的方案"} && answer(4, "custom") == Json{"使用中文"}, "wrong skip or custom answer");
+  Check(!key("ask-submit").Exists(), "question stayed visible after submission");
   f.Close();
 }
 
@@ -645,6 +768,33 @@ void CommandsTest() {
   };
   auto editor = ui.Find(UiSelector::Key("composer"));
   f.Wait([&] { return editor.Exists(); });
+  editor.Tap();
+  auto pause_typing = [&] {
+    ui.Pump();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(180);
+    while (std::chrono::steady_clock::now() < until) {
+      ui.Pump(std::chrono::milliseconds(10));
+      std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    }
+  };
+  editor.ReplaceText("请帮我");
+  pause_typing();
+  Check(editor.One().value == "请帮我" && script->observed.empty(), "prediction changed or sent the draft");
+  ui.PressKey(Key::Tab);
+  ui.Pump();
+  Check(editor.One().value == "请帮我分析一下这个问题" && editor.One().focused, "Tab did not accept inline completion");
+  editor.ReplaceText("第一行\n请帮我");
+  pause_typing();
+  ui.PressKey(Key::Tab);
+  ui.Pump();
+  Check(editor.One().value == "第一行\n请帮我分析一下这个问题", "multiline prediction lost earlier text");
+  editor.ReplaceText("Please expl");
+  pause_typing();
+  ui.PressKey(Key::Escape);
+  ui.Pump();
+  ui.PressKey(Key::Tab);
+  ui.Pump();
+  Check(editor.One().value == "Please expl" && !editor.One().focused, "dismissed prediction captured Tab");
   editor.Tap();
   editor.ReplaceText("/");
   f.Wait([&] {
@@ -669,6 +819,7 @@ void CommandsTest() {
   }
   ui.Find(UiSelector::Key("slash-command-goal")).Tap();
   f.Wait([&] { return editor.One().value == "/goal " && !ui.Find(UiSelector::Key("slash-command-menu")).Exists(); });
+  f.state->SetPreference("context_compaction", "model");
   editor.ReplaceText("/co");
   f.Wait([&] {
     return ui.Find(UiSelector::Key("slash-command-compact")).Exists() &&
@@ -684,6 +835,12 @@ void CommandsTest() {
   ui.PressKey(Key::Enter);
   f.Wait([&] { return ui.Find(UiSelector::Text("Echo: hello")).Exists() && idle(); });
   Check(script->observed.size() == 1, "normal message not sent");
+  editor.Tap();
+  editor.ReplaceText("hel");
+  pause_typing();
+  ui.PressKey(Key::Tab);
+  ui.Pump();
+  Check(editor.One().value == "hello" && script->observed.size() == 1, "local prediction missed this chat's history");
 
   editor.ReplaceText("/co");
   ui.PressKey(Key::Enter);
@@ -1141,7 +1298,8 @@ void SidebarDragTest() {
   key("sidebar-ami").Tap();
   f.Wait([&] { return key("ami-manage").Exists(); });
   Check(!key("toggle-right-sidebar").Exists() && !key("composer").Exists(), "Ami still inside chat");
-  key("ami-manage").Tap();
+  Check(key("ami-connect").Exists() && !key("cloud-prompt").Exists(), "Ami requires a connection");
+  key("ami-connect").Tap();
   f.Wait([&] { return key("cloud-url").Exists(); });
   state->SetPreference("cloud_agents", R"({"http://127.0.0.1:8765/rpc":"Demo","https://example.org/rpc":"Other"})");
   f.Wait([&] { return key("cloud-token-http://127.0.0.1:8765/rpc").Exists(); });
@@ -1149,9 +1307,16 @@ void SidebarDragTest() {
   f.Wait([&] { return key("cloud-prompt").Exists(); });
   key("cloud-prompt").Tap();
   key("cloud-prompt").ReplaceText("Private draft");
+  f.Wait([&] { return key("cloud-prompt").One().value == "Private draft"; });
+  key("ami-new").Tap();
+  f.Wait([&] { return key("cloud-prompt").One().value == ""; });
+  key("ami-history").Tap();
+  f.Wait([&] { return key("ami-history-0").Exists(); });
+  key("ami-history-0").Tap();
+  f.Wait([&] { return key("cloud-prompt").One().value == "Private draft" && !key("ami-history-0").Exists(); });
   key("cloud-select-https://example.org/rpc").Tap();
   f.ui.Pump();
-  Check(!f.ui.Find(UiSelector::Text("Private draft")).Exists(), "draft leaked between Ami services");
+  Check(key("cloud-prompt").One().value == "", "draft leaked between Ami services");
   key("open-" + b).Tap();
   f.Wait([&] { return key("composer").Exists() && state->active->value == b; });
   f.Close();
@@ -1279,6 +1444,11 @@ void LocaleTest(std::string_view mode, const char* path) {
     key("send-mode-queue").Tap();
     f.Wait([&] { return !state->busy && state->Preference("send_mode") == "queue" &&
                         !key("send-mode-steer").Exists(); });
+    key("setting-compaction").Tap();
+    f.Wait([&] { return key("compaction-local").Exists() && key("compaction-model").Exists(); });
+    key("compaction-local").Tap();
+    f.Wait([&] { return !state->busy && state->Preference("context_compaction") == "local" &&
+                        !key("compaction-model").Exists(); });
 #if ARIAMIST_DESKTOP
     key("settings-nav-terminal").Tap();
     f.Wait([&] { return key("setting-default-shell").Exists() && key("setting-default-shell").One().enabled; });
@@ -1335,6 +1505,7 @@ void LocaleTest(std::string_view mode, const char* path) {
     f.Wait([&] { return !state->busy; });
   } else {
     Check(state->Preference("send_mode") == "queue", "lost send mode on restart");
+    Check(state->Preference("context_compaction") == "local", "lost compaction mode on restart");
     Check(state->Preference("language") == "zh" && state->Preference("sidebar") == "hidden" &&
           state->Preference("appearance") == "dark", "lost locale or appearance settings");
     f.Wait([&] { return text("新对话").Exists() && key("composer").Exists(); });
@@ -1705,7 +1876,8 @@ void ProviderTest(const char* path) {
   Check(!text("Use default").Exists(), "Default model item still in menu");
   choose(std::string(std::getenv("ARIAMIST_TEST_URL")) + "/catalog");
   pick("alpha");
-  f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha · v" + std::to_string(alpha_version + 0); });
+  f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha" &&
+                      state->next->model && state->next->model->version == alpha_version; });
   f.Wait([&] { return key("effort-picker").Exists(); });
   const auto send = key("chat-send/Send").One().bounds;
   for (const auto* action : {"composer-add", "composer-context", "permissions-button", "voice-button", "chat-send/Send"}) {
@@ -1756,7 +1928,8 @@ void ProviderTest(const char* path) {
   ui.SendPointer(drag);
   f.Wait([&] { return effort_is("Auto"); });
   ui.Drag({track.x + 8, y}, {track.x + track.width - 8, y});
-  f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha · v" + std::to_string(alpha_version + 1); });
+  f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha" &&
+                      state->next->model && state->next->model->version == alpha_version + 1; });
   Check(state->SelectedModel()->reasoning_effort == "xhigh", "Drag failed to commit the last level");
 #if defined(__APPLE__)
   ui.PressKey(Key::T, {.meta = true});
@@ -1773,14 +1946,16 @@ void ProviderTest(const char* path) {
   f.Wait([&] { return !state->busy && state->Preference("model_layout") == "flat"; });
   tap("model-picker");
   pick("beta");
-  f.Wait([&] { return !state->busy && state->model_label.Get() == "beta · v" + std::to_string(beta_version + 0); });
+  f.Wait([&] { return !state->busy && state->model_label.Get() == "beta" &&
+                      state->next->model && state->next->model->version == beta_version; });
   tap("effort-picker");
   f.Wait([&] { return effort_is("Auto"); });
   const auto slider = ui.FindSemantics(UiSemanticSelector::Role(SemanticRole::Slider)).One();
   Check(slider.range && slider.range->maximum == 2, "Disabled or unrelated efforts leaked into the slider");
   pick_effort(0.95F, "turbo");
   close_effort();
-  f.Wait([&] { return !state->busy && state->model_label.Get() == "beta · v" + std::to_string(beta_version + 1); });
+  f.Wait([&] { return !state->busy && state->model_label.Get() == "beta" &&
+                      state->next->model && state->next->model->version == beta_version + 1; });
   for (const auto& model : state->Models()) {
     if (model.endpoint.model == "alpha") Check(model.reasoning_effort == "xhigh", "Changed another model");
     if (model.endpoint.model == "beta") Check(model.reasoning_effort == "turbo", "Custom effort missing");
@@ -1981,7 +2156,8 @@ void ModelTest(std::string_view mode, const char* path) {
     f.Wait([&] { return !state->busy && state->active.Get() != old; });
     Check(state->next->model->id.value == "ariamist.echo", "lost explicit Echo choice after restart");
     state->SelectModel(state->Models().back().ref.id);
-    f.Wait([&] { return !state->busy && state->model_label.Get() == "DeepSeek / model-b · v2"; });
+    f.Wait([&] { return !state->busy && state->model_label.Get() == "DeepSeek / model-b" &&
+                        state->next->model && state->next->model->version == 2; });
     Check(!state->side_chat_needs_restart, "missing selection assistant after restart");
     Check(state->Describe({state->next->model->id, 1}) == "DeepSeek / model-a · v1", "lost historical version");
     Check(state->Models().back().reasoning_effort == "low", "lost persisted reasoning effort");
@@ -2483,7 +2659,15 @@ int main(int argc, char** argv) {
     else if (name == "switch") SwitchTest();
     else if (name == "queue-reorder" || name == "queue-touch") QueueReorderTest(name == "queue-touch");
     else if (name == "compact-stop") CompactStopTest();
-    else if (name == "commands") { AutomaticCompactionTest(); CommandsTest(); }
+    else if (name == "commands") {
+      AutomaticCompactionTest("", true);
+      AutomaticCompactionTest("", false);
+      AutomaticCompactionTest("local", false);
+      AutomaticCompactionTest("model", true);
+      ManualCompactionTest();
+      QuestionsTest();
+      CommandsTest();
+    }
     else if (name == "delete-dialog") DeleteDialogTest();
     else if (argc == 3 && name == "subagent-history") SubagentHistoryTest(argv[2]);
     else if (argc == 3 && (name == "locale" || name == "localized")) LocaleTest(name, argv[2]);

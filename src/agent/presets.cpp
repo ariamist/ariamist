@@ -140,6 +140,8 @@ Result AgentAppState::RegisterPresets() {
           definition.tools.push_back(tool);
       }
     }
+    if (!p.exchange && p.calls && (!definition.tools.empty() || !p.delegates.empty()))
+      definition.tools.push_back({"ask_user"});
     folders_->SetPreset(definition);
     auto registration = p.exchange ? exchange_->Register(std::move(definition)) :
                                      kit::AgentRegistration{.definition = std::move(definition)};

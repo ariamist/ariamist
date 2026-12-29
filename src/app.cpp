@@ -351,7 +351,11 @@ View AgentWorkspace() {
     };
     options.composer.focus = composer_focus;
     options.renderers.block = ariamist::ChatContentBlock;
-    if (state->Collaborative()) options.renderers.form = ariamist::ReviewReply;
+    options.renderers.form = [collaborative = state->Collaborative()](const kit::InteractionSnapshot& item,
+                                                                       std::shared_ptr<kit::Conversation> chat) {
+      if (auto card = ariamist::AskUserCard(item, chat)) return card;
+      return collaborative ? ariamist::ReviewReply(item, std::move(chat)) : std::nullopt;
+    };
     const auto analyst = UseString(app::strings::agent_analyst);
     const auto reviewer = UseString(app::strings::agent_reviewer);
     options.labels.tool = ariamist::WorkspaceAccess::ToolName;
@@ -376,6 +380,7 @@ View AgentWorkspace() {
     options.renderers.message_actions = [](const kit::Message& message, std::shared_ptr<kit::Conversation> chat) {
       return ariamist::MessageHoverActions(message, std::move(chat));
     };
+    options.composer.decorate_editor = ariamist::PredictiveEditor;
     options.composer.header = [] { return ariamist::ComposerHeader(); };
     options.composer.submit = [state, workspace, id](const TextEditingValue& value) {
       return ariamist::SubmitComposerCommand(state, workspace, id, value);
@@ -393,7 +398,7 @@ View AgentWorkspace() {
     options.composer.run_controls = kit::AgentChatRunControls{
         .next = state->next,
         .describe = [state, echo](const kit::RunStartBinding& binding) {
-          return binding.model.id.value == "ariamist.echo" ? echo : state->Describe(binding.model);
+          return binding.model.id.value == "ariamist.echo" ? echo : state->Describe(binding.model, false);
         },
     };
     ariamist::EnableQueueReordering(*options.composer.run_controls, conversation);

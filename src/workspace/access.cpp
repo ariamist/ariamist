@@ -5,7 +5,7 @@ namespace ariamist {
 namespace kit = huxerui::agentkit;
 namespace {
 const kit::ToolId kRead{"read_file"}, kSearch{"search_files"}, kEdit{"edit_file"}, kRevert{"revert_edit"},
-    kCreate{"create_file"}, kCommand{"run_command"}, kShell{"shell"};
+    kCreate{"create_file"}, kCommand{"run_command"}, kShell{"shell"}, kAsk{"ask_user"};
 const kit::AgentId kAnalyst{"ariamist.analyst"}, kReviewer{"ariamist.reviewer"};
 }
 
@@ -245,6 +245,17 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
                          (!selected && actor.kind != kit::ActionParty::Kind::Agent) ||
                          (action == ActivateSkill && !selected)))) decision = Deny;
       }
+    } else if ((action == DiscoverTool || action == PrepareTool || action == ExecuteTool) &&
+               request.tool && request.tool->id == kAsk && !request.tool->catalog) {
+      // Asking the current user reads no workspace resources and confers no grants.
+      const bool registered = request.agent && (preset ?
+          preset->ref == request.agent && std::ranges::find(preset->tools, kAsk) != preset->tools.end() :
+          (request.agent->id == Assistant() || request.agent->id.value == "ariamist.assistant") && request.agent->version == 1);
+      if (!registered || request.tool->version != 1 || request.actor.kind != kit::ActionParty::Kind::Agent ||
+          request.actor.agent != request.agent || !request.actor.session || !request.actor.run ||
+          (action != DiscoverTool && (!request.invocation || request.invocation->tool != *request.tool ||
+           request.invocation->effect != kit::ToolEffect::Read || request.invocation->session != request.actor.session ||
+           request.invocation->run != request.actor.run || request.invocation->call != request.actor.call))) decision = Deny;
     } else if (action == DiscoverTool || action == PrepareTool || action == ExecuteTool) {
       const auto tools = self->Tools();
       // Restoring a prepared edit skips PrepareTool. Keep the durable interaction
@@ -341,7 +352,7 @@ kit::AgentResult<void> WorkspaceAccess::Register(kit::AgentRuntime& runtime, con
         .budget = {.tokens = 32768, .model_turns = 1, .tool_calls = 0, .deadline = kit::Duration{120000}}}});
     if (!child.Succeeded()) return child;
   }
-  const auto tools = Available() ? Tools() : std::vector<kit::ToolId>{};
+  auto tools = Available() ? Tools() : std::vector<kit::ToolId>{};
   for (const auto& id : tools) {
     auto definition = id == kCommand ? Command() :
                       id == kShell ? Shell() :
@@ -350,6 +361,7 @@ kit::AgentResult<void> WorkspaceAccess::Register(kit::AgentRuntime& runtime, con
     auto registered = runtime.RegisterTool(std::move(definition));
     if (!registered.Succeeded()) return registered;
   }
+  tools.push_back(kAsk);
   std::vector<kit::SkillSourceId> sources;
   if (Available() && backend_.skills) {
     auto registered = runtime.RegisterSkillSource(SkillSourceId(), shared_from_this());
@@ -367,10 +379,11 @@ kit::AgentResult<void> WorkspaceAccess::Register(kit::AgentRuntime& runtime, con
       if (self->Supports(context.Model())) input.allowed_tools = self->Tools();
       // Preserve the exact tool scope of approvals saved before delegation was added.
       if (resume_version != 1) input.allowed_tools.push_back({"agentkit_delegate"});
+      if (!resume_version || resume_version >= 3) input.allowed_tools.push_back(kAsk);
       if (!run.input.skills.empty()) input.allowed_tools.push_back(kit::SkillResourceTool);
       input.include_catalog_tools = true;
       if (!resume_version) {
-        kit::RunCheckpoint checkpoint{.stage = "workspace.model", .schema_version = 2};
+        kit::RunCheckpoint checkpoint{.stage = "workspace.model", .schema_version = 3};
         auto saved = co_await context.SaveCheckpointAsync(std::move(checkpoint));
         if (!saved.Succeeded()) co_return Completion::Failure(saved.Error());
       }
@@ -399,7 +412,7 @@ kit::AgentResult<void> WorkspaceAccess::Register(kit::AgentRuntime& runtime, con
       .restore = [complete](kit::RunContext context, kit::RunInput input,
                             kit::RunResume resume) -> kit::Async<kit::RunCompletion> {
         if (!resume.checkpoint || resume.checkpoint->stage != "workspace.model" ||
-            (resume.checkpoint->schema_version != 1 && resume.checkpoint->schema_version != 2) ||
+            resume.checkpoint->schema_version < 1 || resume.checkpoint->schema_version > 3 ||
             std::ranges::none_of(resume.waits, [](const auto& wait) { return wait.kind == kit::WaitKind::Input; }))
           co_return Completion::Failure({kit::ErrorCode::Conflict, "No pending workspace interaction to resume."});
         co_return co_await complete(std::move(context), std::move(input), resume.checkpoint->schema_version);
