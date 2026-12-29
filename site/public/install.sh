@@ -14,14 +14,15 @@ main() {
     echo 'Ariamist Linux packages currently require x86_64.' >&2
     exit 1
   fi
-  if command -v apt-get >/dev/null && command -v dpkg >/dev/null && [ "$(dpkg --print-architecture)" = amd64 ]; then
+  # Package hooks supply a local key and must never start a nested transaction.
+  bundled=
+  if [ "${1:-}" = --package ]; then
+    manager=$2
+    bundled=/usr/share/ariamist/ariamist.asc
+  elif command -v apt-get >/dev/null && command -v dpkg >/dev/null && [ "$(dpkg --print-architecture)" = amd64 ]; then
     manager=apt
-    key=/etc/apt/keyrings/ariamist.asc
-    source=/etc/apt/sources.list.d/ariamist.list
   elif command -v dnf >/dev/null && command -v rpm >/dev/null; then
     manager=dnf
-    key=/etc/pki/rpm-gpg/RPM-GPG-KEY-ariamist
-    source=/etc/yum.repos.d/ariamist.repo
   else
     echo 'Ariamist needs APT (amd64) or DNF (x86_64).' >&2
     exit 1
@@ -29,14 +30,15 @@ main() {
 
   tmp=$(mktemp -d)
   trap 'rm -f "$tmp/key" "$tmp/source"; rmdir "$tmp"' EXIT
-  curl -qfsSL --proto '=https' --retry 3 "$base/ariamist.asc" -o "$tmp/key"
-  if ! printf '%s  %s\n' "$key_sha256" "$tmp/key" | sha256sum -c --status; then
-    echo 'Ariamist signing key checksum mismatch. No files changed.' >&2
-    exit 1
-  fi
   if [ "$manager" = apt ]; then
+    key=/etc/apt/keyrings/ariamist.asc
+    source=/etc/apt/sources.list.d/ariamist.list
+    set -- /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources
     echo "deb [arch=amd64 signed-by=$key] $base/apt stable main" > "$tmp/source"
   else
+    key=/etc/pki/rpm-gpg/RPM-GPG-KEY-ariamist
+    source=/etc/yum.repos.d/ariamist.repo
+    set -- /etc/yum.repos.d/*.repo
     cat > "$tmp/source" <<REPO
 [ariamist]
 name=Ariamist
@@ -47,15 +49,46 @@ gpgcheck=1
 repo_gpgcheck=1
 REPO
   fi
-  install -Dm644 "$tmp/key" "$key"
-  install -Dm644 "$tmp/source" "$source"
+  # Respect custom and disabled repositories, even under a different name.
+  for file do
+    if [ "$file" != "$source" ] && [ -f "$file" ] &&
+       grep -Fq -e "$base/apt" -e "$base/rpm" -e '[ariamist]' "$file"; then
+      echo "Keeping existing Ariamist repository in $file." >&2
+      return 0
+    fi
+  done
+  if [ -e "$source" ] || [ -L "$source" ]; then
+    if [ -L "$source" ] || [ ! -f "$source" ] || ! cmp -s "$source" "$tmp/source"; then
+      echo "Keeping custom Ariamist repository in $source." >&2
+      return 0
+    fi
+  fi
+  if [ -L "$key" ] || { [ -e "$key" ] && [ ! -f "$key" ]; }; then
+    echo "Cannot verify existing Ariamist key at $key." >&2
+    return 1
+  fi
+  if [ -f "$key" ]; then
+    candidate=$key
+  elif [ -n "$bundled" ]; then
+    candidate=$bundled
+  else
+    candidate=$tmp/key
+    curl -qfsSL --proto '=https' --retry 3 "$base/ariamist.asc" -o "$candidate"
+  fi
+  if ! printf '%s  %s\n' "$key_sha256" "$candidate" | sha256sum -c --status; then
+    echo 'Ariamist signing key checksum mismatch. No files changed.' >&2
+    return 1
+  fi
+  if [ ! -f "$key" ]; then install -Dm644 "$candidate" "$key"; fi
+  if [ ! -f "$source" ]; then install -Dm644 "$tmp/source" "$source"; fi
+  if [ -n "$bundled" ]; then return 0; fi
   if [ "$manager" = apt ]; then
     apt-get update -o "Dir::Etc::sourcelist=$source" -o Dir::Etc::sourceparts=- \
       -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any
   else
     dnf -y --repo=ariamist --setopt=ariamist.skip_if_unavailable=False makecache
   fi
-  echo "Ariamist repository configured. To install, run: sudo $manager install org.ariamist.app"
+  echo "Ariamist repository configured. To install, run: sudo $manager install ariamist"
 }
 
-main
+main "$@"

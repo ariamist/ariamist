@@ -12,12 +12,22 @@
       height: 100%;
       margin: 0;
       overflow: hidden;
+      background: #e2e2e5;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      html, body { background: #0c0c0d; }
     }
 
     #huxerui-root {
       display: block;
       width: 100%;
       height: 100%;
+      clip-path: inset(0 round 22px);
+    }
+
+    #huxerui-root:fullscreen {
+      clip-path: none;
     }
   </style>
 </head>

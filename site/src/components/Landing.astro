@@ -24,6 +24,7 @@ const zh = lang === 'zh-CN';
 const other = zh ? { lang: 'en', name: 'English', path: 'en.html' } : { lang: 'zh-CN', name: '中文', path: './' };
 const start = zh ? '快速开始' : 'Get started';
 const repo = 'https://github.com/ariamist/ariamist';
+const linuxVersion = process.env.ARIAMIST_LINUX_VERSION;
 const usageDoc = repo + '/blob/main/docs/usage.md';
 const features = [
   {
@@ -226,9 +227,18 @@ const boundaries = [
       </div>
       <p>{zh ? '按发行版选择一条安装命令，后续更新交给系统包管理器。' : 'Choose one install command. Your package manager handles future updates.'}</p>
       <div class="packages">
-        <div><strong>APT · DEB</strong><code>sudo apt install org.ariamist.app</code></div>
-        <div><strong>DNF · RPM</strong><code>sudo dnf install org.ariamist.app</code></div>
+        <div><strong>APT · DEB</strong><code>sudo apt install ariamist</code></div>
+        <div><strong>DNF · RPM</strong><code>sudo dnf install ariamist</code></div>
       </div>
+      {linuxVersion && <p id="download">
+        {zh ? '也可以直接下载并安装 ' : 'You can also download and install the '}
+        <a href={`apt/pool/main/ariamist-${linuxVersion}.deb`}>DEB</a>
+        {zh ? ' 或 ' : ' or '}
+        <a href={`rpm/ariamist-${linuxVersion}.rpm`}>{zh ? '已签名的 RPM' : 'signed RPM'}</a>
+        {zh ? '。首次安装会配置软件源和公钥，可跳过上面的脚本。Fedora 可能要求先确认' :
+          '. The first install sets up the repository and key, so you can skip the script. Fedora may ask you to confirm the '}
+        <a href="ariamist.asc">{zh ? '签名公钥' : 'signing key'}</a>{zh ? '。' : '.'}
+      </p>}
       <details>
         <summary>{zh ? '从源码构建' : 'Build from source'}</summary>
         <p>{zh ? '安装 ' : 'Install the '}<a href="https://github.com/HuxerUI/HuxerUI">HuxerUI CLI</a>

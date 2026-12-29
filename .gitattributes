@@ -3,3 +3,4 @@ cmake/*.patch text eol=lf whitespace=-blank-at-eol
 *.sh text eol=lf
 platform/android/gradlew text eol=lf
 platform/linux/package/AppRun text eol=lf
+platform/linux/package/postinst text eol=lf

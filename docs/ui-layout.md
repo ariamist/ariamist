@@ -86,6 +86,7 @@
 
 ## 裁剪与原生视图边界
 
+- 窗口最外层四角半径为 22 个逻辑像素，与主大卡片的 14 像素圆角和 8 像素外边距对齐。桌面最大化或全屏时恢复直角，Linux 在不支持透明合成的显示环境下保留直角。Android 和 iOS 在原生内容层裁剪并保留安全区，Web 在挂载容器上裁剪，进入全屏后取消裁剪。
 - 主大卡片外层**不加**圆角 `ClipChildren()`，避免右侧栏内的 `WebView`、`Terminal` 等 `PlatformView` 在圆角路径裁剪下抛异常。
 - 右侧标签页只有上方两个圆角，选中和悬浮使用相同轮廓。平直的下沿贴齐标题栏底部分隔线。单栏下使用 `kCompactHeaderHeight`，两侧按钮保持居中。
 - 桌面端右侧栏将 `RightSidebarHeader()` 放在顶部 `y = 0` 处。下方 `RightSidebarBody()` 做矩形 `ClipChildren()`，右侧与底部留出 `right_inset`（`radius * 0.3`）保护原生视图。旁聊和主聊共用 `kChatContentWidth` 和输入框底部留白，旁聊不额外叠加右栏底部内边距。

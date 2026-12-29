@@ -6,6 +6,9 @@ namespace ariamist {
 
 /// Install after the runtime service so tray commands use the normal close and new-chat paths.
 void InstallShell(huxerui::ApplicationContext& context);
+// The 14 DIP workbench card sits 8 DIP inside the window.
+inline constexpr int kWindowCornerRadius = 22;
+void SetWindowCorners(const huxerui::WindowHandle& window, bool rounded);
 huxerui::View WorkspaceTitleBar();
 huxerui::View CompactHeader(huxerui::View center);
 huxerui::View MainTitleHeader();

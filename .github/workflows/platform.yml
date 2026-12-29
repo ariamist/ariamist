@@ -51,9 +51,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check release package selection
+      - name: Check release package selection and repository setup
         if: inputs.target == 'linux'
-        run: python3 tests/stage_release.py
+        run: |
+          python3 tests/stage_release.py
+          python3 site/scripts/test-install.py
       - name: Install Linux build tools
         if: runner.os == 'Linux'
         run: |
@@ -198,12 +200,25 @@ jobs:
               -D "CPACK_PACKAGE_FILE_NAME=ariamist-$version"
           done
           cp "$RUNNER_TEMP"/package/*.{rpm,deb} evidence/
+          test "$(dpkg-deb -f evidence/*.deb Package)" = ariamist
+          test "$(rpm -qp --qf '%{NAME}' evidence/*.rpm)" = ariamist
           rpm -K evidence/*.rpm
+          rpm -qp --requires evidence/*.rpm > evidence/rpm-requires.txt
+          grep -Fx 'libcxx(x86-64)' evidence/rpm-requires.txt
+          grep -Fx 'libcxxabi(x86-64)' evidence/rpm-requires.txt
+          grep -F 'openssl3-libs(x86-64)' evidence/rpm-requires.txt
+          rpm -qp --scripts evidence/*.rpm | grep -F 'install.sh --package dnf'
+          dpkg-deb --control evidence/*.deb "$RUNNER_TEMP/control"
+          test -x "$RUNNER_TEMP/control/postinst"
+          grep -F 'install.sh --package apt' "$RUNNER_TEMP/control/postinst"
           mkdir -p "$RUNNER_TEMP/rpm"
           rpm2cpio evidence/*.rpm | (cd "$RUNNER_TEMP/rpm" && cpio -idm)
           dpkg-deb --info evidence/*.deb
           dpkg-deb --extract evidence/*.deb "$RUNNER_TEMP/deb"
           for format in deb rpm; do
+            for file in ariamist.asc install.sh; do
+              cmp "site/public/$file" "$RUNNER_TEMP/$format/usr/share/ariamist/$file"
+            done
             app="$RUNNER_TEMP/$format/usr/lib/org.ariamist.app/bin/ariamist"
             test -x "$app"
             test -d "$app.resources"

@@ -106,6 +106,12 @@ async function check(browser) {
     assert(!old.equals(await readFile(join(candidate, 'ariamist.wasm'))), 'Expected different Web builds');
   }
   await deploy(candidate || previous);
+  assert(await page.locator('#huxerui-root').evaluate(root => {
+    const {clientWidth: w, clientHeight: h} = root;
+    const inside = (x, y) => root.contains(document.elementFromPoint(x, y));
+    return inside(w / 2, h / 2) && !inside(1, 1) && !inside(w - 2, 1) &&
+      !inside(1, h - 2) && !inside(w - 2, h - 2);
+  }), 'Expected the mounted workspace to exclude all four corners');
   await click(227, 124);
   await send('websecond');
   if (candidate) {

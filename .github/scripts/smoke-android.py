@@ -74,11 +74,15 @@ def snapshot():
                 settings = dict(db.execute("SELECT key,value FROM ariamist_settings"))
                 count, = db.execute("SELECT count(*) FROM agentkit_store_records WHERE instr(data, ?)",
                                     (b"Echo: resumecheck",)).fetchone()
-                if settings.get("default_model") == "ariamist.echo" and settings.get("last_session"):
+                session = settings.get("last_session")
+                if session and db.execute(
+                    "SELECT 1 FROM ariamist_preferences WHERE session_id=? AND model_id='ariamist.echo'",
+                    (session,),
+                ).fetchone():
                     tree = json.loads(settings.get("project_tree/v1", "{}"))
                     if any(k.startswith("workspace/") for k in settings):
                         raise RuntimeError("Unexpected desktop folder binding on Android")
-                    return settings["last_session"], count, tree
+                    return session, count, tree
         except sqlite3.DatabaseError:
             return None  # Startup or a checkpoint may have overlapped the two reads.
 

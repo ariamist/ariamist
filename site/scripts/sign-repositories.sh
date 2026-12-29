@@ -18,7 +18,7 @@ cd "$root/apt"
 index=dists/stable/main/binary-amd64
 mkdir -p "$index"
 apt-ftparchive packages pool > "$index/Packages"
-grep -qx 'Package: org.ariamist.app' "$index/Packages"
+grep -Fxq 'Package: ariamist' "$index/Packages"
 gzip -kn "$index/Packages"
 cd dists/stable
 apt-ftparchive -o APT::FTPArchive::Release::Origin=Ariamist \

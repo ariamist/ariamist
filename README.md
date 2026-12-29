@@ -25,7 +25,9 @@ Linux x86_64 可以通过 [APT 或 DNF](https://ariamist.github.io/ariamist/#sta
 curl -fsSL https://ariamist.github.io/ariamist/install.sh | sudo sh
 ```
 
-然后运行 `sudo apt install org.ariamist.app` 或 `sudo dnf install org.ariamist.app`。可用性取决于发行版能否提供所需依赖。
+然后运行 `sudo apt install ariamist` 或 `sudo dnf install ariamist`。可用性取决于发行版能否提供所需依赖。
+
+也可以从[官网](https://ariamist.github.io/ariamist/#download)下载 DEB 或已签名的 RPM，在下载目录执行 `sudo apt install ./ariamist-<版本号>.deb` 或 `sudo dnf install ./ariamist-<版本号>.rpm`，将 `<版本号>` 换成实际版本。首次安装会配置软件源和随包公钥，保留已有的自定义配置，无需再运行上面的脚本。若系统要求先信任签名公钥，请核对[公钥指纹](docs/build.md#linux-package-repositories)。
 
 从源码构建时，先安装 Git、HuxerUI CLI、CMake、支持 C++23 的编译器和[系统依赖](docs/build.md#prerequisites)。首次构建需要联网。
 
@@ -70,7 +72,9 @@ On x86_64 Linux, [review the setup script](site/public/install.sh), then add the
 curl -fsSL https://ariamist.github.io/ariamist/install.sh | sudo sh
 ```
 
-Run `sudo apt install org.ariamist.app` or `sudo dnf install org.ariamist.app`. Your distribution must provide the required dependencies.
+Run `sudo apt install ariamist` or `sudo dnf install ariamist`. Your distribution must provide the required dependencies.
+
+Alternatively, download the DEB or signed RPM from the [website](https://ariamist.github.io/ariamist/en.html#download). In the download directory, run `sudo apt install ./ariamist-<version>.deb` or `sudo dnf install ./ariamist-<version>.rpm` with the actual version. The first installation configures the repository and bundled public key, preserving custom settings. You can skip the setup script. If prompted to trust the signing key, check its [fingerprint](docs/build.md#linux-package-repositories).
 
 To build from source on Linux, install Git, the HuxerUI CLI, CMake, a C++23 compiler and the [system dependencies](docs/build.md#prerequisites). The first build requires internet access.
 

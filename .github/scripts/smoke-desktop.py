@@ -17,9 +17,13 @@ def wait_for_session(process, database):
         if database.is_file():
             try:
                 with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-                    settings = dict(db.execute("SELECT key,value FROM ariamist_settings"))
-                    if settings.get("last_session") and settings.get("default_model") == "ariamist.echo":
-                        return settings["last_session"]
+                    row = db.execute(
+                        "SELECT p.session_id FROM ariamist_preferences p "
+                        "JOIN ariamist_settings s ON s.key='last_session' AND s.value=p.session_id "
+                        "WHERE p.model_id='ariamist.echo'"
+                    ).fetchone()
+                    if row and row[0]:
+                        return row[0]
             except sqlite3.OperationalError:
                 pass  # Creation of the database precedes the schema transaction.
         time.sleep(0.2)

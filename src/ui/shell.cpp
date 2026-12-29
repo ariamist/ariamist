@@ -8,10 +8,6 @@
 #include <huxerui/alphavideo.h>
 #endif
 #include <huxerui/huxerui.h>
-#if defined(_WIN32) && ARIAMIST_DESKTOP
-#include <huxerui/windows/platform_registry.h>
-#include <dwmapi.h>
-#endif
 
 #if ARIAMIST_USE_MODULES
 import ariamist.agent;
@@ -111,17 +107,15 @@ View WorkspaceTitleBar() {
     shell->window = window;
     return [shell] { shell->window.reset(); };
   });
-#if defined(_WIN32) && ARIAMIST_DESKTOP
-  const bool win_maximized = window.IsMaximized();
-  Lifecycle([window, win_maximized] {
-    if (HWND hwnd = huxerui::windows::GetPlatformWindow(window)) {
-      constexpr DWORD kCornerPreference = 33; // DWMWA_WINDOW_CORNER_PREFERENCE
-      constexpr DWORD kDoNotRound = 1;        // DWMWCP_DONOTROUND
-      constexpr DWORD kRound = 2;             // DWMWCP_ROUND
-      const DWORD preference = win_maximized ? kDoNotRound : kRound;
-      DwmSetWindowAttribute(hwnd, kCornerPreference, &preference, sizeof(preference));
-    }
-  }, win_maximized);
+#if ARIAMIST_DESKTOP || defined(__APPLE__)
+  // Clip at the native host so embedded web views and terminals stay outside path clips.
+  const bool rounded = !window.IsMaximized() && !window.IsFullscreen();
+#if defined(_WIN32)
+  Lifecycle([window, rounded] { SetWindowCorners(window, rounded); },
+            rounded, window.ClientSize(), window.CurrentDisplay());
+#else
+  Lifecycle([window, rounded] { SetWindowCorners(window, rounded); }, rounded);
+#endif
 #endif
   const auto workspace = UseService<Workspace>();
   const bool tray_pref = state->Preference("tray_enabled") != "off";

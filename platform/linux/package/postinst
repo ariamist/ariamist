@@ -1,0 +1,6 @@
+#!/bin/sh
+# Only enroll on first installation. Respect removal or disabling on upgrades.
+if [ "$1" = configure ] && [ -z "${2:-}" ]; then
+  sh /usr/share/ariamist/install.sh --package apt ||
+    echo 'Ariamist installed, but APT repository setup failed.' >&2
+fi

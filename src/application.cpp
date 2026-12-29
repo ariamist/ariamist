@@ -38,6 +38,9 @@ const huxerui::Application application{
 #else
             .title_bar_height = 48.0F,
 #endif
+#if defined(__APPLE__)
+            .transparent_background = true,
+#endif
 #elif !defined(__EMSCRIPTEN__)
             .content_mode = huxerui::WindowContentMode::EdgeToEdge,
 #endif

@@ -22,6 +22,21 @@ find_program(RPMBUILD_EXECUTABLE rpmbuild REQUIRED)
 execute_process(COMMAND "${RPMBUILD_EXECUTABLE}" --eval "%{_rpmconfigdir}"
         OUTPUT_VARIABLE rpm_config_directory OUTPUT_STRIP_TRAILING_WHITESPACE
         COMMAND_ERROR_IS_FATAL ANY)
+# Third-party RPMs can advertise libraries under /opt that the loader cannot
+# find. Require the system providers for the ABIs this build actually uses.
+execute_process(COMMAND "${rpm_config_directory}/elfdeps" --requires ${elf_files}
+        OUTPUT_VARIABLE dependencies COMMAND_ERROR_IS_FATAL ANY)
+string(FIND "${dependencies}" "libc++.so.1()(64bit)" libcxx)
+string(FIND "${dependencies}" "libssl.so.3()(64bit)" openssl3)
+if (NOT libcxx EQUAL -1)
+    string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", libcxx(x86-64), libcxxabi(x86-64)")
+endif ()
+if (NOT openssl3 EQUAL -1)
+    # Fedora ships OpenSSL 3 in openssl-libs or, on OpenSSL 4 hosts, openssl3-libs.
+    string(APPEND CPACK_RPM_PACKAGE_REQUIRES
+            ", (openssl3-libs(x86-64) or (openssl-libs with libssl.so.3()(64bit)))")
+endif ()
+
 execute_process(COMMAND "${rpm_config_directory}/elfdeps" --provides ${elf_files}
         OUTPUT_VARIABLE private_provides OUTPUT_STRIP_TRAILING_WHITESPACE
         COMMAND_ERROR_IS_FATAL ANY)
