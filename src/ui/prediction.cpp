@@ -130,7 +130,7 @@ View PredictiveEditor(View editor, TextStyle style, float gutter, bool focused) 
           state->active->value == query.session && state->next->model == query.model)
         suggestion = Suggestion{query, std::move(suffix)};
     });
-    return [cancel, worker] { cancel.request_stop(); worker.Cancel(); };
+    return [cancel, worker]() mutable { cancel.request_stop(); worker.Cancel(); };
   }, query);
   const auto suffix = enabled && suggestion->query == query ? suggestion->suffix : std::string{};
   ink.foreground = UseTheme().colors.on_surface_variant;
