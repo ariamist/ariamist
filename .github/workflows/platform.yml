@@ -202,6 +202,8 @@ jobs:
           cp "$RUNNER_TEMP"/package/*.{rpm,deb} evidence/
           test "$(dpkg-deb -f evidence/*.deb Package)" = ariamist
           test "$(rpm -qp --qf '%{NAME}' evidence/*.rpm)" = ariamist
+          test "$(dpkg-deb -f evidence/*.deb Maintainer)" = Ariamist
+          test "$(rpm -qp --qf '%{VENDOR}' evidence/*.rpm)" = Ariamist
           rpm -K evidence/*.rpm
           rpm -qp --requires evidence/*.rpm > evidence/rpm-requires.txt
           grep -Fx 'libcxx(x86-64)' evidence/rpm-requires.txt
@@ -219,7 +221,7 @@ jobs:
             for file in ariamist.asc install.sh; do
               cmp "site/public/$file" "$RUNNER_TEMP/$format/usr/share/ariamist/$file"
             done
-            app="$RUNNER_TEMP/$format/usr/lib/org.ariamist.app/bin/ariamist"
+            app="$RUNNER_TEMP/$format/usr/lib/ariamist/bin/ariamist"
             launcher="$RUNNER_TEMP/$format/usr/bin/ariamist"
             test -L "$launcher"
             test -x "$launcher"

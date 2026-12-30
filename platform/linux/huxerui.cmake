@@ -8,7 +8,7 @@ function(huxerui_configure_platform_app target_name install_component)
 
     set(package_directory usr)
     if (HUXERUI_LINUX_SYSTEM_PACKAGE)
-        set(package_directory "usr/lib/org.ariamist.app")
+        set(package_directory "usr/lib/ariamist")
         install(TARGETS ${target_name}
                 RUNTIME DESTINATION "${package_directory}/bin"
                 COMPONENT "${install_component}"
@@ -85,19 +85,20 @@ function(huxerui_configure_platform_app target_name install_component)
                 RENAME "org.ariamist.app.svg" COMPONENT "${install_component}")
         file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/huxerui-package/LinuxCPack.cmake" CONTENT [=[
 set(CPACK_PACKAGE_NAME "ariamist")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "ariamist")
-set(CPACK_PACKAGE_DESCRIPTION "ariamist")
+set(CPACK_PACKAGE_VENDOR "Ariamist")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Ariamist")
+set(CPACK_PACKAGE_DESCRIPTION "Ariamist")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/")
 set(CPACK_PACKAGE_RELOCATABLE OFF)
 
-set(CPACK_DEBIAN_PACKAGE_MAINTAINER "org.ariamist.app")
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Ariamist")
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "@CMAKE_CURRENT_FUNCTION_LIST_DIR@/package/postinst")
 set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION ON)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "librsvg2-common, libgtk-4-media-gstreamer, gstreamer1.0-plugins-good")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gstreamer1.0-libav")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 
-set(CPACK_RPM_PACKAGE_DESCRIPTION "ariamist")
+set(CPACK_RPM_PACKAGE_DESCRIPTION "Ariamist")
 set(CPACK_RPM_POST_INSTALL_SCRIPT_FILE "@CMAKE_CURRENT_FUNCTION_LIST_DIR@/package/rpm_post.sh")
 set(CPACK_RPM_PACKAGE_REQUIRES "gtk4 >= 4.14")
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION

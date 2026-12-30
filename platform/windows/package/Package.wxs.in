@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="ariamist" Manufacturer="org.ariamist.app" Version="@HUXERUI_WINDOWS_PROJECT_VERSION@"
+  <Package Name="Ariamist" Manufacturer="Ariamist" Version="@HUXERUI_WINDOWS_PROJECT_VERSION@"
            UpgradeCode="@HUXERUI_WINDOWS_MSI_UPGRADE_CODE@" Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of ariamist is already installed." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Ariamist is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <Icon Id="ApplicationIcon" SourceFile="!(bindpath.Project)\app.ico" />
@@ -11,7 +11,7 @@
       <Directory Id="INSTALLFOLDER" Name="ariamist" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="APPLICATIONPROGRAMMENU" Name="ariamist" />
+      <Directory Id="APPLICATIONPROGRAMMENU" Name="Ariamist" />
     </StandardDirectory>
     <StandardDirectory Id="DesktopFolder" />
 
@@ -19,7 +19,7 @@
       <Files Include="!(bindpath.Application)\**" />
     </ComponentGroup>
     <Component Id="ApplicationShortcut" Directory="APPLICATIONPROGRAMMENU">
-      <Shortcut Id="ApplicationStartMenuShortcut" Name="ariamist"
+      <Shortcut Id="ApplicationStartMenuShortcut" Name="Ariamist"
                 Target="[INSTALLFOLDER]ariamist.exe" WorkingDirectory="INSTALLFOLDER"
                 Icon="ApplicationIcon" />
       <RemoveFolder Id="RemoveApplicationProgramMenu" On="uninstall" />
@@ -27,14 +27,14 @@
                      Type="integer" Value="1" KeyPath="yes" />
     </Component>
     <Component Id="ApplicationDesktopShortcut" Directory="DesktopFolder">
-      <Shortcut Id="ApplicationDesktopShortcutLink" Name="ariamist"
+      <Shortcut Id="ApplicationDesktopShortcutLink" Name="Ariamist"
                 Target="[INSTALLFOLDER]ariamist.exe" WorkingDirectory="INSTALLFOLDER"
                 Icon="ApplicationIcon" />
       <RegistryValue Root="HKLM" Key="Software\org.ariamist.app\ariamist" Name="desktopShortcut"
                      Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
-    <Feature Id="Application" Title="ariamist" Level="1">
+    <Feature Id="Application" Title="Ariamist" Level="1">
       <ComponentGroupRef Id="ApplicationFiles" />
       <ComponentRef Id="ApplicationShortcut" />
     </Feature>

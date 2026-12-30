@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
+import plistlib
 import sqlite3
 import subprocess
 import sys
@@ -129,6 +130,10 @@ def installed(package, env, root):
 
         setup("install")
         try:
+            subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                            "$v = (Get-Item -LiteralPath $env:ARIAMIST_EXE).VersionInfo; "
+                            "if ($v.ProductName -cne 'Ariamist' -or $v.CompanyName -cne 'Ariamist') { exit 1 }"],
+                           env={**env, "ARIAMIST_EXE": str(executable)}, check=True, timeout=30)
             yield executable, data, lambda: setup("repair")
         finally:
             setup("uninstall")
@@ -144,6 +149,9 @@ def installed(package, env, root):
             subprocess.run(["ditto", bundle, destination], check=True, timeout=90)
         finally:
             subprocess.run(["hdiutil", "detach", mount], check=True, timeout=60)
+        info = plistlib.loads((destination / "Contents/Info.plist").read_bytes())
+        if info["CFBundleDisplayName"] != "Ariamist" or info["CFBundleName"] != "Ariamist":
+            raise RuntimeError("Unexpected macOS application name")
         yield destination / "Contents/MacOS/ariamist", Path.home() / "Library/Application Support/org.ariamist.app", None
     else:
         raise RuntimeError("Unsupported desktop platform")

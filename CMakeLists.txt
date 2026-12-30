@@ -83,7 +83,7 @@ huxerui_add_app(ariamist
         SOURCES
             ${APP_SOURCE_FILES}
         BUNDLE_NAME
-            "ariamist"
+            "Ariamist"
         BUNDLE_IDENTIFIER
             "org.ariamist.app"
 )

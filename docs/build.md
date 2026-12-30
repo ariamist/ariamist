@@ -107,7 +107,9 @@ The bilingual [Astro site](../site/) deploys separately through [GitHub Pages](.
 
 ### Linux package repositories
 
-Both APT and DNF use the package name `ariamist`. The desktop application ID remains `org.ariamist.app`. Remove any old `org.ariamist.app` package before installing `ariamist` because both packages own the same application files.
+All platforms display **Ariamist**. Windows uses the same name for the installer publisher, the executable's product metadata and shortcuts. APT and DNF use the package name `ariamist`. The Linux command `/usr/bin/ariamist` links to `/usr/lib/ariamist/bin/ariamist` from 0.1.16 onward. The internal ID `org.ariamist.app` remains stable for desktop integration, notifications, app data and updates.
+
+Remove any old `org.ariamist.app` package before installing `ariamist` because both packages own the same application files.
 
 The DEB and RPM include [install.sh](../site/public/install.sh) and the public key in `/usr/share/ariamist`. On first install, the package hook uses the local key, verifies its pinned digest and adds the corresponding repository without downloading anything or invoking a package manager. The standalone script refreshes the repository cache. Both paths preserve custom sources and refuse to overwrite an unexpected key. DNF may prompt to trust the referenced key on first use. Upgrades respect deleted sources. Removing the app leaves the repository configured. Run `python3 site/scripts/test-install.py` to test both paths offline.
 

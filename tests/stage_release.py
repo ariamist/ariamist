@@ -1,11 +1,27 @@
 """Check each platform's release staging in isolation, without GitHub credentials."""
 
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 script = Path(__file__).resolve().parents[1] / ".github/scripts/stage-release.py"
+
+
+# Display names and publisher fields must not expose the internal application ID.
+platform = Path(__file__).resolve().parents[1] / "platform"
+for kind in ("Bundle", "Package"):
+    wix = ET.parse(platform / f"windows/package/{kind}.wxs.in").find(f"{{*}}{kind}")
+    assert wix.attrib["Name"] == wix.attrib["Manufacturer"] == "Ariamist"
+    for shortcut in wix.findall(".//{*}Shortcut"):
+        assert shortcut.attrib["Name"] == "Ariamist"
+android = ET.parse(platform / "android/app/src/main/AndroidManifest.xml").find("application")
+assert android.attrib["{http://schemas.android.com/apk/res/android}label"] == "Ariamist"
+assert plistlib.loads((platform / "ios/App/Info.plist").read_bytes())["CFBundleDisplayName"] == "Ariamist"
+assert "Name=Ariamist" in (platform / "linux/package/ariamist.desktop").read_text().splitlines()
+assert "<title>Ariamist</title>" in (platform / "web/index.html.in").read_text(encoding="utf-8")
 
 
 def check(target, files, expected):
