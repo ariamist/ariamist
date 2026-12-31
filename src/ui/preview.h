@@ -23,6 +23,11 @@ struct MacPdfPage {
 std::shared_ptr<MacPdfPage> RenderMacPdf(std::shared_ptr<const FileContent> file, int index);
 #endif
 
+#if ARIAMIST_DESKTOP
+huxerui::View OfficeAction(std::string directory, std::string path, huxerui::State<std::string> open,
+                           huxerui::State<int> epoch);
+#endif
+
 huxerui::View PreviewPane(std::shared_ptr<const FileContent> content);
 
 } // namespace ariamist

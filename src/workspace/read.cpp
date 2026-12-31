@@ -1,5 +1,6 @@
 #include "workspace/access.h"
 #include "workspace/arguments.h"
+#include "workspace/office.h"
 
 namespace ariamist {
 namespace kit = huxerui::agentkit;
@@ -11,11 +12,22 @@ const auto denied = kit::AgentError{kit::ErrorCode::PermissionDenied, "File is o
 
 kit::ToolDefinition WorkspaceAccess::ReadFile(bool search) {
   const std::string key = search ? "query" : "path";
+  auto schema = Fields({key}, !search);
+  std::string description = search
+      ? "Search authorized UTF-8 files for a literal single-line query (up to 256 bytes). Returns relative paths and first matching line numbers."
+      : "Read one UTF-8 file (64 KiB maximum). Supply a workspace-relative path. Use include_hidden for project dotfiles. Links are excluded.";
+#if ARIAMIST_DESKTOP
+  if (!search && backend_.office_snapshot) {
+    description += " Also reads DOCX blocks, XLSX cells and formulas, PPTX slides and notes. For Office only, "
+                   "pass the returned byte offset for the next page. Use the returned version for write_office edits.";
+    auto& fields = std::get<Json::Object>(schema.document.value).at("properties");
+    std::get<Json::Object>(fields.value).emplace("offset", Json{Json::Object{{"type", Json{"integer"}}}});
+  }
+#endif
   return {
       .id = {search ? "search_files" : "read_file"}, .version = 1,
-      .description = search ? "Search authorized UTF-8 files for a literal single-line query (up to 256 bytes). Returns relative paths and first matching line numbers."
-                            : "Read one UTF-8 file (64 KiB maximum). Supply a workspace-relative path. Use include_hidden for project dotfiles. Links are excluded.",
-      .input_schema = Fields({key}, !search), .effect = kit::ToolEffect::Read, .concurrency = kit::ToolConcurrency::ReadOnly,
+      .description = std::move(description), .input_schema = std::move(schema),
+      .effect = kit::ToolEffect::Read, .concurrency = kit::ToolConcurrency::ReadOnly,
       .prepare = [self = shared_from_this(), search, key](kit::ToolPrepareContext context, kit::ToolRequest request)
           -> kit::Async<kit::PreparedChange> {
         using Result = kit::AgentResult<kit::PreparedChange>;
@@ -63,6 +75,18 @@ kit::ToolDefinition WorkspaceAccess::ReadFile(bool search) {
           std::optional<std::string> text;
           if (search)
             text = co_await huxerui::RunWorker(self->backend_.search, directory, path, context.StopToken(), grant.revocation.get_token());
+#if ARIAMIST_DESKTOP
+          else if (FileFormat(path).kind == PreviewKind::Office && self->backend_.office_snapshot) {
+            const auto& args = std::get<Json::Object>(call.request.arguments.value);
+            std::int64_t offset = 0;
+            if (auto field = args.find("offset"); field != args.end()) {
+              auto value = std::get_if<std::int64_t>(&field->second.value);
+              if (!value || *value < 0) co_return Result::Failure(denied);
+              offset = *value;
+            }
+            text = co_await huxerui::RunWorker(ReadOfficeText, self->backend_, directory, path, offset, context.StopToken());
+          }
+#endif
           else text = co_await huxerui::RunWorker(self->backend_.read, directory, path, context.StopToken());
           if (context.StopToken().stop_requested()) co_return Result::Success({.outcome = kit::ToolOutcome::Cancelled});
           if (!permitted() || !text) co_return Result::Failure(denied);

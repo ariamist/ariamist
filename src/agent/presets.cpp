@@ -136,7 +136,7 @@ Result AgentAppState::RegisterPresets() {
       for (const auto& tool : available) {
         if (tool.value == "read_file" || tool.value == "search_files" ||
             (p.tools == PresetTools::Edit && (tool.value == "edit_file" || tool.value == "revert_edit" ||
-                                              tool.value == "create_file")))
+                                              tool.value == "create_file" || tool.value == "write_office")))
           definition.tools.push_back(tool);
       }
     }

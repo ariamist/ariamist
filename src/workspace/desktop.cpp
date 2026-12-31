@@ -8,6 +8,31 @@
 
 namespace ariamist {
 namespace desktop {
+using WriteResult = huxerui::agentkit::AgentResult<std::string>;
+WriteResult CreateData(Directory, std::string, std::string, std::stop_token, const PreviewFormat*);
+WriteResult ReplaceData(Directory, Replacement, std::stop_token, const PreviewFormat*);
+
+WriteResult Create(Directory directory, std::string path, std::string text, std::stop_token stop) {
+  return CreateData(std::move(directory), std::move(path), std::move(text), stop, nullptr);
+}
+
+WriteResult Replace(Directory directory, Replacement patch, std::stop_token stop) {
+  return ReplaceData(std::move(directory), std::move(patch), stop, nullptr);
+}
+
+WriteResult WriteOffice(Directory directory, Replacement patch, std::stop_token stop) {
+  const auto format = FileFormat(patch.path);
+  if (format.kind != PreviewKind::Office || !WorkspaceAccess::ValidPath(patch.path) ||
+      patch.text.size() > format.bytes || !patch.text.starts_with("PK\x03\x04"))
+    return WriteResult::Failure({huxerui::agentkit::ErrorCode::InvalidArgument, "Invalid Office document."});
+  std::stop_source combined;
+  auto cancel = [&] { combined.request_stop(); };
+  std::stop_callback on_stop(stop, cancel), on_revoke(patch.revoked, cancel);
+  if (patch.expected_version.empty())
+    return CreateData(std::move(directory), std::move(patch.path), std::move(patch.text), combined.get_token(), &format);
+  return ReplaceData(std::move(directory), std::move(patch), combined.get_token(), &format);
+}
+
 std::string Digest(std::string_view text) {
   return huxerui::desktopupdater::ComputeSha256Hex(std::as_bytes(std::span{text.data(), text.size()}));
 }
@@ -116,7 +141,8 @@ std::optional<std::string> Search(Directory directory, std::string query, std::s
 
 DirectoryBackend DesktopDirectories() {
   using namespace desktop;
-  return {InspectDirectory, ReadText, Search, InspectFile, Replace, Create, Absent, RunCommand, Skills, List, ListShells, Preview};
+  return {InspectDirectory, ReadText, Search, InspectFile, Replace, Create, Absent, RunCommand, Skills, List, ListShells, Preview,
+          OfficeSnapshot, WriteOffice};
 }
 } // namespace ariamist
 #endif

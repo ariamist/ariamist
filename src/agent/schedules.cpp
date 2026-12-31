@@ -120,6 +120,9 @@ huxerui::Task<void> AgentAppState::DeliverScheduled(std::vector<ScheduledPrompt>
     if (phase.Get() != Phase::Ready) co_return;
     const auto now = Now();
     if (!item.enabled || item.due > now) continue;
+#if ARIAMIST_DESKTOP
+    if (computer.Get() && computer.Get()->chat.value == item.session) continue;
+#endif
     // Open through the session service so the visible conversation and last_session stay untouched.
     auto opened = co_await runtime_->Sessions().OpenAsync(kit::SessionId{item.session});
     if (phase.Get() != Phase::Ready) co_return;

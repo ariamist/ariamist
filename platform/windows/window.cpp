@@ -1,9 +1,28 @@
 #include "ui/shell.h"
 
 #include <huxerui/windows/platform_registry.h>
+#include <dwmapi.h>
 #include <cmath>
 
 namespace ariamist {
+
+void ConfigureWindowFrame(const huxerui::WindowHandle& window) {
+  HWND hwnd = huxerui::windows::GetPlatformWindow(window);
+  if (!hwnd) return;
+
+  // HuxerUI requests the system frame's smaller rounded outline. The window
+  // region below must own all four corners, including the shadow boundary.
+  const DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
+  DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+
+  // These Windows 11 attributes are absent from older SDKs and ignored on Windows 10.
+  constexpr DWORD corner_preference = 33; // DWMWA_WINDOW_CORNER_PREFERENCE
+  constexpr DWORD border_color = 34; // DWMWA_BORDER_COLOR
+  constexpr DWORD no_rounding = 1; // DWMWCP_DONOTROUND
+  constexpr COLORREF no_border = 0xfffffffe; // DWMWA_COLOR_NONE
+  DwmSetWindowAttribute(hwnd, corner_preference, &no_rounding, sizeof(no_rounding));
+  DwmSetWindowAttribute(hwnd, border_color, &no_border, sizeof(no_border));
+}
 
 void SetWindowCorners(const huxerui::WindowHandle& window, bool rounded) {
   HWND hwnd = huxerui::windows::GetPlatformWindow(window);

@@ -1,6 +1,7 @@
 #include "storage/diagnostics.h"
 #include "ui/diagnostics.h"
 #include "ui/design.h"
+#include "ui/pairing_qr.h"
 #include "ui/chat_targets.h"
 #include "ui/shell.h"
 #include "ui/provider.h"
@@ -15,6 +16,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <thread>
 #include <ctime>
 #include <set>
@@ -70,16 +72,26 @@ struct Fixture {
   UiTest ui;
 
   explicit Fixture(bool fail_once = false, std::shared_ptr<test::Script> script = {}, const char* database = nullptr,
-                   Size viewport = {1080, 760}, bool media = false, kit::ModelContextLimits limits = {})
+                   Size viewport = {1080, 760}, bool media = false, kit::ModelContextLimits limits = {},
+                   bool folder_access = false, ariamist::BrowserControl browser = {})
       : app(media ? MediaRoot : App, {.window = {.content_mode = WindowContentMode::EdgeToEdge},
-                  .application_hooks = {[this, fail_once, script, database, media, limits](ApplicationContext& context) {
+                  .application_hooks = {[this, fail_once, script, database, media, limits, folder_access, browser](ApplicationContext& context) {
           tasks = UseApplicationTaskScope();
           ariamist::HostOptions host;
+          host.browser = browser;
           if (media) context.Provide(probe = std::make_shared<MediaProbe>());
           if (database || media) host.bind_selection = ariamist::InstallSelection(context);
           if (database) {
             host.database = File(database);
-            host.available = [](auto capability) { return capability == ariamist::HostCapability::Storage; };
+            host.available = [folder_access](auto capability) {
+              using enum ariamist::HostCapability;
+              return capability == Storage || (folder_access && (capability == Workspace || capability == Credentials));
+            };
+            if (folder_access) {
+              host.credentials.read = [](std::string) -> kit::Async<std::string> {
+                co_return kit::AgentResult<std::string>::Success("offline-test");
+              };
+            }
           }
           host.model = [this, fail_once, script, limits] {
             using Result = kit::AgentResult<kit::ModelRegistration>;
@@ -304,6 +316,101 @@ void ChatMediaTest() {
   f.Wait([&] { return key("composer").Exists() && text("second").Exists(); });
   f.Close();
 }
+
+#if ARIAMIST_DESKTOP
+void ConnectionsTest() {
+  Fixture f(false, {}, nullptr, {1080, 1400}, true);
+  auto& ui = f.ui;
+  auto key = [&](const std::string& id) { return ui.Find(UiSelector::Key(id)); };
+  auto tap = [&](std::string id) {
+    f.Wait([&] { return key(id).Exists() && key(id).One().enabled; });
+    ui.Pump(std::chrono::milliseconds(300));
+    key(id).Tap();
+    ui.Pump();
+  };
+  auto fill = [&](std::string id, std::string text) {
+    tap(id);
+    key(id).ReplaceText(std::move(text));
+    ui.Pump();
+  };
+  f.Wait([&] { return f.state->phase.Get() == ariamist::Phase::Ready && key("composer").Exists(); });
+  tap("sidebar-settings");
+  tap("settings-nav-connections");
+  tap("connection-add-ssh");
+  fill("connection-host", "-oInvalid");
+  tap("connection-add");
+  Check(key("connection-invalid").Exists(), "SSH accepted an option as the destination");
+  fill("connection-host", "build.local");
+  fill("connection-port", "22x");
+  tap("connection-add");
+  Check(key("connection-invalid").Exists(), "SSH accepted an invalid port");
+  fill("connection-port", "2222");
+  tap("connection-add");
+  f.Wait([&] { return !key("connection-host").Exists() && f.state->Preference("connections").contains("build.local"); });
+  Check(ui.Find(UiSelector::Text("build.local:2222")).Exists(), "Saved SSH connection absent");
+  fill("device-address", "0.0.0.0");
+  tap("device-invite");
+  Check(key("device-host-error").Exists() && !key("device-invitation").Exists(), "Shared on all interfaces");
+  fill("device-code", "invalid");
+  tap("device-join");
+  Check(key("device-guest-error").Exists(), "Accepted invalid invitation");
+  fill("device-address", "127.0.0.1");
+  auto pair = [&] {
+    tap("device-invite");
+    f.Wait([&] { return key("device-invitation").Exists(); });
+    auto code = key("device-invitation").One().text.value();
+    Check(key("device-qr").Exists(), "Pairing QR missing");
+    const auto qr = ariamist::EncodeInvitation(code);
+    Check(qr && qr->Width() == qr->Height(), "Invitation does not fit a QR code");
+    auto decoded = ariamist::DecodeInvitation(qr->Rasterize(4).View());
+    Check(decoded == code, "Pairing QR did not round-trip");
+    fill("device-code", *decoded);
+    tap("device-join");
+    f.Wait([&] { return key("device-allow").Exists(); });
+    Check(!key("device-qr").Exists(), "QR still visible during approval");
+    Check(key("device-fingerprint").Count() == 2 && !key("device-history").Exists(), "Data released before approval");
+    auto peers = key("device-fingerprint").All();
+    Check(peers[0].text == peers[1].text && !peers.front().text.value_or("").empty(), "Mismatched device IDs");
+  };
+  pair();
+  tap("device-host-cancel");
+  f.Wait([&] { return key("device-code").Exists() && !key("device-stop").Exists(); });
+  pair();
+  tap("device-allow");
+  f.Wait([&] { return key("device-stop").Exists() && key("device-draft").Exists(); });
+  Check(!key("device-new").Exists(), "Single-chat pairing exposed session controls");
+  fill("device-draft", "paired message");
+  tap("device-send");
+  f.Wait([&] {
+    auto snapshot = f.state->conversation.Get()->Snapshot();
+    return snapshot && snapshot->messages.size() >= 2 && !snapshot->summary.active_run &&
+           key("device-draft").Exists() && key("device-draft").One().value == "";
+  });
+  f.Wait([&] { return key("device-transcript").One().text.value_or("").contains("paired message"); });
+  tap("device-stop");
+  f.Wait([&] { return key("device-code").Exists() && key("device-multiple").Exists(); });
+  const auto original = f.state->active.Get();
+  tap("device-multiple");
+  pair();
+  tap("device-allow");
+  tap("device-new");
+  f.Wait([&] { return !f.state->busy && f.state->active.Get() != original &&
+                       key("device-sessions").Exists() && key("device-sessions").One().enabled &&
+                       !key("device-transcript").One().text.value_or("").contains("paired message"); });
+  tap("device-sessions");
+  tap("device-session/" + original.value);
+  f.Wait([&] { return f.state->active.Get() == original &&
+                       key("device-transcript").One().text.value_or("").contains("paired message"); });
+  tap("settings-back");
+  f.Wait([&] { return !key("device-stop").Exists() && !f.probe->workspace->sharing.Get(); });
+  f.state->SetPreference("appearance", "dark");
+  ui.SetWindowMetrics({.viewport = {360, 840}});
+  f.probe->workspace->show_settings = true;
+  f.Wait([&] { return key("settings-nav-connections").Exists() && key("device-code").Exists(); });
+  Check(key("device-code").One().bounds.width <= 360, "Guest form exceeds the mobile viewport");
+  f.Close();
+}
+#endif
 
 void EchoTest(bool retry) {
   if (!retry) CheckWorkspaceColors();
@@ -703,6 +810,147 @@ void ManualCompactionTest() {
         text->contains("Error: E404") && !text->contains(std::string(1000, 'x'))) found = true;
   }
   Check(found && f.state->conversation.Get()->Snapshot()->messages.size() == 6, "manual rolling summary lost context");
+  f.Close();
+}
+
+#if ARIAMIST_DESKTOP
+void ComputerControlTest(const char* database, bool screen) {
+  struct Device final : ariamist::ComputerDevice {
+    std::atomic<int> calls{0};
+    std::atomic<bool> cancelled{false};
+    bool Start(bool, std::stop_token stop) override { return !stop.stop_requested(); }
+    ariamist::ComputerResult Perform(const ariamist::ComputerAction& action, std::stop_token stop) override {
+      if (stop.stop_requested()) return {};
+      if (++calls == 2) {
+        for (int i = 0; i < 500 && !stop.stop_requested(); ++i)
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        cancelled = stop.stop_requested();
+        return {};
+      }
+      if (action.action == "inspect") return {"1 button demo"};
+      if (action.action == "screenshot") {
+        Bytes bytes(1600 * 40 * 4, std::byte{255});
+        return {"", Bitmap::CopyPixels(1600, 40, bytes, 6400, Bitmap::PixelFormat::Rgba8888)};
+      }
+      return {};
+    }
+  };
+  auto script = std::make_shared<test::Script>();
+  script->echo = ariamist::EchoModel().provider;
+  script->computer = true;
+  Fixture f(false, script, database, {1100, 1000});
+  auto key = [&](std::string name) { return f.ui.Find(UiSelector::Key(name)); };
+  f.Wait([&] { return key("composer").Exists() && !f.state->busy; });
+  auto chat = f.state->conversation.Get();
+  auto send = [&](std::string action) {
+    auto turns = script->observed.size();
+    if (!action.empty()) script->tool_request = R"({"action":")" + action + R"("})";
+    f.Send("test control");
+    f.Wait([&] { return script->observed.size() > turns && !chat->Snapshot()->summary.active_run; });
+  };
+  auto offered = [&] {
+    return std::ranges::any_of(script->observed.back().tools, [](auto& spec) { return spec.name == "computer_use"; });
+  };
+  send("");
+  Check(!offered() && !key("computer-stop").Exists(), "Computer access enabled before authorization");
+  auto device = std::make_shared<Device>();
+  Check(f.state->CanControlComputer() && f.state->CanUseImages() == screen, "Unexpected computer capabilities");
+  f.tasks.Launch([&]() -> Task<void> {
+    f.state->StartComputer(device, screen, [] { return false; });
+    co_return;
+  });
+  f.Wait([&] { return f.state->CurrentComputer() && key("computer-stop").Exists(); });
+  auto grant = f.state->CurrentComputer();
+  send(screen ? "screenshot" : "inspect");
+  Check(offered() && device->calls == 1, "Authorized computer action failed");
+  auto& attachments = script->observed.back().attachments;
+  Check(screen ? attachments.size() == 1 && attachments.front().media_type == "image/jpeg" : attachments.empty(),
+        "Incorrect desktop image handoff");
+  send("");
+  Check(script->observed.back().attachments.empty(), "Screen image replayed");
+  script->tool_request = R"({"action":"inspect"})";
+  f.Send("stop in flight");
+  f.Wait([&] { return device->calls == 2; });
+  key("computer-stop").Tap();
+  f.Wait([&] { return grant->revoke.stop_requested() && device->cancelled && !key("computer-stop").Exists() &&
+                      !chat->Snapshot()->summary.active_run; });
+  send("");
+  Check(!offered() && device->calls == 2, "Computer access survived stop");
+  f.tasks.Launch([&]() -> Task<void> {
+    f.state->StartComputer(device, false, [] { return false; });
+    co_return;
+  });
+  f.Wait([&] { return f.state->CurrentComputer() != nullptr; });
+  Check(f.state->CurrentComputer()->nonce != grant->nonce, "Reused a revoked grant");
+  grant = f.state->CurrentComputer();
+  f.tasks.Launch([&]() -> Task<void> { f.state->NewChat(); co_return; });
+  f.Wait([&] { return f.state->conversation.Get() != chat && !f.state->busy; });
+  Check(!f.state->CurrentComputer() && grant->revoke.stop_requested(), "Grant followed chat switch");
+  f.Close();
+}
+#endif
+
+void BrowserControlTest(const char* database) {
+  auto script = std::make_shared<test::Script>();
+  script->echo = ariamist::EchoModel().provider;
+  script->browser = true;
+  int calls = 0;
+  std::string document = "first";
+  Fixture f(false, script, database, {1100, 1000}, false, {}, false, {
+    .inspect = [&](bool) { return ariamist::BrowserControl::Target{document, "https://example.test"}; },
+    .perform = [&](std::string, std::string action, std::string, std::stop_token) -> Task<std::optional<std::string>> {
+      if (action == "read") ++calls;
+      co_return std::string("test page");
+    },
+  });
+  auto key = [&](std::string name) { return f.ui.Find(UiSelector::Key(name)); };
+  auto tap = [&](const char* name) {
+    f.Wait([&] { return !f.state->busy && key(name).Exists() && key(name).One().enabled; });
+    f.ui.Pump(std::chrono::milliseconds(300));
+    key(name).Tap();
+    f.ui.Pump();
+  };
+  f.Wait([&] { return key("composer-context").Exists(); });
+  auto chat = f.state->conversation.Get();
+  f.Send("default");
+  f.Wait([&] { return !script->observed.empty() && !chat->Snapshot()->summary.active_run; });
+  auto offered = [&] {
+    return std::ranges::any_of(script->observed.back().tools, [](auto& spec) { return spec.name == "browser_control"; });
+  };
+  Check(!offered(), "Browser enabled by default");
+  tap("sidebar-settings");
+  tap("setting-context-usage");
+  tap("settings-nav-browser");
+  tap("setting-browser-control");
+  tap("settings-back");
+  f.Wait([&] { return key("composer").Exists(); });
+  Check(!key("composer-context").Exists() && key("composer-leading-actions").Exists(), "Meter switch hid other actions");
+  auto request = [&](bool allow, bool stale) {
+    script->tool_request = R"({"action":"read"})";
+    f.Send("inspect");
+    std::optional<kit::InteractionSnapshot> pending;
+    f.Wait([&] {
+      for (const auto& item : chat->Snapshot()->interactions)
+        if (item.state == kit::InteractionState::Pending && std::holds_alternative<kit::ToolApproval>(item.body))
+          pending = item;
+      return pending.has_value();
+    });
+    Check(offered() && std::get<kit::ToolApproval>(pending->body).preview.summary.contains("example.test"),
+          "Browser target not disclosed");
+    Check(calls == 0, "Browser ran before approval");
+    if (stale) document = "next";
+    bool submitted = false;
+    f.tasks.Launch([&, allow]() -> Task<void> {
+      kit::InteractionReply answer{pending->id, pending->version,
+          allow ? kit::ApprovalDecision::Approve : kit::ApprovalDecision::Deny};
+      submitted = (co_await chat->SubmitAsync(kit::NewCommandId(), answer)).Succeeded();
+    });
+    f.Wait([&] { return submitted && !chat->Snapshot()->summary.active_run; });
+    Check(calls == (allow && !stale ? 1 : 0), "Browser execution ignored approval or document change");
+  };
+  request(false, false);
+  request(true, true);
+  request(true, false);
   f.Close();
 }
 
@@ -1479,6 +1727,9 @@ void LocaleTest(std::string_view mode, const char* path) {
     f.Wait([&] { return !state->busy && state->Preference("context_compaction") == "local" &&
                         !key("compaction-model").Exists(); });
 #if ARIAMIST_DESKTOP
+    key("settings-nav-skills").Tap();
+    f.Wait([&] { return key("skills-open-folder").Exists(); });
+    Check(!key("skills-refresh").Exists(), "Skills scanned without a folder");
     key("settings-nav-terminal").Tap();
     f.Wait([&] { return key("setting-default-shell").Exists() && key("setting-default-shell").One().enabled; });
     key("setting-default-shell").Tap();
@@ -1641,6 +1892,46 @@ void DeleteDialogTest() {
     f.Wait([&] { return !state->busy && !cancel.Exists(); });
     Check((state->active.Get() != id) == remove, "delete confirmation ignored");
   }
+  f.Close();
+}
+
+void SkillSettingsTest(const char* path) {
+  Fixture f(false, {}, path, {1080, 760}, false, {}, true);
+  auto state = f.state;
+  auto key = [&](const std::string& id) { return f.ui.Find(UiSelector::Key(id)); };
+  auto tap = [&](const std::string& id) {
+    f.Wait([&] { return key(id).Exists() && key(id).One().in_viewport && key(id).One().enabled; });
+    key(id).Tap();
+  };
+  f.Wait([&] { return !state->busy && state->Folder() && state->Folder()->supported; });
+  auto folder = *state->Folder();
+  tap("sidebar-settings");
+  tap("settings-nav-skills");
+  f.Wait([&] { return key("folder-read").Exists(); });
+  Check(!key("skills-refresh").Exists(), "Skill settings bypassed authorization");
+  state->SetFolderRead(folder, true);
+  f.Wait([&] { return !state->busy && key("skill-enabled-format").Exists(); });
+  Check(!state->SkillEnabled(folder.id, "format"), "Disabled skill setting not restored");
+  tap("skill-preview-format");
+  f.Wait([&] { return key("skill-instructions-format").Exists(); });
+  Check(!key("skill-use-format").Exists(), "Offered disabled skill to composer");
+  tap("skill-enabled-format");
+  f.Wait([&] { return !state->busy && state->SkillEnabled(folder.id, "format"); });
+  tap("skills-search");
+  key("skills-search").ReplaceText("Form");
+  f.Wait([&] { return key("skill-row-format").Exists() && !key("skill-row-unselected").Exists(); });
+  tap("skills-refresh");
+  f.Wait([&] { return key("skill-row-format").Exists(); });
+  if (!key("skill-use-format").Exists()) tap("skill-preview-format");
+  tap("skill-use-format");
+  f.Wait([&] { return !key("settings-page").Exists(); });
+  tap("sidebar-settings");
+  tap("settings-nav-skills");
+  tap("skill-enabled-format");
+  f.Wait([&] { return !state->busy && !state->SkillEnabled(folder.id, "format"); });
+  tap("settings-back");
+  tap("remove-blocked-skill");
+  f.Wait([&] { return !key("remove-blocked-skill").Exists(); });
   f.Close();
 }
 
@@ -1883,15 +2174,14 @@ void ProviderTest(const char* path) {
   Check(!state->Providers().front().info.EffortEnabled("beta", "medium"), "Disabled level not saved");
   Check(state->Providers().front().info.efforts.size() == 2, "Missing fetched reasoning levels");
   auto text = [&](const std::string& name) { return ui.Find(UiSelector::Text(name)); };
-  auto choose = [&](const std::string& label, std::source_location at = std::source_location::current()) {
-    f.Wait([&] { return text(label).Count() == 1 && text(label).One().in_viewport; }, at);
-    ui.Pump(std::chrono::milliseconds(250));
-    text(label).Tap();
-  };
   auto pick = [&](const std::string& label, std::source_location at = std::source_location::current()) {
-    choose(label, at);
-    f.Wait([&] { return !text("Show flat list").Exists() && !text("Group by provider").Exists() &&
-                        !key("effort-popup").Exists(); }, at);
+    auto item = key("model-popup").Find(UiSelector::Text(label));
+    f.Wait([&] { return item.Count() == 1 && item.One().in_viewport; }, at);
+    ui.Pump(std::chrono::milliseconds(250));
+    item.Tap();
+    f.Wait([&] { return !state->busy; }, at);
+    ui.Pump(std::chrono::milliseconds(250));
+    Check(key("model-popup").Exists() && key("model-popup").One().enabled, "Selection closed the combined picker");
   };
   const auto alpha_version = std::ranges::find_if(saved_models, [](const auto& m) {
     return m.endpoint.model == "alpha";
@@ -1903,11 +2193,16 @@ void ProviderTest(const char* path) {
   f.Wait([&] { return !key("settings-page").Exists(); });
   tap("model-picker");
   Check(!text("Use default").Exists(), "Default model item still in menu");
-  choose(std::string(std::getenv("ARIAMIST_TEST_URL")) + "/catalog");
+  const auto group = std::string(std::getenv("ARIAMIST_TEST_URL")) + "/catalog";
+  pick(group);
+  Check(!key("model-popup").Find(UiSelector::Text("alpha")).Exists(), "Group did not collapse");
+  pick(group);
   pick("alpha");
   f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha" &&
                       state->next->model && state->next->model->version == alpha_version; });
-  f.Wait([&] { return key("effort-picker").Exists(); });
+  f.Wait([&] { return key("picker-effort").Exists() && key("effort-slider").Exists(); });
+  ui.PressKey(Key::Escape);
+  f.Wait([&] { return !key("model-popup").Exists(); });
   const auto send = key("chat-send/Send").One().bounds;
   for (const auto* action : {"composer-add", "composer-context", "permissions-button", "voice-button", "chat-send/Send"}) {
     const auto slot = key(action).One().bounds;
@@ -1915,10 +2210,8 @@ void ProviderTest(const char* path) {
           std::abs(slot.height - ariamist::kComposerActionSize) <= 0.5F &&
           std::abs(slot.y - send.y) <= 0.5F, "composer icons must occupy equal aligned slots");
   }
-  for (const auto* picker : {"model-picker", "effort-picker"}) {
-    Check(std::abs(key(picker).One().bounds.height - ariamist::kComposerActionSize) <= 0.5F,
-          "composer picker height differs from action buttons");
-  }
+  Check(std::abs(key("model-picker").One().bounds.height - ariamist::kComposerActionSize) <= 0.5F &&
+        !key("effort-picker").Exists(), "Expected one combined composer picker");
   auto effort_is = [&](const std::string& name) {
     return key("effort-value").Exists() && key("effort-value").One().text == name;
   };
@@ -1928,10 +2221,10 @@ void ProviderTest(const char* path) {
     ui.TapAt({bounds.x + bounds.width * fraction, bounds.y + bounds.height / 2});
     f.Wait([&] { return !state->busy && effort_is(name); });
   };
-  auto close_effort = [&] {
+  auto close_picker = [&] {
     Check(key("effort-slider").Exists(), "Switching effort closed the popup");
-    ui.TapAt({760, 320});
-    f.Wait([&] { return !key("effort-popup").Exists(); });
+    ui.TapAt({110, 320});
+    f.Wait([&] { return !key("model-popup").Exists(); });
   };
   auto editor = key("composer");
   tap("composer");
@@ -1939,14 +2232,14 @@ void ProviderTest(const char* path) {
   editor.ReplaceText("Keep this draft");
   ui.Pump();
   const auto editor_bounds = editor.One().bounds;
-  const auto effort_bounds = key("effort-picker").One().bounds;
+  const auto picker_bounds = key("model-picker").One().bounds;
   auto check_composer = [&] {
     Check(editor.One().value == "Keep this draft" && editor.One().bounds == editor_bounds &&
-          key("effort-picker").One().bounds == effort_bounds, "effort change shifted the composer or reset its draft");
-    Check(key("model-picker").One().enabled && key("effort-picker").One().enabled &&
+          key("model-picker").One().bounds == picker_bounds, "effort change shifted the composer or reset its draft");
+    Check(key("model-picker").One().enabled &&
           key("composer-add").One().enabled, "effort change disabled the toolbar");
   };
-  tap("effort-picker");
+  tap("model-picker");
   f.Wait([&] { return effort_is("Auto"); });
   Check(key("effort-shortcut").Exists(), "Missing effort shortcut");
   Check(!text("Custom…").Exists() && !key("custom-effort").Exists(), "Chat offers custom effort editing");
@@ -1985,7 +2278,7 @@ void ProviderTest(const char* path) {
   Check(state->SelectedModel()->reasoning_effort.empty(), "Auto did not clear effort");
   pick_effort(0.95F, "xhigh");
   Check(std::abs(key("effort-slider").One().bounds.x - track.x) <= 0.5F, "Effort slider moved between choices");
-  close_effort();
+  close_picker();
   check_composer();
   tap("composer");
   f.Wait([&] { return editor.One().focused; });
@@ -1997,33 +2290,36 @@ void ProviderTest(const char* path) {
   f.Wait([&] { return !state->busy && state->SelectedModel()->reasoning_effort.empty(); });
   check_composer();
   Check(editor.One().focused, "changing effort via shortcut dropped text input focus");
-  editor.ReplaceText("");
-  tap("effort-picker");
+  tap("model-picker");
   f.Wait([&] { return effort_is("Auto"); });
   pick_effort(0.95F, "xhigh");
-  close_effort();
-  tap("model-picker");
   pick("Show flat list");
   f.Wait([&] { return !state->busy && state->Preference("model_layout") == "flat"; });
-  tap("model-picker");
   pick("beta");
   f.Wait([&] { return !state->busy && state->model_label.Get() == "beta" &&
                       state->next->model && state->next->model->version == beta_version; });
-  tap("effort-picker");
   f.Wait([&] { return effort_is("Auto"); });
   const auto slider = ui.FindSemantics(UiSemanticSelector::Role(SemanticRole::Slider)).One();
   Check(slider.range && slider.range->maximum == 2, "Disabled or unrelated efforts leaked into the slider");
   pick_effort(0.95F, "turbo");
-  close_effort();
+  pick("alpha");
+  Check(effort_is("xhigh"), "Returning to alpha lost its effort");
+  pick("Echo (local)");
+  Check(!key("effort-slider").Exists(), "Local echo retained another model's effort");
+  pick("beta");
+  Check(effort_is("turbo") && editor.One().value == "Keep this draft", "Model switch lost effort or draft");
   f.Wait([&] { return !state->busy && state->model_label.Get() == "beta" &&
                       state->next->model && state->next->model->version == beta_version + 1; });
   for (const auto& model : state->Models()) {
     if (model.endpoint.model == "alpha") Check(model.reasoning_effort == "xhigh", "Changed another model");
     if (model.endpoint.model == "beta") Check(model.reasoning_effort == "turbo", "Custom effort missing");
   }
-  tap("model-picker");
   pick("Group by provider");
   f.Wait([&] { return !state->busy && state->Preference("model_layout") == "grouped"; });
+  close_picker();
+  tap("composer");
+  f.Wait([&] { return editor.One().focused; });
+  editor.ReplaceText("");
 
   const auto first = state->Providers().front();
   const auto previous = state->active.Get();
@@ -2256,7 +2552,7 @@ void ModelTest(std::string_view mode, const char* path) {
     f.ui.Find(UiSelector::Key("settings-back")).Tap();
     f.Wait([&] { return !f.ui.Find(UiSelector::Key("settings-page")).Exists(); });
     const auto before_quick_effort = state->Models().back();
-    auto effort_menu = f.ui.Find(UiSelector::Key("effort-picker"));
+    auto effort_menu = f.ui.Find(UiSelector::Key("model-picker"));
     f.Wait([&] { return effort_menu.Exists(); });
     effort_menu.Tap();
     auto quick = f.ui.Find(UiSelector::Key("effort-slider"));
@@ -2267,8 +2563,8 @@ void ModelTest(std::string_view mode, const char* path) {
     f.ui.TapAt({track.x + track.width - 10, track.y + track.height / 2});
     f.Wait([&] { return !state->busy && state->Models().back().ref.version == before_quick_effort.ref.version + 1; });
     Check(level.One().text == "High", "New effort not shown");
-    f.ui.TapAt({760, 320});
-    f.Wait([&] { return !f.ui.Find(UiSelector::Key("effort-popup")).Exists(); });
+    f.ui.TapAt({110, 320});
+    f.Wait([&] { return !f.ui.Find(UiSelector::Key("model-popup")).Exists(); });
     Check(state->Models().back().reasoning_effort == "high" &&
           state->Models().back().credential_ref == before_quick_effort.credential_ref &&
           state->next->model == state->Models().back().ref,
@@ -2315,13 +2611,13 @@ void ModelTest(std::string_view mode, const char* path) {
     effort_menu.Tap();
     f.Wait([&] { return quick.Exists() && level.One().text == "High"; });
     f.Wait([&] {
-      const auto bar = f.ui.Find(UiSelector::Key("effort-popup")).One().bounds;
+      const auto bar = f.ui.Find(UiSelector::Key("model-popup")).One().bounds;
       const auto button = quick.One().bounds;
       return bar.x >= 0 && bar.x + bar.width <= 320.5F && button.width > 0 &&
              button.x >= bar.x && button.x + button.width <= bar.x + bar.width + 0.5F;
     });
     f.ui.PressKey(Key::Escape);
-    f.Wait([&] { return !f.ui.Find(UiSelector::Key("effort-popup")).Exists(); });
+    f.Wait([&] { return !f.ui.Find(UiSelector::Key("model-popup")).Exists(); });
   }
   f.Close();
 }
@@ -2712,11 +3008,20 @@ int main(int argc, char** argv) {
     if (name == "protocols" || name == "live-probe") return RunProtocolTests(name == "live-probe");
 #endif
     if (argc == 3 && (name == "store" || name == "interrupt")) StoreTest(argv[2], name == "interrupt");
+    else if (argc == 3 && name == "skills-ui") SkillSettingsTest(argv[2]);
     else if (argc == 4 && name == "shell-log-ui") ShellLogTest(argv[2], argv[3]);
     else if (argc == 3 && name == "schedules") ScheduleTest(argv[2]);
     else if (argc == 3 && name == "provider-ui") ProviderTest(argv[2]);
+#if ARIAMIST_DESKTOP
+    else if (argc == 3 && (name == "computer-control" || name == "computer-screen"))
+      ComputerControlTest(argv[2], name == "computer-screen");
+#endif
+    else if (argc == 3 && name == "browser-control") BrowserControlTest(argv[2]);
     else if (name == "chat-media") ChatMediaTest();
     else if (name == "notifications") NotificationTest();
+#if ARIAMIST_DESKTOP
+    else if (name == "connections") ConnectionsTest();
+#endif
     else if (name == "switch") SwitchTest();
     else if (name == "queue-reorder" || name == "queue-touch") QueueReorderTest(name == "queue-touch");
     else if (name == "compact-stop") CompactStopTest();

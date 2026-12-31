@@ -31,8 +31,8 @@ def wait_for_session(process, database):
     raise TimeoutError("No committed Echo session")
 
 
-def check_windows_snap_target(pid):
-    """Check the installed window's native hit test without moving the user's pointer."""
+def check_windows_frame(pid):
+    """Check the native frame and caption without moving the user's pointer."""
     import ctypes as ct
     from ctypes import wintypes as wt
 
@@ -63,6 +63,32 @@ def check_windows_snap_target(pid):
         rect = wt.RECT()
         if not dpi or not user32.GetClientRect(window, ct.byref(rect)):
             raise ct.WinError(ct.get_last_error())
+
+        # The system frame would draw a second outline outside the app's region.
+        dwm = ct.WinDLL("dwmapi")
+        frame_enabled = wt.BOOL()
+        hr = dwm.DwmGetWindowAttribute(window, 1, ct.byref(frame_enabled), ct.sizeof(frame_enabled))
+        if hr < 0 or frame_enabled.value:  # DWMWA_NCRENDERING_ENABLED
+            raise RuntimeError(f"Expected no DWM frame, HRESULT={hr}, enabled={frame_enabled.value}")
+        if not user32.IsZoomed(window):
+            gdi = ct.WinDLL("gdi32")
+            gdi.CreateRectRgn.restype = wt.HANDLE
+            region = wt.HANDLE(gdi.CreateRectRgn(0, 0, 0, 0))
+            if not region:
+                raise ct.WinError(ct.get_last_error())
+            try:
+                if not user32.GetWindowRgn(window, region):
+                    raise RuntimeError("Missing rounded window region")
+                inset = round(3 * dpi / 96)
+                for x in (inset, rect.right - 1 - inset):
+                    for y in (inset, rect.bottom - 1 - inset):
+                        if gdi.PtInRegion(region, x, y):
+                            raise RuntimeError(f"Unclipped window corner at {x}, {y}")
+                if not gdi.PtInRegion(region, rect.right // 2, inset):
+                    raise RuntimeError("Window region clipped the title bar")
+            finally:
+                gdi.DeleteObject(region)
+
         # HuxerUI reserves three caption buttons at least 46 DIP wide.
         button = max(46 * dpi / 96, user32.GetSystemMetricsForDpi(30, dpi))  # SM_CXSIZE
         point = wt.POINT(round(rect.right - 1.5 * button), round(24 * dpi / 96))
@@ -86,7 +112,7 @@ def launch(executable, environment, database, repair=None):
             time.sleep(2)
             assert session == wait_for_session(app, database)
             if sys.platform == "win32":
-                check_windows_snap_target(app.pid)
+                check_windows_frame(app.pid)
             if repair:
                 # The bundle must request a normal exit before it repairs the running app.
                 repair()

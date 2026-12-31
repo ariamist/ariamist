@@ -26,18 +26,26 @@ huxerui::Task<std::vector<SkillFiles>> WorkspaceAccess::ReadSkills(kit::SkillSou
                                              request.stop, grant.revocation.get_token());
   if (request.stop.stop_requested() || grant.revocation.stop_requested() ||
       !Granted(*actor.session, *request.workspace, grant.model)) co_return List{};
+  // Recheck after I/O so a disabled package cannot be activated or read by an old run.
+  if (actor.run && skill_enabled_)
+    std::erase_if(entries, [&](const auto& entry) { return !skill_enabled_(*request.workspace, entry.name); });
   co_return entries;
+}
+
+huxerui::Task<std::vector<SkillFiles>> WorkspaceAccess::InspectSkills(kit::SkillSourceRequest request) {
+  if (request.actor.run || request.actor.kind != kit::ActionParty::Kind::User)
+    co_return std::vector<SkillFiles>{};
+  co_return co_await ReadSkills(std::move(request), {});
 }
 
 kit::Async<std::vector<kit::SkillSummary>> WorkspaceAccess::ListAsync(kit::SkillSourceRequest request) {
   // Discovery is for the user's picker. Only the explicitly selected package goes to the model.
   std::vector<kit::SkillSummary> catalog;
-  if (!request.actor.run && request.actor.kind == kit::ActionParty::Kind::User) {
-    auto entries = co_await ReadSkills(std::move(request), {});
-    for (const auto& entry : entries) {
-      catalog.push_back({{SkillSourceId(), {entry.name}, entry.version}, entry.name,
-                         "skills/" + entry.name + "/SKILL.md"});
-    }
+  auto entries = co_await InspectSkills(request);
+  for (const auto& entry : entries) {
+    if (skill_enabled_ && !skill_enabled_(*request.workspace, entry.name)) continue;
+    catalog.push_back({{SkillSourceId(), {entry.name}, entry.version}, entry.name,
+                       "skills/" + entry.name + "/SKILL.md"});
   }
   co_return kit::AgentResult<std::vector<kit::SkillSummary>>::Success(std::move(catalog));
 }

@@ -10,7 +10,7 @@ huxerui run linux
 huxerui package linux
 ```
 
-`huxerui package <platform>` delegates to `mcpp:plugins` (Android, iOS, and macOS packages require `id` in `[package.metadata.huxerui]`). Underlying `mcpp build`, `mcpp run`, `mcpp test`, and `mcpp pack --pkg-format <format>` also work directly.
+`huxerui package <platform>` delegates to `mcpp:plugins` (Android, iOS, and macOS packages require `id` in `[package.metadata.huxerui]`). Use the [Windows packaging commands](project-workflow.md#packaging) for the custom installer or single-file EXE. Direct `mcpp pack` skips those final steps.
 
 ## Project structure
 
@@ -30,12 +30,13 @@ import mcpp;
 import huxerui.rules;
 
 int main() {
-  return huxerui::rules::configure({.resources = "resources"}) ? 0 : 1;
+  return huxerui::rules::configure() ? 0 : 1;
 }
 ```
 
 - Keep `[build] sources = []` when `huxerui.rules` owns discovery; globbing originals alongside transformed composables causes duplicate definitions.
-- Resources compile via `hrc`. App resource namespace defaults to `app` (override via `resource_namespace`); libraries use their public identity. Module units reach resources with `import <namespace>.resources;`.
+- Set `resources = "resources"` and optional `resource_namespace` under `[package.metadata.huxerui]` in `mcpp.toml`. The namespace defaults to `app` or the library's projected identity and should match CMake. Module units use `import <namespace>.resources;`.
+- Keep packaging fields (`categories`, `maintainer`, `depends`, `manufacturer`, `upgrade_code`) in `[package.metadata.huxerui.package]`. Only `sources` and `codegen` are options for `configure()`.
 - Library module naming: `<package namespace>.<package name>` (or name alone), replacing `-` with `_`. Set the package namespace from the start (adding it later renames the module for all importers). Root interface is `src/<package name>.cppm` (`[lib] path`); sub-units mirror module segments (`src/widgets/meter.cppm` → `export module acme.widgets.meter;`). Libraries scaffold `examples/preview` and may carry multiple apps under `examples/*` (`huxerui build` from library root builds the library itself; `huxerui run <platform> [-e|--example <name>]` runs an example). Android packages under `platform/android` attach automatically; add `[package.metadata.dist-apk]` only to override (e.g., Maven coordinates).
 
 ## Module code
@@ -63,6 +64,10 @@ View Counter() {
 - Place `[[huxerui::composable]]` definitions in units processed by `huxerui.rules`; leave the app root unannotated. Keep `platform/<id>/main.cpp` limited to entry setup, startup platform registration, and `RunApplication()`.
 - Macros do not cross module boundaries. Prefer `[[huxerui::composable]]`; for manual scopes use the exported `Scope` and `View` APIs, not `HUXERUI_SCOPE`.
 
+## UI tests
+
+With an mcpp source dependency, use `import std;` and `import huxerui.testing;` in [windowless UI tests](project-workflow.md#ui-testing). Run `mcpp test --features huxerui/testing`, using the dependency key from `mcpp.toml` before `/testing`.
+
 ## Add C++ modules to an existing headers library
 
 A headers library with public headers under `include/` and public names in one C++ namespace can expose a C++ module without changing its sources or CMake files: mcpp generates `modules/<name>.cppm` from the headers.
@@ -81,7 +86,10 @@ namespace = "acme"
 name      = "widgets"
 
 [package.metadata.huxerui]
-namespace = "acme::widgets"
+library            = "Acme::Widgets"
+resources          = "resources"
+resource_namespace = "acme_widgets"
+namespace          = "acme::widgets"
 
 [lib]
 path = "modules/widgets.cppm"

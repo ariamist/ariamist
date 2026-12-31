@@ -63,7 +63,7 @@ jobs:
           sudo apt-get install -y ninja-build
           if [[ "$TARGET" == linux ]]; then
             sudo apt-get install -y clang-20 clang-tools-20 libc++-20-dev libc++abi-20-dev \
-              libgtk-4-dev libpoppler-glib-dev libcups2-dev libpulse-dev libgtk-4-media-gstreamer libgstreamer1.0-dev \
+              libgtk-4-dev libxtst-dev libpoppler-glib-dev libcups2-dev libpulse-dev libgtk-4-media-gstreamer libgstreamer1.0-dev \
               libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-libav \
               libepoxy-dev libsoup-3.0-dev libsecret-1-dev libwebkitgtk-6.0-dev xvfb xauth openssl dpkg-dev file jq rpm rpm2cpio cpio
             # LLVM's libunwind-20-dev replaces libunwind-dev without its pkg-config
@@ -111,7 +111,7 @@ jobs:
       - name: Install Android dependencies
         if: inputs.target == 'android'
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-36" "build-tools;35.0.0" \
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-36" "platforms;android-37.0" "build-tools;35.0.0" \
             "platform-tools" "emulator" "system-images;android-35;default;x86_64"
           if [[ ! -w /dev/kvm ]]; then
             if ! command -v setfacl >/dev/null; then sudo apt-get install -y acl; fi

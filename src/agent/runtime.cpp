@@ -97,8 +97,25 @@ kit::Async<void> AgentAppState::StartAsync() {
   folders_ = std::make_shared<WorkspaceAccess>(std::move(backend), [available = options_.available] {
     return available(HostCapability::Workspace);
   });
+#if ARIAMIST_DESKTOP
+  folders_->SetComputerSource([weak = weak_from_this()] {
+    if (auto host = weak.lock()) return host->CurrentComputer();
+    return std::shared_ptr<ComputerSession>{};
+  });
+#endif
+  if (options_.browser.inspect && options_.browser.perform) {
+    folders_->SetBrowser(options_.browser, [weak = weak_from_this()](std::string_view session) {
+      auto host = weak.lock();
+      return host && host->phase.Get() == Phase::Ready && (session.empty() || host->active->value == session) &&
+             host->Preference("browser_control") == "on";
+    });
+  }
   folders_->SetProcessCapability([available = options_.available] { return available(HostCapability::Process); });
   if (profile_) {
+    folders_->SetSkillFilter([weak = weak_from_this()](const auto& id, const auto& name) {
+      auto host = weak.lock();
+      return host && host->SkillEnabled(id, name);
+    });
     folders_->Restore(profile_->settings);
     folders_->SetShell(Preference("default_shell"));
     folders_->SetJournal(profile_->files);
@@ -318,6 +335,9 @@ kit::Async<AgentAppState::Chat> AgentAppState::OpenAsync(kit::SessionId session,
     }
     current_preset_.reset();
     if (preset) current_preset_ = snapshot->summary.agent.id;
+#if ARIAMIST_DESKTOP
+    if (active.Get() != session) StopComputer();
+#endif
     active = session;
     RefreshSelection();
   }
@@ -354,6 +374,9 @@ void AgentAppState::Open(kit::SessionId session) {
 
 void AgentAppState::Switch(std::optional<kit::SessionId> session) {
   if (phase.Get() != Phase::Ready || busy) return;
+#if ARIAMIST_DESKTOP
+  if (session != active.Get()) StopComputer();
+#endif
   busy = true;
   error = std::nullopt;
   tasks_.Launch([self = shared_from_this(), session = std::move(session)]() -> huxerui::Task<void> {
@@ -370,6 +393,9 @@ void AgentAppState::Switch(std::optional<kit::SessionId> session) {
 bool AgentAppState::RequestClose(std::function<void()> finish) {
   if (phase.Get() == Phase::Closed) return false;
   if (phase.Get() == Phase::Closing) return true;
+#if ARIAMIST_DESKTOP
+  StopComputer();
+#endif
   phase = Phase::Closing;
   schedule_timer_.Cancel();
   if (mcp_) mcp_->Stop();

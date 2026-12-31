@@ -30,9 +30,17 @@ Both participants can use Markdown such as `![Screenshot](screenshots/main.png)`
 
 Open **Files** in the right sidebar after granting access to a desktop workspace. Open a PNG, JPEG, GIF, WebP or SVG image and use the wheel or the zoom buttons. Drag to pan. Double-click to switch between fitting the image and viewing it at original size. **Source** and **Preview** switch between code and the rendered SVG or static HTML. HTML previews disable document scripts and external assets. Audio and video playback depends on the WebView's installed codecs.
 
-PDF and PPTX previews have page controls. DOCX text adapts to the sidebar width, and XLSX workbooks have sheet tabs. Office previews are read-only and support unencrypted Open XML files. Convert legacy DOC, XLS or PPT files before opening them.
+PDF and PPTX previews have page controls. DOCX text adapts to the sidebar width, and XLSX workbooks have sheet tabs. The sidebar preview is read-only. Use unencrypted Open XML files and convert legacy DOC, XLS or PPT files first.
 
 Previews read an authorized local snapshot. The size limits are 4 MiB for SVG and HTML, 16 MiB for other images, 32 MiB for Office and 64 MiB for PDF, audio and video. Text and Markdown retain the 64 KiB limit. Opening a preview does not attach the file to a message or extend the model's tool permissions.
+
+### Edit Office files
+
+On desktop, open **Files** in an authorized folder. Use **+** in the directory toolbar to create a Word document, Excel workbook or PowerPoint presentation. Open an existing file and choose **Edit** to work in a larger editor. Use **Undo** and **Redo** before saving. Saving a spreadsheet also commits the current cell, even if you have not pressed Enter. **Save** closes the editor and refreshes the preview. Changing the name saves a copy in the same directory and never replaces a file with that name. Save a copy first for complex layouts, embedded objects or features that may change when Lib-Office rewrites a file.
+
+A tool-capable agent can use `read` to extract numbered paragraphs and tables, cells and formulas, or slides and speaker notes. Large results include an offset for the next page. The model receives extracted content when it reads a file. With edit access, it can use `write_office` to append or replace paragraphs, add sheets, set cells or formulas, and add or update slides and notes. Writes follow the session’s file approval setting. Existing files require the version returned by a read. If the file changed, reread it before editing. Office writes have no chat undo.
+
+For example, ask “Create a workbook named budget.xlsx with rows for rent, supplies and travel, and a SUM formula for the total.” You can then open it in **Files** and fill in the amounts.
 
 ## Windows setup
 
@@ -83,7 +91,7 @@ Choose a model in the composer. A manual model or reasoning selection updates th
 - Forks, rewinds and new side chats inherit the source selection. A new agent preset conversation starts with its configured model.
 - On upgrade the previous default becomes the initial global choice. Existing session preferences remain in place.
 
-Open the model selector beside the composer to choose a provider and then a model. **Show flat list** puts all models in a single list and adds provider labels for duplicate IDs. **Group by provider** restores submenus. The app remembers the layout across restarts.
+Open the combined model and reasoning control at the bottom of the composer. Select a model directly or click a provider name to expand or collapse its group. **Show flat list** puts all models in a single list and adds provider labels for duplicate IDs. **Group by provider** restores the collapsible groups. The app remembers the layout across restarts.
 
 ### Sidebar preferences and usage
 
@@ -98,6 +106,37 @@ Empty side chats, deleted sessions and external cloud tasks are excluded. Token 
 ### Organize conversations
 
 In tree view, drag a chat above or below another chat to set its position. Drop on a project name to join it or on the standalone chats heading to leave a project. On narrow screens, hold for 350 ms before dragging. Leaving a project requires confirmation and disconnects project permissions. Recent and title sorting keep their automatic order.
+
+### Browser control
+
+In **Settings → Browser control**, enable **Allow the agent to control the built-in browser** to let a tool-capable model in the main chat request browser actions. This is off by default. You can always browse manually. External browsers and file previews are outside the scope of this setting.
+
+Ask the agent to open an HTTP or HTTPS URL in a new sidebar tab. For an existing page, select its **Browser** tab and keep it visible beside the chat. The agent can request page text, scroll, go back or forward, and reload. Each action requires approval, even with automatic file or command approvals enabled. Switching the page while approval is pending invalidates that request.
+
+Review the site before approving a read. Text from the current viewport is shared with the model and may include personal information. A page can display sensitive information outside form fields. Disabling control prevents new actions but does not erase earlier messages or tool results.
+
+### Computer use
+
+On a desktop, select a model with tool calling in the main chat. When the chat is idle, open **Settings → Computer use** and select **Authorize this chat**. Close private windows first. Each action runs without another confirmation, including actions in apps outside your project folders. Keep the desktop under supervision.
+
+- **Accessibility** lets the model inspect control names, press buttons and fill editable fields in the active application. Support depends on what the app exposes to the OS. The tool skips controls identified as password fields. Control labels and tool arguments can remain in chat history.
+- **Allow screenshots and pointer control** also enables clicks, scrolling, text input and navigation keys. Enable image input for the model first. Screenshots can include sensitive information. Ariamist sends each requested screenshot to the model once, resized to at most 1440 pixels on its longest side. The provider can retain the request.
+- On Wayland, choose one monitor in the system sharing dialog. X11 uses the root display. Windows and macOS use the primary display. macOS may ask for Accessibility and Screen Recording access. Reauthorize after granting permissions.
+
+Return to the chat, describe the task and switch to the target application within 15 seconds of the prompt. Leave Ariamist visible. **Stop control** in the top bar revokes access, including while waiting for authorization. Switching chats or models, minimizing or quitting also ends access. When the system tray is enabled, its menu also offers **Stop control**. On desktops supporting non-activating windows that stay on top, switching to another app brings up a floating stop button. Grants are never restored on launch or shared with scheduled runs, delegated agents or LAN controllers. Stopping cannot undo completed actions or retract data already sent.
+
+### Connections
+
+Open **Settings → Connections**. On desktop, add or edit an SSH destination (host, optional user and port) or a WSL distribution installed on Windows. **Connect** opens a terminal tab in the active chat. The terminal menu uses the same saved entries. SSH uses the system client and prompts in the terminal. Do not put passwords or private keys in these fields. A terminal connection does not change the agent’s workspace or shell.
+
+To use a phone or another computer as a controller, run the native Ariamist app on both devices on the same LAN.
+
+1. On the desktop, open the chat to share and select **Ask before changes** in the approval menu. Under **Allow control of this device**, confirm the chat and the private IPv4 address on your LAN. By default only this chat is shared. Optionally allow the controller to browse up to 50 loaded open chats, switch the computer to one of them and start new chats. Create an invitation and keep the QR code and invitation text private. Leave this page open during pairing.
+2. Within five minutes, open **Control another device** in Ariamist on the phone, select **Scan QR code**, allow camera access and scan the computer’s QR code. The app reads the code locally and starts pairing automatically. Alternatively, paste the full invitation and select **Connect**. Compare the device IDs on both screens. Accept on the computer only if they match.
+3. Keep the controller on the Connections page. It can read up to 16 recent user and assistant text messages (32 KiB total) and send text up to 8 KiB at a time. Messages use the computer’s selected model and may incur provider charges. On the computer, return to the chat to handle tool approvals and agent questions. Messages and replies may contain private information.
+4. Select **Disconnect** on either device to stop sharing. Switching chats locally on the computer or enabling automatic approvals also ends sharing. The invitation and device identities are temporary. Clear the invitation from your clipboard after use.
+
+Sharing starts off. Ariamist uses a paired TLS connection to the selected local address and a temporary port. No account or relay service is required. If pairing fails, check the LAN address, local network permission, firewall and Wi-Fi client isolation. The remote chat picker is available only when explicitly enabled before pairing. Desktop input, terminal tabs, approval controls and raw tool results stay on the host.
 
 ### Ami
 
@@ -163,6 +202,8 @@ After subtracting the configured output allowance, Ariamist reserves another 10%
 
 Model summaries consume extra tokens and can require multiple requests for long conversations. Local extraction adds no model calls. Normal messages and their included context still count toward model usage. Switching modes affects future compaction and keeps existing summaries.
 
+**Settings → General → Show context usage** controls the ring in the main and side chat composers. It is on by default. Hiding it leaves token estimates, model limits and automatic compaction unchanged.
+
 The context meter and automatic compaction use the saved budget. Ariamist sends the output limit with each model request, including connection tests. The provider may enforce a smaller limit. Editing only these values or reasoning effort can reuse the saved credential. Changes create a new model revision for subsequent requests.
 
 ### Reasoning effort
@@ -171,7 +212,7 @@ Expand a model row in the provider editor to check the levels available in chat.
 
 Type a custom value such as `xhigh` or `max` and press Enter or **+** to add a checked box. Values may contain up to 48 ASCII letters, digits, underscores or hyphens. Custom levels and unchecked choices are saved per model across catalog refreshes. Re-adding a level checks its existing box. Disabling the active level restores **Auto** when saved.
 
-Click the effort control beside the model selector. Drag the slider to preview a level and release to save it, or click the track to jump to a level. Ctrl+T (⌘T on macOS) cycles through the enabled levels. Change or clear this binding in Keyboard shortcuts. The panel stays open as you switch levels. Click outside or press Escape to close it. Add custom levels in the provider editor in Settings. **Auto** omits the field. Availability depends on the model and protocol. The Gemini GenerateContent adapter uppercases level names. **Test connection** uses the active effort. Local echo and environment models do not send an effort field.
+Open the model selector. The slider below the model list follows the current model and shows its saved level. Drag the slider to preview a level and release to save it, or click the track to jump to a level. Ctrl+T (⌘T on macOS) cycles through the enabled levels. Change or clear this binding in Keyboard shortcuts. The panel stays open as you switch models, change levels or regroup the list. Click outside or press Escape to close it. Add custom levels in the provider editor in Settings. **Auto** omits the field. Availability depends on the model and protocol. The Gemini GenerateContent adapter uppercases level names. **Test connection** uses the active effort. Local echo and environment models do not send an effort field.
 
 Selecting an effort reuses a matching revision of the current provider configuration or creates one using the same credential. Each conversation keeps its own effort. Active and queued requests, retries and historical runs keep the model revision they started with. SQLite and browser profiles persist the choice.
 
@@ -310,6 +351,13 @@ The following operations require separate approval by default. Review the target
 - Run a non-interactive command with `shell` in an authorized folder. The command runs under your account with your environment and has no sandbox. Review it before approving. Foreground commands stop on cancellation or timeout (default 30 seconds, maximum 300 seconds).
 - Create one private directory directly under the root with `mkdir`, or count newlines in a validated file snapshot with `wc_lines`. Linux runs these fixed executables under `/usr/bin` without a shell, with a three-second timeout and at most 64 bytes of output. Windows and macOS create the directory and count newlines in process. The legacy `run_command` tool remains limited to these fixed operations.
 
+On Linux, request one administrator command at a time. Begin a foreground command with `sudo` or `pkexec` (also recognized under `/usr/bin` and `/bin`). Ariamist asks for approval for these direct commands even in a session with automatic approval. Review the exact command and directory before you approve. The default timeout is 120 seconds including authentication. Enter any password only in the desktop dialog, never in chat, the command or standard input.
+
+- [sudo](https://man7.org/linux/man-pages/man8/sudo.8.html) uses `-A -k` to request a graphical helper without updating the sudo credential cache. Ariamist honors an absolute `SUDO_ASKPASS` path, looks for installed desktop helpers, then leaves helper selection to sudo. Install `openssh-askpass` on Fedora or `ssh-askpass-gnome` on Ubuntu if needed.
+- [pkexec](https://polkit.pages.freedesktop.org/polkit/pkexec.1.html) uses the desktop Polkit agent with the working directory preserved and terminal fallback disabled. The two commands use separate system authorization policies. Ariamist never substitutes one for the other or retries a failed command automatically.
+
+Only the leading executable is adapted. Shell scripts, aliases, and later commands in a chain are outside this check. The shell itself still runs as your user. The session approval setting is not a sandbox.
+
 Expand a **Shell** step in chat to see the command, combined standard output and error, and exit status. **Copy** includes the command and retained output. Foreground commands keep the first 128 KiB. Completed foreground receipts with an exit code can be viewed after restarting. Keep secrets out of commands and output.
 
 To keep working while a server runs, ask the agent to “start npm run dev in the background and check the startup log”. On desktop, these calls share the usual tool approval rules.
@@ -341,7 +389,11 @@ Draft images stay in memory. Submitting an image to a normal conversation stores
 
 ## Workspace skills
 
-In a desktop folder chat, grant read access to the current model. Choose **Choose skill** in the composer and select a version from `skills/<name>/SKILL.md` under that folder. Only the selected instructions go to the model. It can request text from the selected package’s `references/*.md` and `references/*.txt` with AgentKit’s skill reader. Ariamist does not run scripts from a skill.
+In a desktop folder chat, open **Settings → Skills**. If the chat does not already have read access, review the folder and model before granting access. Put each skill in `skills/<name>/SKILL.md` under that folder. Refresh after adding or editing files. Search by name and expand a row to review the instructions and reference filenames locally.
+
+The switch controls availability in all chats using this folder. Disabling a skill leaves its files intact and hides it from the composer. If a draft already uses it, remove the skill or enable it again before sending. Each chat still needs its own folder access.
+
+Pick **Use in chat** to attach a skill to the current draft, or choose **+ → Choose skill** in the composer. The same menu includes **Manage skills** even when every skill is disabled. Only the selected instructions go to the model when you send the message. It can request text from the selected package’s `references/*.md` and `references/*.txt` with AgentKit’s skill reader. Ariamist does not run scripts from a skill.
 
 Changing the instructions or a reference invalidates the earlier version. Select the new version before sending again. Revoking folder access keeps the draft in the editor until you remove the skill or restore access. The desktop reader applies the existing folder restrictions and 64 KiB per-file limit, with up to 64 skill directories, 16 references per package and a 4 MiB discovery budget.
 

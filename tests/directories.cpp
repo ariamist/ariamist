@@ -1,5 +1,6 @@
 #include "workspace/access.h"
 #include "workspace/preview.h"
+#include "workspace/office.h"
 
 #include <filesystem>
 #include <fstream>
@@ -143,6 +144,29 @@ void TestDirectories() {
                    after->text == "更新\n", "replace and verify");
   auto reverted = files.replace(*root, {path, after->version, current->text}, {});
   RequireDirectory(reverted.Succeeded() && files.read(*root, path, {}) == "changed", "inverse edit");
+  // Split a multi-byte character at the page boundary and round-trip the returned offset.
+  using namespace ariamist::workspace;
+  auto word = OfficeDocument::CreateWord("Report");
+  word.AsWord()->blocks.clear();
+  std::string paragraph(48 * 1024 - 9, 'x');
+  paragraph += "中文末尾";
+  RequireDirectory(word.AppendParagraph(paragraph).has_value(), "Office paragraph");
+  auto bytes = EncodeOffice(word);
+  RequireDirectory(bytes && !DecodeOffice("wrong.xlsx", *bytes) && !DecodeOffice("bad.docx", "invalid"),
+                   "invalid or mismatched Office input");
+  const std::string report = "预算.DOCX";
+  RequireDirectory(files.office_write(*root, {report, "", *bytes}, {}).Succeeded() &&
+                   !files.office_write(*root, {"other.txt", "", *bytes}, {}).Succeeded() &&
+                   !files.office_write(*root, {"../other.docx", "", *bytes}, {}).Succeeded() &&
+                   !files.office_write(*root, {"stop.docx", "", *bytes, revoked.get_token()}, {}).Succeeded() &&
+                   !files.read(*root, report, {}), "Office write boundaries");
+  auto first = ReadOfficeText(files, *root, report, 0, {});
+  RequireDirectory(first && first->contains("More available with offset="), "missing Office offset");
+  const auto offset = std::stoll(first->substr(first->find("offset=") + 7));
+  auto last = ReadOfficeText(files, *root, report, offset, {});
+  RequireDirectory(last && last->ends_with("中文末尾\n") &&
+                   !ReadOfficeText(files, *root, report, offset + 1, {}), "Office UTF-8 pagination");
+
   fs::rename(folder, base / "moved");
   fs::create_directories(target.parent_path());
   Write(target, "replacement");

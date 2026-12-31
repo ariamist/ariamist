@@ -234,7 +234,7 @@ huxerui::Task<bool> WorkspaceAccess::Inject(kit::ModelTurnRequest& request) {
       if (spec.tool.catalog || spec.tool.id.value != "shell") continue;
       const auto hint = ShellHint(shell_);
       spec.description += " Interpreter: " + hint;
-      request.instructions += "\nShell: " + hint + " Write file contents with create or edit. "
+      request.instructions += "\nShell: " + hint + " Write text files with create or edit. Use write_office for DOCX, XLSX or PPTX. "
           "Do not use shell redirects, echo or heredocs for file writes or to work around a denied tool.";
     }
 #endif
@@ -246,6 +246,9 @@ huxerui::Task<bool> WorkspaceAccess::Inject(kit::ModelTurnRequest& request) {
     co_return false;
   turn.delivered = std::move(rules.versions);
   request.instructions += rules.prompt;
+#if ARIAMIST_DESKTOP
+  AttachScreen(request);
+#endif
   co_return true;
 }
 

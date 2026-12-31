@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include "ui/design.h"
+#include "ui/device_connections.h"
 #include "ui/notifications.h"
 #include "ui/provider.h"
 #include "ui/shell.h"
@@ -321,6 +322,8 @@ View AgentWorkspace() {
   const auto workspace = UseService<ariamist::Workspace>();
   const auto composer_focus = UseViewHandle();
   workspace->composer_focus = composer_focus;
+  // Keep the popup anchored across normal, credential and blocked composer layouts.
+  const auto model_anchor = UseViewHandle();
   const bool compact = ariamist::UseCompactWorkspace();
   const Phase phase = state->phase;
   const auto& theme = UseTheme();
@@ -408,9 +411,9 @@ View AgentWorkspace() {
     };
     ariamist::EnableQueueReordering(*options.composer.run_controls, conversation);
     if (!state->Models().empty()) {
-      options.composer.run_controls->render = [](const kit::SessionSummary&,
-                                                  std::optional<kit::RunStartBinding> running) -> View {
-        return ariamist::ModelPicker(running);
+      options.composer.run_controls->render = [model_anchor](const kit::SessionSummary&,
+                                                             std::optional<kit::RunStartBinding>) -> View {
+        return ariamist::ModelPicker(model_anchor);
       };
       options.feedback = [state](const kit::SessionSummary& summary) -> std::optional<View> {
         if (state->UsingPreset() && summary.workspace && summary.pending_interactions) {
@@ -424,7 +427,10 @@ View AgentWorkspace() {
       };
     }
     auto folder = state->Folder();
-    const bool blocked_skill = !draft.skills->empty() && (!folder || !folder->granted);
+    const bool disabled_skill = folder && folder->granted && std::ranges::any_of(draft.skills.Get(), [&](const auto& ref) {
+      return !state->SkillEnabled(folder->id, ref.id.value);
+    });
+    const bool blocked_skill = !draft.skills->empty() && (!folder || !folder->granted || disabled_skill);
     const bool blocked_image = !draft.sources->attachments.empty() && !state->CanUseImages();
     if (state->MissingSelection() || state->MissingKey()) {
       body = Column {
@@ -434,7 +440,7 @@ View AgentWorkspace() {
           state->MissingSelection()
               ? ariamist::StatusBanner(ariamist::BannerTone::Warning, app::strings::unavailable)
               : ariamist::CredentialPrompt(),
-          ariamist::ModelPicker({}),
+          ariamist::ModelPicker(model_anchor),
         }.With(Padding(EdgeInsets::Symmetric(14.0F, 10.0F)), Spacing(8.0F),
                CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface)),
       }.With(CrossAlign(CrossAxisAlignment::Stretch)).Key(id);
@@ -445,7 +451,7 @@ View AgentWorkspace() {
         Divider(),
         Column {
           ariamist::StatusBanner(ariamist::BannerTone::Warning,
-              blocked_skill ? app::strings::skill_permission : app::strings::image_permission),
+              disabled_skill ? app::strings::skill_disabled : blocked_skill ? app::strings::skill_permission : app::strings::image_permission),
           !draft.sources->attachments.empty() ? kit::AgentChatAttachmentChips(draft.sources) : View{},
           TextField(draft.text).Variant(TextFieldVariant::Outlined)
               .LineLimits(TextFieldLineLimits::MultiLine(1, 3))
@@ -455,7 +461,7 @@ View AgentWorkspace() {
               skills = std::vector<kit::SkillRef>{};
             }, app::images::ic_skill, false, true, "remove-blocked-skill") : View{},
             Spacer(),
-            ariamist::ModelPicker({}),
+            ariamist::ModelPicker(model_anchor),
           }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
         }.With(Padding(EdgeInsets::Symmetric(14.0F, 10.0F)), Spacing(8.0F),
                CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface)),
@@ -477,11 +483,17 @@ View AgentWorkspace() {
   const auto pane = workspace->compact_pane.Get();
   const auto tools = workspace->Pane(*state);
   const bool show_cloud = phase == Phase::Ready && !show_settings && workspace->show_cloud.Get();
+  Lifecycle([workspace, compact] {
+    workspace->compact_browser = compact;
+    workspace->browser_scope = kit::NewCommandId().value;
+    return [workspace] { workspace->browser_scope.clear(); };
+  }, state->active->value, compact, show_settings, show_cloud, state->Preference("browser_control"));
   const bool show_right = phase == Phase::Ready && !show_settings && !show_cloud &&
       (compact ? pane == CompactPane::Tools : tools->shown.Get() || tools->motion.running.Get());
   const bool show_sidebar = phase == Phase::Ready &&
       (compact ? pane == CompactPane::Sessions : state->Preference("sidebar") != "hidden");
   std::vector<View> banners;
+  if (!show_settings && workspace->sharing.Get()) banners.push_back(ariamist::DeviceShareBanner());
   if (!show_settings && phase == Phase::Ready && state->error->has_value()) {
     banners.push_back(ariamist::StatusBanner(
         ariamist::BannerTone::Error, ariamist::HostError(state->error->value()), "host-issue"));
@@ -523,6 +535,7 @@ View AgentWorkspace() {
                   .chat_bubbles = false,
                   .show_run_activity = true,
                   .default_queue = state->Preference("send_mode") == "queue",
+                  .show_context_usage = state->Preference("show_context_usage") != "off",
               },
               std::move(body).With(Grow(1.0F))
           ),
@@ -589,6 +602,9 @@ View AgentWorkspace() {
   View root = Column {
     FolderAccessObserver(),
     ariamist::WorkspaceTitleBar(),
+#if ARIAMIST_DESKTOP
+    ariamist::ComputerBanner().Key("computer-banner"),
+#endif
     std::move(content).With(Grow(1.0F)),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background{background}, SafeAreaPadding{},
          SystemBarsAppearance{.status_bar_background = background, .navigation_bar_background = background});
@@ -602,6 +618,7 @@ View ThemedWorkspace() {
   const auto appearance = state->Preference("appearance");
   const auto language = state->Preference("language");
   ariamist::BindPanes();
+  ariamist::BindDeviceShare();
   const auto system_locale = UseEnvironment<Locale>();
   const auto locale = language == "zh" || language == "en" ? Locale::FromLanguageTag(language) : system_locale;
   const bool dark = appearance == "dark" || (appearance != "light" && system == ThemeBrightness::Dark);
@@ -619,6 +636,7 @@ View App() { return ThemedWorkspace(); }
 void InstallAgent(ApplicationContext& context) {
   context.Provide(std::make_shared<ariamist::ProviderClient>());
   ariamist::HostOptions options;
+  options.browser = ariamist::EmbeddedBrowser();
 #if ARIAMIST_WEB_STORAGE
   options.bind_selection = ariamist::InstallSelection(context);
   options.model = [] { return kit::AgentResult<kit::ModelRegistration>::Success(ariamist::EchoModel()); };

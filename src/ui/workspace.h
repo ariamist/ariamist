@@ -134,7 +134,8 @@ struct ToolPane {
 
 enum class SidebarSort { Tree, Recent, Title };
 enum SettingsSection {
-  kGeneral = 0, kModels = 1, kInstructions = 2, kMcp = 3, kAbout = 4, kPlugins = 5, kTerminal = 6, kShortcuts = 7, kSchedules = 8, kUsage = 9, kCloud = 10
+  kGeneral = 0, kModels = 1, kInstructions = 2, kMcp = 3, kAbout = 4, kPlugins = 5, kTerminal = 6, kShortcuts = 7, kSchedules = 8, kUsage = 9, kCloud = 10, kSkills = 11,
+  kConnections = 12, kBrowser = 13, kComputer = 14
 };
 
 huxerui::View ShortcutSettings();
@@ -163,9 +164,14 @@ struct NavEntry {
   bool operator==(const NavEntry&) const = default;
 };
 
+struct EmbeddedPage;
+struct BrowserControl;
+BrowserControl EmbeddedBrowser();
+struct DeviceShare;
 struct CloudWorkspace;
 struct Workspace {
   std::shared_ptr<CloudWorkspace> cloud;
+  huxerui::State<std::shared_ptr<DeviceShare>> sharing{std::shared_ptr<DeviceShare>{}};
   huxerui::State<bool> show_cloud{false};
   void ReturnToChat() {
     show_settings = false;
@@ -196,6 +202,9 @@ struct Workspace {
   huxerui::State<std::size_t> nav_index{0};
   bool nav_stepping = false;
   std::uint64_t next_right_tab_id = 3;
+  std::weak_ptr<EmbeddedPage> browser_page;
+  std::string browser_scope;
+  bool compact_browser = false;
   std::map<std::string, Draft> drafts;
   std::shared_ptr<Plugins> plugins;
   std::shared_ptr<huxerui::git::GitService> git;
@@ -226,11 +235,18 @@ huxerui::View SearchDialog(huxerui::DialogContext dialog);
 huxerui::View RightSidebar();
 huxerui::View RightSidebarHeader();
 huxerui::View RightSidebarBody();
-huxerui::View TerminalPanel();
+huxerui::View TerminalPanel(std::string initial);
+huxerui::View ConnectionSettings();
+huxerui::View DeviceConnections();
+#if ARIAMIST_DESKTOP
+huxerui::View ComputerSettings();
+huxerui::View ComputerBanner();
+#endif
+huxerui::View DeviceShareBanner();
 huxerui::View BackgroundCommandsPanel();
 std::optional<huxerui::View> ChatContentBlock(const huxerui::agentkit::Message& message,
     const huxerui::agentkit::ContentBlock& block, std::shared_ptr<huxerui::agentkit::Conversation> chat);
-huxerui::View BrowserPanel(std::string initial = "about:blank");
+huxerui::View BrowserPanel(std::uint64_t id, std::string initial);
 huxerui::View FilesPanel(std::string initial = {});
 void EnableQueueReordering(huxerui::agentkit::AgentChatRunControls& controls,
                            std::shared_ptr<huxerui::agentkit::Conversation> conversation);
@@ -285,7 +301,7 @@ void ShowTrustFolderDialog(huxerui::DialogHandle dialogs,
                            std::string path,
                            std::function<void(bool trusted)> on_decide);
 void LaunchSkillsMenu(std::shared_ptr<class AgentAppState> host,
-                      huxerui::State<std::vector<huxerui::agentkit::SkillRef>> selected,
+                      std::shared_ptr<Workspace> workspace,
                       huxerui::TaskScope tasks,
                       huxerui::PopupHandle popup,
                       huxerui::ViewHandle anchor);
@@ -297,6 +313,8 @@ void MoveChat(huxerui::DialogHandle dialogs, std::shared_ptr<class AgentAppState
 std::vector<huxerui::MenuEntry> ChatDestinations(huxerui::DialogHandle dialogs,
     std::shared_ptr<class AgentAppState> state, std::string chat);
 huxerui::View FolderBar();
+huxerui::View FolderReadButton();
+huxerui::View SkillSettings();
 huxerui::View EditHistory();
 huxerui::View ReviewableChat(std::shared_ptr<huxerui::agentkit::Conversation> chat,
                              huxerui::agentkit::AgentChatOptions options, ReviewRoute route);
@@ -327,7 +345,6 @@ class AgentAppState;
 huxerui::agentkit::AgentChatAttachmentImport ImageImporter(std::shared_ptr<AgentAppState> host,
     huxerui::State<huxerui::agentkit::AgentChatDraftSources> sources);
 huxerui::View ImagePicker();
-huxerui::View SkillPicker();
-huxerui::View ModelPicker(std::optional<huxerui::agentkit::RunStartBinding> running);
+huxerui::View ModelPicker(huxerui::ViewHandle anchor);
 
 } // namespace ariamist

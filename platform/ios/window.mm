@@ -7,7 +7,8 @@ namespace ariamist {
 
 void SetWindowCorners(const huxerui::WindowHandle& window, bool rounded) {
   UIWindow* native = huxerui::ios::GetPlatformWindow(window);
-  native.backgroundColor = UIColor.blackColor;
+  native.opaque = NO;
+  native.backgroundColor = UIColor.clearColor;
   UIView* content = native.rootViewController.view;
   content.layer.cornerCurve = kCACornerCurveContinuous;
   content.layer.cornerRadius = rounded ? kWindowCornerRadius : 0;

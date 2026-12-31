@@ -72,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     assert "color: green" in messages[-1]["content"]
             elif not result:
-                expected = {"agentkit_delegate", "read", "search", "create", "edit", "revert_edit"}
+                expected = {"agentkit_delegate", "read", "search", "create", "edit", "revert_edit", "write_office"}
                 if prompt != "budget":
                     expected.add("ask_user")
                 assert set(functions) == expected

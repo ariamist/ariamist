@@ -12,19 +12,49 @@ import ariamist.storage;
 namespace ariamist {
 namespace kit = huxerui::agentkit;
 
+namespace {
+std::string SkillKey(const kit::WorkspaceId& folder, const std::string& name) {
+  return "disabled_skill/" + folder.value + "/" + name;
+}
+
+bool SameGrant(const FolderStatus& expected, const std::optional<FolderStatus>& current) {
+  return current && expected.granted && current->granted && expected.id == current->id &&
+         expected.session == current->session && expected.model == current->model;
+}
+
+kit::SkillSourceRequest SkillQuery(const FolderStatus& folder) {
+  // AgentKit's user catalog query omits actor.session. Never share grants across chats.
+  return {.actor = {.kind = kit::ActionParty::Kind::User, .principal = {"local-user"}, .session = folder.session},
+          .agent = {WorkspaceAccess::Assistant(), 1}, .workspace = folder.id};
+}
+} // namespace
+
+bool AgentAppState::SkillEnabled(const kit::WorkspaceId& folder, const std::string& name) const {
+  return Preference(SkillKey(folder, name)) != "1";
+}
+
+void AgentAppState::SetSkillEnabled(const FolderStatus& expected, const std::string& name, bool enabled) {
+  if (UsingPreset() || !SameGrant(expected, Folder()) || name.contains('/') || !WorkspaceAccess::ValidPath(name) ||
+      SkillEnabled(expected.id, name) == enabled) return;
+  StoreSetting(SkillKey(expected.id, name), enabled ? "0" : "1");
+}
+
+huxerui::Task<std::vector<SkillFiles>> AgentAppState::InspectSkills() {
+  const auto initial = Folder();
+  auto folders = folders_;
+  if (UsingPreset() || !initial || !initial->granted || !runtime_) co_return std::vector<SkillFiles>{};
+  auto entries = co_await folders->InspectSkills(SkillQuery(*initial));
+  if (folders != folders_ || UsingPreset() || !SameGrant(*initial, Folder())) co_return std::vector<SkillFiles>{};
+  co_return entries;
+}
+
 kit::Async<std::vector<kit::SkillSummary>> AgentAppState::ListSkills() {
   using Result = kit::AgentResult<std::vector<kit::SkillSummary>>;
   const auto initial = Folder();
+  auto folders = folders_;
   if (UsingPreset() || !initial || !initial->granted || !runtime_) co_return Result::Success({});
-  // AgentKit's user catalog query omits actor.session from SkillSourceRequest.
-  // Supply the authorized session explicitly so two chats cannot share a folder grant.
-  kit::SkillSourceRequest query{
-      .actor = {.kind = kit::ActionParty::Kind::User, .principal = {"local-user"}, .session = initial->session},
-      .agent = {WorkspaceAccess::Assistant(), 1}, .workspace = initial->id};
-  auto result = co_await folders_->ListAsync(std::move(query));
-  auto folder = Folder();
-  if (!folder || !folder->granted || initial->id != folder->id || initial->session != folder->session || initial->model != folder->model)
-    co_return Result::Success({});
+  auto result = co_await folders->ListAsync(SkillQuery(*initial));
+  if (folders != folders_ || UsingPreset() || !SameGrant(*initial, Folder())) co_return Result::Success({});
   co_return result;
 }
 
@@ -98,6 +128,21 @@ kit::Async<std::vector<FileEntry>> AgentAppState::ListFilesAsync(std::string pat
   for (auto& entry : *entries) result.push_back({std::move(entry.name), entry.directory});
   co_return Result::Success(std::move(result));
 }
+
+#if ARIAMIST_DESKTOP
+huxerui::Task<std::optional<FileSnapshot>> AgentAppState::OpenOfficeAsync(FolderStatus folder, std::string path) {
+  if (!folders_ || !SameGrant(folder, Folder())) co_return std::nullopt;
+  auto file = co_await folders_->OpenOffice(folder.session, folder.id, folder.model, std::move(path));
+  if (!SameGrant(folder, Folder())) co_return std::nullopt;
+  co_return file;
+}
+
+kit::Async<std::string> AgentAppState::SaveOfficeAsync(FolderStatus folder, Replacement patch) {
+  if (!folders_ || !SameGrant(folder, Folder()))
+    co_return kit::AgentResult<std::string>::Failure({kit::ErrorCode::PermissionDenied, "Folder access expired."});
+  co_return co_await folders_->SaveOffice(folder.session, folder.id, folder.model, std::move(patch));
+}
+#endif
 
 kit::Async<std::string> AgentAppState::ReadFileAsync(std::string path) {
   using Result = kit::AgentResult<std::string>;

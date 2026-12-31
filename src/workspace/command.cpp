@@ -337,6 +337,10 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
                      "run it in the foreground of that shell (no & or daemonization). Returns job_id, not a readiness "
                      "guarantee. With job_id and action:'logs' or 'stop', omit command to inspect or stop that job. "
                      "Jobs end on access revocation or app exit. Combined stdout/stderr is capped at 128 KiB. "
+#if ARIAMIST_LINUX_WORKSPACE
+                     "For Linux admin work start one foreground command with sudo or pkexec. The desktop handles "
+                     "authentication. Never request a password, use sudo -S, or retry a declined prompt. "
+#endif
                      "No secrets. Use create/edit for file contents, not shell redirects, echo or heredocs.",
       .input_schema = ShellSchema(), .effect = kit::ToolEffect::ExternalSubmit,
       .prepare = [self = shared_from_this()](kit::ToolPrepareContext context, kit::ToolRequest request)
@@ -366,7 +370,10 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
         auto selected = self->Resolve(session, folder);
         if (!selected) co_return Result::Failure(denied);
         const auto grant = *selected;
-        const int timeout = IntField(args, "timeout_ms", 30000);
+        const bool admin = RequestsElevation(command);
+        if (admin && background)
+          co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Desktop authentication requires a foreground command."});
+        const int timeout = IntField(args, "timeout_ms", admin ? 120000 : 30000);
         if (command.empty() || command.size() > 4096 || !Previewable(command) || timeout < 1000 || timeout > 300000 ||
             !self->Permitted(session, *context.actor.run, grant.nonce)) co_return Result::Failure(denied);
         const auto mode = !action.empty() ? action + " · " + job :
@@ -374,6 +381,7 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
             "Timeout: " + std::to_string(timeout / 1000) + "s";
         auto summary = grant.Alias() + " · " + self->directories_.at(grant.workspace).path +
                        (self->shell_.empty() ? std::string{} : " · " + self->shell_) + "\n$ " + command + "\n" + mode;
+        if (admin) summary = "Administrator access · authenticate only in the system dialog\n" + summary;
         Json plan{Json::Object{{"session", Json{session.value}}, {"run", Json{context.actor.run->value}},
             {"grant", Json{grant.nonce}}, {"folder", Json{grant.Alias()}}, {"command", Json{command}}, {"shell", Json{self->shell_}},
             {"action", Json{action}}, {"job_id", Json{job}}, {"background", Json{background}},
@@ -397,7 +405,7 @@ kit::ToolDefinition WorkspaceAccess::Shell() {
         if (!self->process_ || !self->process_() || !self->Permitted(session, run, nonce) ||
             context.CallId() != call.call || Field(args, "command") != (action.empty() ? command : "") ||
             Field(args, "action") != action || Field(args, "job_id") != job || Background(args) != background ||
-            IntField(args, "timeout_ms", 30000) != timeout) co_return Result::Failure(denied);
+            IntField(args, "timeout_ms", RequestsElevation(command) ? 120000 : 30000) != timeout) co_return Result::Failure(denied);
         const auto executable = Field(plan, "shell");
         if (executable != self->shell_)
           co_return Result::Failure({kit::ErrorCode::Conflict, "The selected shell changed. Request a new preview."});

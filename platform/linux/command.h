@@ -13,6 +13,7 @@
 #include <thread>
 #include <unistd.h>
 #include "workspace/access.h"
+#include "elevation.h"
 
 namespace ariamist::linux_host {
 
@@ -73,6 +74,18 @@ inline huxerui::agentkit::AgentResult<std::string> Run(int root, const char* con
   return Result::Failure({kit::ErrorCode::InvalidState, "Command failed."});
 }
 
+// sudo launches the helper itself with a private password pipe. Never capture
+// helper output in the command's stdout/stderr or consult the workspace PATH.
+inline const char* DesktopAskpass() {
+  if (const char* configured = g_getenv("SUDO_ASKPASS"); configured && *configured)
+    return configured[0] == '/' ? configured : nullptr;
+  for (const char* path : {"/usr/libexec/openssh/gnome-ssh-askpass", "/usr/lib/openssh/gnome-ssh-askpass",
+                           "/usr/bin/ssh-askpass", "/usr/bin/ksshaskpass", "/usr/lib/ssh/ssh-askpass"}) {
+    if (access(path, X_OK) == 0) return path;
+  }
+  return nullptr; // Fall back to the system's sudo.conf.
+}
+
 inline void ChildProcessGroup(gpointer) { setpgid(0, 0); }
 
 inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root, const char* command,
@@ -101,7 +114,15 @@ inline huxerui::agentkit::AgentResult<ariamist::CommandOutput> RunShell(int root
       return Result::Failure({kit::ErrorCode::Unsupported, "Selected terminal is unavailable. Update it in Settings."});
     interpreter = shell;
   }
-  const char* argv[] = {interpreter, "-c", command, nullptr};
+  const auto elevation = ElevationFor(command);
+  if (elevation != Elevation::None && timeout.count() == 0)
+    return Result::Failure({kit::ErrorCode::InvalidArgument, "Desktop authentication requires a foreground command."});
+  if (elevation == Elevation::Sudo) {
+    if (auto helper = DesktopAskpass()) g_subprocess_launcher_setenv(launcher, "SUDO_ASKPASS", helper, true);
+    else g_subprocess_launcher_unsetenv(launcher, "SUDO_ASKPASS");
+  }
+  const auto script = DesktopCommand(command, elevation);
+  const char* argv[] = {interpreter, "-c", script.c_str(), nullptr};
   g_autoptr(GSubprocess) child = g_subprocess_launcher_spawnv(launcher, argv, nullptr);
   if (!child) return Result::Failure({kit::ErrorCode::Unsupported, "Shell unavailable."});
 #if ARIAMIST_PROCESS_TESTS

@@ -1,5 +1,11 @@
 #include <huxerui/alphavideo.h>
 #include <huxerui/media_player.h>
+#if !defined(__EMSCRIPTEN__)
+#include <huxerui/local_network.h>
+#if !ARIAMIST_DESKTOP
+#include <huxerui/camera.h>
+#endif
+#endif
 #if ARIAMIST_DESKTOP
 #include <huxerui/office/view.h>
 #include "ui/diagnostics.h"
@@ -59,6 +65,12 @@ const huxerui::Application application{
             huxerui::media::Install,
 #endif
             huxerui::alphavideo::Install,
+#if !defined(__EMSCRIPTEN__)
+            huxerui::localnetwork::Install,
+#if !ARIAMIST_DESKTOP
+            huxerui::camera::Install,
+#endif
+#endif
             huxerui::InstallWebView, huxerui::terminal::Install, huxerui::speech::Install,
 #if ARIAMIST_HAS_GIT
             huxerui::git::Install,

@@ -1,11 +1,12 @@
 #include "workspace/access.h"
+#include "workspace/arguments.h"
 #include <algorithm>
 
 namespace ariamist {
 namespace kit = huxerui::agentkit;
 namespace {
 const kit::ToolId kRead{"read_file"}, kSearch{"search_files"}, kEdit{"edit_file"}, kRevert{"revert_edit"},
-    kCreate{"create_file"}, kCommand{"run_command"}, kShell{"shell"}, kAsk{"ask_user"};
+    kCreate{"create_file"}, kOffice{"write_office"}, kCommand{"run_command"}, kShell{"shell"}, kAsk{"ask_user"}, kBrowser{"browser_control"}, kComputer{"computer_use"};
 const kit::AgentId kAnalyst{"ariamist.analyst"}, kReviewer{"ariamist.reviewer"};
 }
 
@@ -179,6 +180,9 @@ std::vector<kit::ToolId> WorkspaceAccess::Tools() const {
       tools.push_back(kRevert);
     }
     if (backend_.create && backend_.absent) tools.push_back(kCreate);
+#if ARIAMIST_DESKTOP
+    if (backend_.office_write && backend_.office_snapshot && backend_.absent) tools.push_back(kOffice);
+#endif
     if (backend_.replace && backend_.command && backend_.absent && process_ && process_()) tools.push_back(kCommand);
   }
   return tools;
@@ -240,6 +244,7 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
       } else {
         const auto& grant = self->grants_.at(*actor.session);
         if (!self->Granted(*actor.session, *request.workspace, grant.model) ||
+            (self->skill_enabled_ && !self->skill_enabled_(*request.workspace, request.skill->id.value)) ||
             (!picker && (!actor.run || !request.run_configuration || request.run_configuration->model != grant.model ||
                          (request.recipient_model && request.recipient_model != grant.model.id) ||
                          (!selected && actor.kind != kit::ActionParty::Kind::Agent) ||
@@ -256,6 +261,9 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
           (action != DiscoverTool && (!request.invocation || request.invocation->tool != *request.tool ||
            request.invocation->effect != kit::ToolEffect::Read || request.invocation->session != request.actor.session ||
            request.invocation->run != request.actor.run || request.invocation->call != request.actor.call))) decision = Deny;
+    } else if ((action == DiscoverTool || action == PrepareTool || action == ExecuteTool) &&
+               request.tool && (request.tool->id == kBrowser || request.tool->id == kComputer) && !request.tool->catalog) {
+      decision = self->CheckControl(request);
     } else if (action == DiscoverTool || action == PrepareTool || action == ExecuteTool) {
       const auto tools = self->Tools();
       // Restoring a prepared edit skips PrepareTool. Keep the durable interaction
@@ -282,7 +290,8 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
           decision = Deny;
         } else {
           const bool command = request.tool->id == kCommand || request.tool->id == kShell;
-          const bool writes = request.tool->id == kEdit || request.tool->id == kRevert || request.tool->id == kCreate;
+          const bool writes = request.tool->id == kEdit || request.tool->id == kRevert ||
+                              request.tool->id == kCreate || request.tool->id == kOffice;
           const auto effect = command ? kit::ToolEffect::ExternalSubmit :
                               writes ? kit::ToolEffect::WriteResource : kit::ToolEffect::Read;
           if (invocation->effect != effect) {
@@ -298,10 +307,10 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
             if (!self->Permitted(*request.actor.session, *request.actor.run, nonce)) decision = Deny;
             else if ((command || writes) && action == ExecuteTool) {
               const auto mode = self->Approval(*request.actor.session);
-              decision = (mode == SessionApproval::AllowAll ||
-                          (mode == SessionApproval::AllowEdits && writes && !command))
-                             ? Allow
-                             : RequireConfirmation;
+              const bool admin = request.tool->id == kShell &&
+                  workspace::RequestsElevation(workspace::Field(invocation->arguments, "command"));
+              const bool automatic = mode == SessionApproval::AllowAll || (mode == SessionApproval::AllowEdits && writes);
+              decision = automatic && !admin ? Allow : RequireConfirmation;
             }
           }
         }
@@ -356,12 +365,27 @@ kit::AgentResult<void> WorkspaceAccess::Register(kit::AgentRuntime& runtime, con
   for (const auto& id : tools) {
     auto definition = id == kCommand ? Command() :
                       id == kShell ? Shell() :
+#if ARIAMIST_DESKTOP
+                      id == kOffice ? WriteOffice() :
+#endif
                       id == kCreate ? CreateFile() :
                       id == kRead || id == kSearch ? ReadFile(id == kSearch) : EditFile(id == kRevert);
     auto registered = runtime.RegisterTool(std::move(definition));
     if (!registered.Succeeded()) return registered;
   }
   tools.push_back(kAsk);
+  if (browser_enabled_) {
+    auto registered = runtime.RegisterTool(BrowserTool());
+    if (!registered.Succeeded()) return registered;
+    tools.push_back(kBrowser);
+  }
+#if ARIAMIST_DESKTOP
+  if (computer_) {
+    auto registered = runtime.RegisterTool(ComputerTool());
+    if (!registered.Succeeded()) return registered;
+    tools.push_back(kComputer);
+  }
+#endif
   std::vector<kit::SkillSourceId> sources;
   if (Available() && backend_.skills) {
     auto registered = runtime.RegisterSkillSource(SkillSourceId(), shared_from_this());
@@ -380,10 +404,22 @@ kit::AgentResult<void> WorkspaceAccess::Register(kit::AgentRuntime& runtime, con
       // Preserve the exact tool scope of approvals saved before delegation was added.
       if (resume_version != 1) input.allowed_tools.push_back({"agentkit_delegate"});
       if (!resume_version || resume_version >= 3) input.allowed_tools.push_back(kAsk);
+      // Restore the original tool list. A disabled or stale target still fails at execution.
+      const bool browser = resume_version ? resume_version == 4 : self->browser_enabled_ && self->browser_enabled_({});
+      if (browser) input.allowed_tools.push_back(kBrowser);
+#if ARIAMIST_DESKTOP
+      // A live desktop grant never survives a checkpoint or transfers to another Run.
+      if (!resume_version && run.trigger == kit::RunTrigger::UserInput && self->computer_) {
+        if (auto control = self->computer_(); control && control->model == context.Model()) {
+          self->turns_[context.Id()].control = control->nonce;
+          input.allowed_tools.push_back(kComputer);
+        }
+      }
+#endif
       if (!run.input.skills.empty()) input.allowed_tools.push_back(kit::SkillResourceTool);
       input.include_catalog_tools = true;
       if (!resume_version) {
-        kit::RunCheckpoint checkpoint{.stage = "workspace.model", .schema_version = 3};
+        kit::RunCheckpoint checkpoint{.stage = "workspace.model", .schema_version = browser ? 4U : 3U};
         auto saved = co_await context.SaveCheckpointAsync(std::move(checkpoint));
         if (!saved.Succeeded()) co_return Completion::Failure(saved.Error());
       }
@@ -412,7 +448,7 @@ kit::AgentResult<void> WorkspaceAccess::Register(kit::AgentRuntime& runtime, con
       .restore = [complete](kit::RunContext context, kit::RunInput input,
                             kit::RunResume resume) -> kit::Async<kit::RunCompletion> {
         if (!resume.checkpoint || resume.checkpoint->stage != "workspace.model" ||
-            resume.checkpoint->schema_version < 1 || resume.checkpoint->schema_version > 3 ||
+            resume.checkpoint->schema_version < 1 || resume.checkpoint->schema_version > 4 ||
             std::ranges::none_of(resume.waits, [](const auto& wait) { return wait.kind == kit::WaitKind::Input; }))
           co_return Completion::Failure({kit::ErrorCode::Conflict, "No pending workspace interaction to resume."});
         co_return co_await complete(std::move(context), std::move(input), resume.checkpoint->schema_version);

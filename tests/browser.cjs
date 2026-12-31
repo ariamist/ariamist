@@ -107,11 +107,17 @@ async function check(browser) {
   }
   await deploy(candidate || previous);
   assert(await page.locator('#huxerui-root').evaluate(root => {
+    const transparent = element => getComputedStyle(element).backgroundColor === 'rgba(0, 0, 0, 0)';
+    if (!transparent(document.documentElement) || !transparent(document.body)) return false;
     const {clientWidth: w, clientHeight: h} = root;
     const inside = (x, y) => root.contains(document.elementFromPoint(x, y));
     return inside(w / 2, h / 2) && !inside(1, 1) && !inside(w - 2, 1) &&
       !inside(1, h - 2) && !inside(w - 2, h - 2);
-  }), 'Expected the mounted workspace to exclude all four corners');
+  }), 'Expected all four workspace corners to be transparent and outside the hit area');
+  await page.evaluate(() => document.documentElement.requestFullscreen());
+  assert.equal(await page.locator('#huxerui-root').evaluate(root => getComputedStyle(root).clipPath), 'none');
+  await page.evaluate(() => document.exitFullscreen());
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#huxerui-root')).clipPath !== 'none');
   await click(227, 124);
   await send('websecond');
   if (candidate) {

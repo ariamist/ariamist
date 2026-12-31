@@ -1,0 +1,32 @@
+--- a/include/huxerui/agentkit/chat.h
++++ b/include/huxerui/agentkit/chat.h
+@@ -258,6 +258,9 @@
+   /// Tool IDs whose later output replaces the first visible output in the view when show_run_activity is enabled.
+   std::vector<ToolId> inline_tool_updates;
+ 
++  /// Only controls presentation. Context accounting and compaction remain active.
++  bool show_context_usage = true;
++
+   /// Returns the default AgentChat layout.
+   static AgentChatLayoutStyle Default() { return {}; }
+ 
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -3523,10 +3523,12 @@
+   const auto selected_model = options.composer.run_controls ? options.composer.run_controls->next->model : std::nullopt;
+   std::optional<View> context_indicator;
+-  const auto context = ComposerContextUsage(*current, selected_model);
+-  if (context || options.composer.leading_actions) {
+-    auto indicator = ComposerContextIndicator(context.value_or(ModelContextUsage{}), theme.colors);
+-    if (bubbles) context_indicator = std::move(indicator);
+-    else actions.push_back(std::move(indicator));
++  if (layout_style.show_context_usage) {
++    const auto context = ComposerContextUsage(*current, selected_model);
++    if (context || options.composer.leading_actions) {
++      auto indicator = ComposerContextIndicator(context.value_or(ModelContextUsage{}), theme.colors);
++      if (bubbles) context_indicator = std::move(indicator);
++      else actions.push_back(std::move(indicator));
++    }
+   }
+   const auto& send_label = enqueue ? huxerui_agentkit::strings::ui_queue_message :
+       send_as_new ? huxerui_agentkit::strings::ui_send_as_new_task : huxerui_agentkit::strings::ui_send;

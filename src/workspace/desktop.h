@@ -2,10 +2,13 @@
 
 #include "workspace/access.h"
 #include "workspace/arguments.h"
+#include "workspace/preview.h"
 
 namespace ariamist::desktop {
 inline constexpr std::size_t limit = workspace::kTextLimit;
 std::optional<std::string> Preview(Directory directory, std::string path, std::stop_token stop);
+std::optional<FileSnapshot> OfficeSnapshot(Directory directory, std::string path, std::stop_token stop);
+huxerui::agentkit::AgentResult<std::string> WriteOffice(Directory directory, Replacement patch, std::stop_token stop);
 std::string Digest(std::string_view text);
 std::optional<Directory> InspectDirectory(std::string path);
 std::optional<FileSnapshot> InspectFile(Directory directory, std::string path, std::stop_token stop);

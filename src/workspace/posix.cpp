@@ -57,7 +57,7 @@ std::optional<FileSnapshot> Snapshot(int fd, std::stop_token stop, const Preview
       struct stat end{};
       if (fstat(fd, &end) != 0 || !SameVersion(info, end) ||
           ((!preview || preview->IsText()) && !workspace::ValidText(output))) return {};
-      if (preview) return FileSnapshot{std::move(output), {}};
+      if (preview && preview->kind != PreviewKind::Office) return FileSnapshot{std::move(output), {}};
       auto version = std::to_string(info.st_ino) + "-" + std::to_string(Changed(info).tv_sec) + "-" +
                      std::to_string(Changed(info).tv_nsec) + "-" + Digest(output);
       return FileSnapshot{std::move(output), std::move(version)};
@@ -79,6 +79,12 @@ static std::optional<FileSnapshot> ReadSnapshot(Directory directory, std::string
 
 std::optional<FileSnapshot> InspectFile(Directory directory, std::string path, std::stop_token stop) {
   return ReadSnapshot(std::move(directory), std::move(path), stop, nullptr);
+}
+
+std::optional<FileSnapshot> OfficeSnapshot(Directory directory, std::string path, std::stop_token stop) {
+  const auto format = FileFormat(path);
+  if (format.kind != PreviewKind::Office || !WorkspaceAccess::ValidPath(path)) return {};
+  return ReadSnapshot(std::move(directory), std::move(path), stop, &format);
 }
 
 std::optional<std::string> Preview(Directory directory, std::string path, std::stop_token stop) {
@@ -130,11 +136,13 @@ std::optional<std::vector<DirectoryEntry>> List(Directory directory, std::string
 
 namespace kit = huxerui::agentkit;
 
-kit::AgentResult<std::string> Create(Directory directory, std::string path, std::string text, std::stop_token stop) {
+kit::AgentResult<std::string> CreateData(Directory directory, std::string path, std::string text, std::stop_token stop,
+                                            const PreviewFormat* format) {
   using Result = kit::AgentResult<std::string>;
   const auto denied = kit::AgentError{kit::ErrorCode::PermissionDenied, "File cannot be created safely."};
   const auto conflict = kit::AgentError{kit::ErrorCode::Conflict, "Target already exists."};
-  if (stop.stop_requested() || !WorkspaceAccess::ValidPath(path, true) || text.size() > limit || !workspace::ValidText(text))
+  if (stop.stop_requested() || !WorkspaceAccess::ValidPath(path, true) ||
+      (!format && (text.size() > limit || !workspace::ValidText(text))))
     return Result::Failure(denied);
   Descriptor root(OpenRoot(directory.path));
   if (IdentifyRoot(directory.path, root.value) != directory) return Result::Failure(denied);
@@ -162,21 +170,22 @@ kit::AgentResult<std::string> Create(Directory directory, std::string path, std:
     if (count <= 0) return Result::Failure(denied);
     offset += count;
   }
-  if (fsync(output.value) != 0 || fsync(parent.value) != 0) return Result::Failure(denied);
+  if (fsync(output.value) != 0 || fsync(parent.value) != 0 || stop.stop_requested()) return Result::Failure(denied);
   cleanup.keep = true;
   if (lseek(output.value, 0, SEEK_SET) != 0) return Result::Failure({kit::ErrorCode::ResultUnknown, "Verify the file before retrying."});
-  auto snapshot = Snapshot(output.value, {});
+  auto snapshot = Snapshot(output.value, {}, format);
   if (!snapshot) return Result::Failure({kit::ErrorCode::ResultUnknown, "Verify the file before retrying."});
   return Result::Success(std::move(snapshot->version));
 }
 
-kit::AgentResult<std::string> Replace(Directory directory, Replacement patch, std::stop_token stop) {
+kit::AgentResult<std::string> ReplaceData(Directory directory, Replacement patch, std::stop_token stop,
+                                            const PreviewFormat* format) {
   using Result = kit::AgentResult<std::string>;
   const auto cancelled = [&] { return stop.stop_requested() || patch.revoked.stop_requested(); };
   const auto denied = kit::AgentError{kit::ErrorCode::PermissionDenied, "File cannot be safely replaced."};
   const auto conflict = kit::AgentError{kit::ErrorCode::Conflict, "File changed. Request a fresh preview."};
-  if (cancelled() || !WorkspaceAccess::ValidPath(patch.path, true) || patch.text.size() > limit ||
-      !workspace::ValidText(patch.text)) return Result::Failure(denied);
+  if (cancelled() || !WorkspaceAccess::ValidPath(patch.path, true) ||
+      (!format && (patch.text.size() > limit || !workspace::ValidText(patch.text)))) return Result::Failure(denied);
   Descriptor root(OpenRoot(directory.path));
   if (IdentifyRoot(directory.path, root.value) != directory) return Result::Failure(denied);
   auto slash = patch.path.rfind('/');
@@ -191,7 +200,7 @@ kit::AgentResult<std::string> Replace(Directory directory, Replacement patch, st
     return Result::Failure(denied);
   // Avoid dropping file ACLs, capabilities or custom metadata during replacement.
   if (!CanReplace(file.value)) return Result::Failure(denied);
-  auto snapshot = Snapshot(file.value, stop);
+  auto snapshot = Snapshot(file.value, stop, format);
   if (!snapshot || snapshot->version != patch.expected_version) return Result::Failure(conflict);
 
   auto temp = ".ariamist-" + kit::NewCommandId().value;
@@ -220,7 +229,7 @@ kit::AgentResult<std::string> Replace(Directory directory, Replacement patch, st
     return Result::Failure(denied);
   cleanup.name.clear();
   if (fsync(parent.value) == 0 && lseek(output.value, 0, SEEK_SET) == 0) {
-    auto after = Snapshot(output.value, {});
+    auto after = Snapshot(output.value, {}, format);
     if (after && after->text == patch.text) return Result::Success(std::move(after->version));
   }
   return Result::Failure({kit::ErrorCode::ResultUnknown, "Verify the file before retrying."});
@@ -422,6 +431,17 @@ bool TestCommandTermination(std::string path) {
   auto cancelled = linux_host::Run(root.value, argv, nullptr, stop.get_token(), {}, 5s, false);
   if (cancelled.Succeeded() || cancelled.Error().code != kit::ErrorCode::AlreadyClosed) return false;
 #if ARIAMIST_LINUX_WORKSPACE
+  // Substitute echo for the interpreter. No sudo, polkit or password prompt runs in tests.
+  const auto script_is = [&](const char* command, const std::string& expected) {
+    auto result = linux_host::RunShell(root.value, command, {}, {}, 5s, true, "/usr/bin/echo");
+    return result.Succeeded() && result.Value().exit_code == 0 && result.Value().output == "-c " + expected + "\n";
+  };
+  if (!script_is("  sudo id", "/usr/bin/sudo -A -k id") ||
+      !script_is("/bin/sudo cat 'a b' | wc -l", "/usr/bin/sudo -A -k cat 'a b' | wc -l") ||
+      !script_is("pkexec /usr/bin/id", "/usr/bin/pkexec --disable-internal-agent --keep-cwd /usr/bin/id") ||
+      !script_is("printf sudo", "printf sudo") || !script_is("sudoedit example", "sudoedit example")) return false;
+  auto job = linux_host::RunShell(root.value, "sudo id", {}, {}, 0ms, true, "/usr/bin/echo");
+  if (job.Succeeded() || job.Error().code != kit::ErrorCode::InvalidArgument) return false;
   auto shell_timed = linux_host::RunShell(root.value, "sleep 15", {}, {}, 100ms, true);
   if (shell_timed.Succeeded() || shell_timed.Error().code != kit::ErrorCode::DeadlineExceeded) return false;
   std::stop_source shell_stop;

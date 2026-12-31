@@ -469,6 +469,8 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     co_await TestPolicy(path);
     Require(co_await RunWorker(ariamist::TestCommandTermination, path), "Process timeout or cancellation failed");
     Require(co_await RunWorker(TestReadLimits, path), "File read limits failed");
+  }
+  if (mode == "folder" || mode == "office") {
     ariamist::ModelVersion model{{}, {"compatible", "workspace", "chat-completions", base}, ""};
     host->SaveModel(model, token);
     co_await Ready(host);
@@ -488,14 +490,60 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
   co_await Until([host, chat] { return chat->Snapshot() && host->Folder(); });
   auto folder = host->Folder().value();
   Require(!folder.granted, "Restored a stale read authorization");
-  if (mode == "folder") {
+  if (mode == "office") {
+    host->SetFolderRead(folder, true);
+    co_await Ready(host);
+    auto granted = *host->Folder();
+    co_await ReviewTool(host, "office-deny", false, kit::ToolCallState::Denied, "项目报告");
+    Require(!(co_await host->OpenOfficeAsync(granted, "docs/test.docx")), "Denied Office file created");
+    co_await ReviewTool(host, "office-new", true, kit::ToolCallState::Succeeded, "项目报告");
+    auto prior = co_await host->OpenOfficeAsync(granted, "docs/test.docx");
+    Require(prior && prior->text.starts_with("PK"), "Cannot open Office snapshot");
+    co_await Send(host, "office-read", true);
+    co_await ReviewTool(host, "office-edit", true, kit::ToolCallState::Succeeded, "Updated");
+    ariamist::Replacement stale{"docs/test.docx", prior->version, prior->text};
+    auto conflict = co_await host->SaveOfficeAsync(granted, stale);
+    Require(!conflict.Succeeded(), "Stale Office save overwrote an edit");
+    co_await Send(host, "office-check", true);
+    co_await ReviewTool(host, "office-sheet", true, kit::ToolCallState::Succeeded, "=A1*2");
+    co_await Send(host, "office-grid", true);
+    co_await ReviewTool(host, "office-deck", true, kit::ToolCallState::Succeeded, "Presenter");
+    co_await Send(host, "office-slides", true);
+    ariamist::Replacement copy{"docs/copy.docx", "", prior->text};
+    auto saved = co_await host->SaveOfficeAsync(granted, copy);
+    Require(saved.Succeeded(), "Office save as failed");
+    auto duplicate = co_await host->SaveOfficeAsync(granted, copy);
+    Require(!duplicate.Succeeded(), "Office save as replaced existing file");
+    host->SetFolderRead(folder, false);
+    co_await Ready(host);
+    copy.path = "docs/revoked.docx";
+    auto revoked = co_await host->SaveOfficeAsync(granted, copy);
+    Require(!revoked.Succeeded() && !(co_await host->OpenOfficeAsync(granted, "docs/copy.docx")),
+            "Revoked Office access still worked");
+  } else if (mode == "folder") {
     Require(folder.path == path && folder.supported, "Wrong directory or model capabilities");
     Require((co_await host->ListSkills()).Value().empty(), "Unapproved skill discovery");
+    Require((co_await host->InspectSkills()).empty(), "Unapproved skill preview");
     co_await Send(host, "ordinary", true);
     host->SetFolderRead(folder, true);
     co_await Ready(host);
     Require(host->Folder()->granted, "Cannot enable reading");
     auto original = co_await SelectedSkill(host);
+    auto granted = *host->Folder();
+    host->SetSkillEnabled(granted, "format", false);
+    co_await Ready(host);
+    auto visible = co_await host->ListSkills();
+    Require(visible.Succeeded() && visible.Value().size() == 1 && visible.Value().front().name == "unselected",
+            "Disabled skill remained in picker");
+    auto catalog = co_await host->InspectSkills();
+    Require(catalog.size() == 2 && catalog.front().instructions == "# selected-markdown" &&
+            catalog.front().resources.size() == 1 && catalog.front().resources.contains("references/sample.md"),
+            "Settings lost a disabled skill or exposed a symlink");
+    Require(host->SkillEnabled({"other-folder"}, "format"), "Disabled a skill in another folder");
+    co_await SendSkill(host, original, "disabled-skill", kit::ErrorCode::PermissionDenied);
+    host->SetSkillEnabled(granted, "format", true);
+    co_await Ready(host);
+    Require((co_await SelectedSkill(host)) == original, "Re-enabling changed the skill revision");
     co_await RunWorker([](std::string root) {
       std::ofstream(root + "/skills/format/references/sample.md") << "skill-reference";
     }, path);
@@ -524,6 +572,12 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     co_await ReviewCommand(host, "make");
     co_await ReviewCommand(host, "count");
     const auto before_shell = ariamist::CommandLaunches();
+    host->SetApprovalMode(ariamist::SessionApproval::AllowAll);
+    Require(host->ApprovalMode() == ariamist::SessionApproval::AllowAll, "Auto-approval not active");
+    co_await ReviewTool(host, "deny-sudo", false, kit::ToolCallState::Denied, "Administrator access");
+    co_await ReviewTool(host, "deny-pkexec", false, kit::ToolCallState::Denied, "Timeout: 120s");
+    host->SetApprovalMode(ariamist::SessionApproval::Ask);
+    Require(ariamist::CommandLaunches() == before_shell, "Denied administrator command launched");
     co_await ReviewTool(host, "shell", true, kit::ToolCallState::Succeeded, "printf shell-ok");
     Require(ariamist::CommandLaunches() == before_shell + 1, "Replayed command during batched follow-up");
     co_await ReviewTool(host, "shell-fail", true, kit::ToolCallState::Succeeded, "exit 7");
@@ -561,6 +615,9 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     Require(!host->Folder()->granted, "Revocation ignored");
     co_await Until([host] { return host->BackgroundCommands().empty(); });
     Require((co_await host->ListSkills()).Value().empty(), "Revoked skills remained visible");
+    Require((co_await host->InspectSkills()).empty(), "Revoked skills remained in settings");
+    host->SetSkillEnabled(granted, "format", false);
+    Require(!host->busy && host->SkillEnabled(folder.id, "format"), "Expired grant changed skill settings");
     co_await SendSkill(host, current, "revoked-skill", kit::ErrorCode::PermissionDenied);
     co_await Send(host, "revoked", true);
     host->SelectModel({"ariamist.echo"});
@@ -606,7 +663,10 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     host->SetFolderRead(*host->Folder(), true);
     co_await Ready(host);
     Require(host->Folder()->granted, "Re-enabled model cannot request access");
+    host->SetSkillEnabled(*host->Folder(), "format", false);
+    co_await Ready(host);
   } else if (mode == "crash") {
+    Require(!host->SkillEnabled(folder.id, "format"), "Disabled skill setting lost on restart");
     host->SetFolderRead(folder, true);
     co_await Ready(host);
     co_await ReviewEdit(host, "crash", "color: violet");

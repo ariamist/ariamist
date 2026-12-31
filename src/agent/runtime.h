@@ -106,6 +106,7 @@ struct HostOptions {
 
   std::optional<huxerui::File> database;
   Credentials credentials;
+  BrowserControl browser;
   std::function<void(std::shared_ptr<huxerui::agentkit::AgentRuntime>, huxerui::agentkit::AgentId,
                      huxerui::agentkit::UserRunOptions)> bind_selection;
 
@@ -140,7 +141,18 @@ public:
   void SavePreset(Preset preset);
   bool CanOpenFolder() const;
   huxerui::agentkit::Async<std::vector<huxerui::agentkit::SkillSummary>> ListSkills();
+  huxerui::Task<std::vector<SkillFiles>> InspectSkills();
+  bool SkillEnabled(const huxerui::agentkit::WorkspaceId& folder, const std::string& name) const;
+  void SetSkillEnabled(const FolderStatus& expected, const std::string& name, bool enabled);
   bool CanUseImages() const;
+#if ARIAMIST_DESKTOP
+  bool CanControlComputer() const;
+  void StartComputer(std::shared_ptr<ComputerDevice> device, bool screen, std::function<bool()> foreground);
+  void StopComputer();
+  std::shared_ptr<ComputerSession> CurrentComputer() const;
+  huxerui::State<std::shared_ptr<ComputerSession>> computer{std::shared_ptr<ComputerSession>{}};
+  huxerui::State<bool> computer_failed{false};
+#endif
   std::shared_ptr<Attachments> Images() const { return images_; }
   bool CanLaunchMcp() const;
   bool CanGrantMcp() const;
@@ -171,6 +183,10 @@ public:
   std::optional<FolderStatus> Folder() const;
   std::vector<FolderAccess> Folders() const;
   huxerui::agentkit::Async<std::vector<FileEntry>> ListFilesAsync(std::string path);
+#if ARIAMIST_DESKTOP
+  huxerui::Task<std::optional<FileSnapshot>> OpenOfficeAsync(FolderStatus folder, std::string path);
+  huxerui::agentkit::Async<std::string> SaveOfficeAsync(FolderStatus folder, Replacement patch);
+#endif
   huxerui::agentkit::Async<std::string> ReadFileAsync(std::string path);
   void SetFolderRead(FolderStatus expected, bool allow);
   void ForgetFolder(FolderStatus expected);

@@ -2,9 +2,21 @@
 
 #include <huxerui/agentkit/tool.h>
 
+#if ARIAMIST_LINUX_WORKSPACE
+#include "../../platform/linux/elevation.h"
+#endif
+
 namespace ariamist::workspace {
 using Json = huxerui::agentkit::JsonValue;
 inline constexpr std::size_t kTextLimit = 64 * 1024;
+
+inline bool RequestsElevation(std::string_view command) {
+#if ARIAMIST_LINUX_WORKSPACE
+  return linux_host::ElevationFor(command) != linux_host::Elevation::None;
+#else
+  return false;
+#endif
+}
 
 inline bool IncludeHidden(const Json& arguments) {
   auto fields = std::get_if<Json::Object>(&arguments.value);

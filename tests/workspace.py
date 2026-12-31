@@ -21,6 +21,19 @@ isolate_display()
 token = secrets.token_hex(32)
 paths = {"valid": "docs/example.txt", "outside": "../outside.txt", "symlink": "escape.txt"}
 calls = {name: ("read", {"path": path}) for name, path in paths.items()}
+calls["office-new"] = calls["office-deny"] = ("write_office", {
+    "mode": "create", "path": "docs/test.docx", "changes": [{"text": "项目报告", "heading": 1}]})
+calls["office-read"] = calls["office-check"] = ("read", {"path": "docs/test.docx"})
+calls["office-edit"] = ("write_office", {
+    "mode": "edit", "path": "docs/test.docx", "changes": [{"block": 1, "text": "Updated"}]})
+calls["office-sheet"] = ("write_office", {
+    "mode": "create", "path": "docs/test.xlsx", "changes": [
+        {"row": 1, "column": 1, "input": "12"}, {"row": 2, "column": 1, "input": "=A1*2"}]})
+calls["office-grid"] = ("read", {"path": "docs/test.xlsx"})
+calls["office-deck"] = ("write_office", {
+    "mode": "create", "path": "docs/test.pptx", "changes": [
+        {"title": "Opening", "body": "Body", "notes": "Presenter"}, {"title": "Closing"}]})
+calls["office-slides"] = ("read", {"path": "docs/test.pptx"})
 calls["search"] = ("search", {"query": "green"})
 for action in ("deny", "cancel", "approve", "conflict", "crash"):
     calls[action] = ("edit", {"path": "docs/edit.txt", "old_text": "green", "new_text": "violet"})
@@ -33,6 +46,8 @@ calls["deny-command"] = calls["make"] = ("run_command", {"command": "mkdir", "pa
 calls["count"] = ("run_command", {"command": "wc_lines", "path": "docs/lines.txt"})
 calls["shell"] = ("shell", {"command": "printf shell-ok"})
 calls["shell-fail"] = ("shell", {"command": "printf shell-fail; exit 7"})
+calls["deny-sudo"] = ("shell", {"command": "sudo --version"})
+calls["deny-pkexec"] = ("shell", {"command": "/usr/bin/pkexec --version"})
 calls["deny-shell"] = ("shell", {"command": "printf denied"})
 server_command = (
     """node -e 'const s=require("http").createServer((q,r)=>r.end("ok"));s.listen(0,"127.0.0.1",()=>console.log(s.address().port))'"""
@@ -133,7 +148,7 @@ class Handler(BaseHTTPRequestHandler):
             if prompt not in calls:
                 assert b"workspace-alpha" not in data
             assert b"unselected-guidance" not in data
-            expected = ["read", "search", "shell", "edit", "revert_edit", "create", "run_command"] if prompt in calls else []
+            expected = ["read", "search", "shell", "edit", "revert_edit", "create", "run_command", "write_office"] if prompt in calls else []
             if prompt == "use-skill":
                 expected.append("agentkit_read_skill")
                 line = next(line for m in messages if m["role"] == "system"
@@ -186,6 +201,18 @@ class Handler(BaseHTTPRequestHandler):
                 elif result:
                     assert messages[-1]["tool_call_id"] == "call_" + prompt
                     assert ("workspace-alpha" in messages[-1]["content"]) == (prompt == "valid")
+                    if prompt in ("office-read", "office-check", "office-grid", "office-slides"):
+                        text = json.loads(messages[-1]["content"])["text"]
+                        assert text.startswith("Office version "), text
+                        if prompt == "office-read":
+                            assert "Block 1 项目报告" in text, text
+                            calls["office-edit"][1]["version"] = text.splitlines()[0].split()[-1]
+                        elif prompt == "office-check":
+                            assert "Block 1 Updated" in text and "项目报告" not in text, text
+                        elif prompt == "office-grid":
+                            assert "A1 12" in text and "A2 =A1*2" in text, text
+                        else:
+                            assert all(t in text for t in ("Opening", "Body", "Presenter", "Closing")), text
                     if prompt in ("before", "after"):
                         expected_color = "green" if prompt == "before" else "violet"
                         assert "color: " + expected_color in messages[-1]["content"]
@@ -347,6 +374,18 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         thread.join()
         sys.exit(0)
 
+    if sys.argv[2:] == ["office"]:
+        run("office", root)
+        assert [(prompt, result) for prompt, result, _ in turns] == [
+            ("office-" + action, result) for action in
+            ("deny", "new", "read", "edit", "check", "sheet", "grid", "deck", "slides") for result in (False, True)]
+        assert not (root / "docs/revoked.docx").exists()
+        with closing(sqlite3.connect(original)) as db:
+            assert db.execute("SELECT count(*) FROM ariamist_file_receipts WHERE operation='office'").fetchone() == (4,)
+        server.shutdown()
+        thread.join()
+        sys.exit(0)
+
     run("folder", root)
     assert len(ports) == 1
     with socket.socket() as client:
@@ -357,6 +396,13 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         db.backup(copy)
         call, = db.execute("SELECT call FROM ariamist_file_receipts WHERE operation='shell' AND after='7'").fetchone()
     subprocess.run([sys.argv[1], "shell-log-ui", str(ui_profile), call],
+                   env=dict(os.environ, XDG_DATA_HOME=temp), check=True, timeout=25)
+    # The chat UI restores access automatically for trusted folders. Exercise explicit consent.
+    with closing(sqlite3.connect(ui_profile)) as db, db:
+        db.execute("""INSERT OR REPLACE INTO ariamist_settings (key, value)
+                      SELECT 'folder_trust/' || substr(key, 11), 'untrusted'
+                      FROM ariamist_settings WHERE key GLOB 'workspace/*'""")
+    subprocess.run([sys.argv[1], "skills-ui", str(ui_profile)],
                    env=dict(os.environ, XDG_DATA_HOME=temp), check=True, timeout=25)
     with sqlite3.connect(Path(temp, "test.sqlite3")) as db:
         assert db.execute("SELECT removed,inserted FROM ariamist_file_receipts WHERE operation='edit' ORDER BY rowid").fetchall() == [
@@ -420,6 +466,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         ("conflict", False), ("conflict", True), ("unknown-command", False), ("unknown-command", True),
         ("outside-command", False), ("outside-command", True), ("deny-command", False), ("deny-command", True),
         ("make", False), ("make", True), ("count", False), ("count", True),
+        ("deny-sudo", False), ("deny-sudo", True), ("deny-pkexec", False), ("deny-pkexec", True),
         ("shell", False), ("shell", True), ("shell", True), ("shell-fail", False), ("shell-fail", True),
         ("deny-shell", False), ("deny-shell", True),
         ("deny-job", False), ("deny-job", True), ("serve", False), ("serve", True),

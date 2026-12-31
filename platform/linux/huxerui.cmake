@@ -95,12 +95,13 @@ set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Ariamist")
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "@CMAKE_CURRENT_FUNCTION_LIST_DIR@/package/postinst")
 set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION ON)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "librsvg2-common, libgtk-4-media-gstreamer, gstreamer1.0-plugins-good")
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gstreamer1.0-libav")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gstreamer1.0-libav, gstreamer1.0-pipewire, ssh-askpass-gnome | ssh-askpass")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 
 set(CPACK_RPM_PACKAGE_DESCRIPTION "Ariamist")
 set(CPACK_RPM_POST_INSTALL_SCRIPT_FILE "@CMAKE_CURRENT_FUNCTION_LIST_DIR@/package/rpm_post.sh")
 set(CPACK_RPM_PACKAGE_REQUIRES "gtk4 >= 4.14")
+set(CPACK_RPM_PACKAGE_RECOMMENDS "openssh-askpass pipewire-gstreamer")
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
         /usr/share/applications /usr/share/icons /usr/share/icons/hicolor
         /usr/share/icons/hicolor/scalable /usr/share/icons/hicolor/scalable/apps)

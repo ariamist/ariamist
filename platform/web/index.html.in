@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <link rel="icon" type="image/svg+xml" href="./@HUXERUI_WEB_FAVICON_FILE@">
   <link rel="apple-touch-icon" href="./@HUXERUI_WEB_APPLE_TOUCH_ICON_FILE@">
@@ -12,11 +13,7 @@
       height: 100%;
       margin: 0;
       overflow: hidden;
-      background: #e2e2e5;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      html, body { background: #0c0c0d; }
+      background: transparent;
     }
 
     #huxerui-root {
@@ -26,8 +23,12 @@
       clip-path: inset(0 round 22px);
     }
 
-    #huxerui-root:fullscreen {
+    :fullscreen #huxerui-root, #huxerui-root:fullscreen {
       clip-path: none;
+    }
+
+    @media (display-mode: fullscreen) {
+      #huxerui-root { clip-path: none; }
     }
   </style>
 </head>

@@ -944,6 +944,10 @@ View GeneralSection(bool show_header = true) {
                 state->SetPreference("context_compaction", idx == 1 ? "local" : idx == 2 ? "model" : "hybrid");
               }).With(Frame{.width = 176.0F}).Key("setting-compaction"),
           app::strings::settings_compaction_desc),
+      SettingRow(app::strings::settings_context_usage,
+          Switch(state->Preference("show_context_usage") != "off").OnChanged([state](bool on) {
+            state->SetPreference("show_context_usage", on ? "on" : "off");
+          }).With(Enabled{!state->busy}).Key("setting-context-usage")),
       SettingRow(app::strings::settings_notifications,
           Switch(state->Preference("task_notifications") == "on").OnChanged([=](bool on) {
             denied = false;
@@ -1111,10 +1115,18 @@ StringResource SettingsSectionTitle(int section) {
   switch (section) {
     case kUsage: return app::strings::usage_title;
     case kCloud: return app::strings::cloud_agent;
+    case kConnections: return app::strings::connections;
+    case kBrowser: return app::strings::browser_control;
+#if ARIAMIST_DESKTOP
+    case kComputer: return app::strings::computer_control;
+#endif
     case kSchedules: return app::strings::settings_schedules;
     case kShortcuts: return app::strings::settings_shortcuts;
     case kModels: return app::strings::settings_models;
     case kInstructions: return app::strings::settings_instructions;
+#if ARIAMIST_DESKTOP
+    case kSkills: return app::strings::settings_skills;
+#endif
     case kMcp: return app::strings::mcp_servers;
     case kTerminal: return app::strings::settings_terminal;
     case kAbout: return app::strings::settings_about;
@@ -1187,14 +1199,38 @@ View TerminalSection(bool show_header = true) {
 #endif
 
 [[huxerui::composable]]
+View BrowserSettings() {
+  auto state = UseService<AgentAppState>();
+  const auto& theme = UseTheme();
+  return Column {
+    SettingRow(app::strings::browser_builtin,
+        Switch(state->Preference("browser_control") == "on").OnChanged([state](bool on) {
+          state->SetPreference("browser_control", on ? "on" : "off");
+        }).With(Enabled{!state->busy}).Key("setting-browser-control"),
+        app::strings::browser_control_desc),
+    Divider(),
+    Text(app::strings::browser_permissions, TextRole::Label)
+        .With(Foreground(theme.colors.on_surface_variant)),
+  }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
 View SettingsSectionBody(int section) {
   switch (section) {
     case kModels: return View{};
     case kUsage: return UsageSettings();
     case kCloud: return CloudSettings();
+    case kConnections: return ConnectionSettings();
+    case kBrowser: return BrowserSettings();
+#if ARIAMIST_DESKTOP
+    case kComputer: return ComputerSettings();
+#endif
     case kSchedules: return ScheduleSettings();
     case kShortcuts: return ShortcutSettings();
     case kInstructions: return InstructionsSection(false);
+#if ARIAMIST_DESKTOP
+    case kSkills: return SkillSettings();
+#endif
     case kMcp: return McpSection(false);
 #if ARIAMIST_DESKTOP
     case kTerminal: return TerminalSection(false);
@@ -1225,10 +1261,18 @@ View SettingsNav() {
       item(kGeneral, app::images::ic_settings, app::strings::settings_general, "settings-nav-general"),
       item(kShortcuts, app::images::ic_keyboard, app::strings::settings_shortcuts, "settings-nav-shortcuts"),
       item(kCloud, app::images::ic_agents, app::strings::cloud_agent, "settings-nav-ami"),
+      item(kConnections, app::images::ic_exchange, app::strings::connections, "settings-nav-connections"),
+      item(kBrowser, app::images::ic_globe, app::strings::browser_control, "settings-nav-browser"),
+#if ARIAMIST_DESKTOP
+      item(kComputer, app::images::ic_computer, app::strings::computer_control, "settings-nav-computer"),
+#endif
       item(kSchedules, app::images::ic_clock, app::strings::settings_schedules, "settings-nav-schedules"),
       item(kModels, app::images::ic_agents, app::strings::settings_models, "settings-nav-models"),
       item(kUsage, app::images::ic_usage, app::strings::usage_title, "settings-nav-usage"),
       item(kInstructions, app::images::ic_file_text, app::strings::settings_instructions, "settings-nav-instructions"),
+#if ARIAMIST_DESKTOP
+      item(kSkills, app::images::ic_skill, app::strings::settings_skills, "settings-nav-skills"),
+#endif
       item(kMcp, app::images::ic_plug, app::strings::mcp_servers, "settings-nav-mcp"),
 #if ARIAMIST_DESKTOP
       item(kTerminal, app::images::ic_terminal, app::strings::settings_terminal, "settings-nav-terminal"),
@@ -1366,10 +1410,18 @@ View SettingsPage() {
       tab(kGeneral, "settings-nav-general"),
       tab(kShortcuts, "settings-nav-shortcuts"),
       tab(kCloud, "settings-nav-ami"),
+      tab(kConnections, "settings-nav-connections"),
+      tab(kBrowser, "settings-nav-browser"),
+#if ARIAMIST_DESKTOP
+      tab(kComputer, "settings-nav-computer"),
+#endif
       tab(kSchedules, "settings-nav-schedules"),
       tab(kModels, "settings-nav-models"),
       tab(kUsage, "settings-nav-usage"),
       tab(kInstructions, "settings-nav-instructions"),
+#if ARIAMIST_DESKTOP
+      tab(kSkills, "settings-nav-skills"),
+#endif
       tab(kMcp, "settings-nav-mcp"),
 #if ARIAMIST_DESKTOP
       tab(kTerminal, "settings-nav-terminal"),
@@ -1438,20 +1490,6 @@ View SettingsPage() {
 
 namespace {
 
-[[huxerui::composable]]
-View ComposerPicker(StringVariant label, std::function<void()> on_click, ViewHandle anchor, bool enabled,
-                    const char* key, std::optional<float> width = {}) {
-  const auto& theme = UseTheme();
-  return Row {
-    Text(std::move(label), TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-        .With(Foreground(theme.colors.on_surface)),
-    Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
-  }.With(anchor, Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
-         Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.width = width, .height = kComposerActionSize},
-         CornerRadius(kComposerActionRadius), SurfaceHover(theme, kComposerActionRadius), Enabled{enabled})
-      .OnClick(std::move(on_click)).Key(key);
-}
-
 std::vector<std::string> ChatEfforts(const AgentAppState& state, const ModelVersion& model) {
   const auto info = ProviderInfo::Decode(state.Preference("provider/" + model.credential_ref));
   const auto& id = model.endpoint.model;
@@ -1486,7 +1524,6 @@ View EffortBar(ModelVersion initial) {
 
   const float last = static_cast<float>(levels.size() - 1);
   const auto title = EffortText(current, initial.endpoint.protocol);
-  const float width = std::clamp(UseWindow().ClientSize().width - 24.0F, 120.0F, 432.0F);
   const auto shortcut = EffortShortcut(state->Preference("shortcuts"));
   auto style = UseEnvironment<SliderStyle>();
   style.height = 48.0F;
@@ -1523,78 +1560,160 @@ View EffortBar(ModelVersion initial) {
     Column {
       ProvideEnvironment(std::move(style), std::move(slider)),
     }.With(rail, CrossAlign(CrossAxisAlignment::Stretch)),
-  }.With(Frame{.width = width}, Padding(EdgeInsets::Symmetric(18.0F, 14.0F)), Spacing(10.0F),
-         CrossAlign(CrossAxisAlignment::Stretch), Background(colors.surface_container),
-         Border{colors.outline, 1.0F}, CornerRadius(theme.shapes.extra_large)).Key("effort-popup");
+  }.With(Padding(EdgeInsets::Symmetric(12.0F, 8.0F)), Spacing(6.0F),
+         CrossAlign(CrossAxisAlignment::Stretch)).Key("effort-popup");
+}
+
+struct ModelOption {
+  std::string id;
+  std::string label;
+  ImageResource icon;
+  bool provider = false;
+};
+
+[[huxerui::composable]]
+View ModelOptionRow(ModelOption option, State<std::set<std::string>> collapsed) {
+  auto state = UseService<AgentAppState>();
+  const auto& theme = UseTheme();
+  const auto& colors = theme.colors;
+  const auto& id = option.id;
+  const bool current = !option.provider && state->next->model && state->next->model->id.value == id;
+  const bool folded = option.provider && collapsed->contains(id);
+  return Row {
+    Icon(option.icon, 15.0F, current ? colors.primary : colors.on_surface_variant),
+    Text(option.label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+        .With(Grow(), Foreground(option.provider ? colors.on_surface_variant : colors.on_surface), Tooltip(option.label)),
+    option.provider ? Icon(folded ? app::images::ic_chevron_right : app::images::ic_chevron_down,
+                           12.0F, colors.on_surface_variant)
+                    : current ? Icon(app::images::ic_check, 14.0F, colors.primary) : View{},
+  }.With(
+      Padding(EdgeInsets::Symmetric(10.0F, 6.0F)),
+      Spacing(9.0F),
+      CrossAlign(CrossAxisAlignment::Center),
+      Background(current ? WithAlpha(colors.primary, 0.10F) : Color::Transparent()),
+      CornerRadius(theme.shapes.small),
+      SurfaceHover(theme, theme.shapes.small), Enabled{option.provider || !state->busy}
+  ).OnClick([state, collapsed, id, provider = option.provider] {
+    if (provider) {
+      collapsed.Update([&](auto& ids) {
+        if (!ids.erase(id)) ids.insert(id);
+      });
+    } else if (!state->next->model || state->next->model->id.value != id) {
+      state->SelectModel({id});
+    }
+  }).Key((option.provider ? "picker-provider/" : "picker-model/") + id);
 }
 
 [[huxerui::composable]]
-View EffortPicker(ModelVersion model) {
+View ModelPanel(PopupContext popup) {
   auto state = UseService<AgentAppState>();
-  auto anchor = UseViewHandle();
-  auto popup = UsePopup();
-  auto label = model.reasoning_effort.empty() ? StringVariant(app::strings::effort_title)
-                                              : EffortText(model.reasoning_effort, model.endpoint.protocol);
-  // Reserve the localized title width. Changing the level must not wrap the toolbar
-  // onto a different line or move the editor while the popup is still open.
-  const auto& type = UseTheme().typography;
-  const TextStyle style{Font::System(type.label_large).WithWeight(type.label_weight)};
-  const float width = UseTextMeasurer().MeasureText(UseString(app::strings::effort_title), style).size.width + 32.0F;
-  return ComposerPicker(std::move(label), [popup, anchor, model] {
-    popup.ShowAtAnchor(anchor, {0, 0, kComposerActionSize, kComposerActionSize}, [model] { return EffortBar(model); },
-                       {.placement = {AnchorSide::Above, AnchorAlignment::Center}, .gap = 6.0F, .trap_focus = true});
-  }, anchor, !state->ComposerBusy(), "effort-picker", width);
-}
-
-std::vector<MenuEntry> ModelMenu(const std::shared_ptr<AgentAppState>& state, const std::string& echo,
-                                 const std::shared_ptr<Workspace>& workspace) {
+  auto workspace = UseService<Workspace>();
+  auto collapsed = UseState(std::set<std::string>{});
+  const auto& theme = UseTheme();
+  const auto size = UseWindow().ClientSize();
   const bool grouped = state->Preference("model_layout") != "flat";
-  std::vector<MenuEntry> entries;
-  entries.emplace_back(MenuItem(grouped ? app::images::ic_list : app::images::ic_group,
-                                grouped ? app::strings::models_flat : app::strings::models_group, [state, grouped] {
-    state->SetPreference("model_layout", grouped ? "flat" : "grouped");
-  }));
-  entries.emplace_back(MenuSection{});
-  auto item = [state](const ModelVersion& model, const std::string& label) {
-    return MenuItem(app::images::ic_model, label, [state, id = model.ref.id] { state->SelectModel(id); })
-        .Checked(state->next->model && state->next->model->id == model.ref.id);
-  };
   auto providers = state->Providers();
   const auto labels = ProviderLabels(providers);
-  std::map<std::string, int> model_counts;
-  for (const auto& provider : providers) {
-    for (const auto& model : provider.models) ++model_counts[model.endpoint.model];
-  }
-  std::vector<std::pair<std::string, MenuEntry>> flat;
+  std::map<std::string, int> counts;
   for (auto& provider : providers) {
-    const auto& label = labels.at(provider.info.id);
-    std::vector<MenuEntry> children;
-    std::ranges::sort(provider.models, {}, [](const auto& m) { return m.endpoint.model; });
-    for (const auto& model : provider.models) {
-      if (state->Disabled(model.ref.id)) continue;
-      const auto& name = model.endpoint.model;
-      if (grouped) children.emplace_back(item(model, name));
-      else flat.emplace_back(name, item(model, model_counts[name] > 1 ? name + " · " + label : name));
-    }
-    if (!children.empty()) {
+    std::erase_if(provider.models, [&](const auto& model) { return state->Disabled(model.ref.id); });
+    for (const auto& model : provider.models) ++counts[model.endpoint.model];
+  }
+  std::vector<ModelOption> rows;
+  for (auto& provider : providers) {
+    if (provider.models.empty()) continue;
+    const auto& id = provider.info.id;
+    const auto& label = labels.at(id);
+    if (grouped) {
       const auto& preset = PresetFor(provider.models.front().endpoint.base_url.value_or(""));
-      entries.emplace_back(MenuItem(preset.logo, label, std::move(children)));
+      rows.push_back({id, label, preset.logo, true});
+      if (collapsed->contains(id)) continue;
+      std::ranges::sort(provider.models, {}, [](const auto& model) { return model.endpoint.model; });
+    }
+    for (const auto& model : provider.models) {
+      const auto& name = model.endpoint.model;
+      rows.push_back({model.ref.id.value, !grouped && counts[name] > 1 ? name + " · " + label : name,
+                      app::images::ic_model});
     }
   }
-  std::ranges::stable_sort(flat, {}, &std::pair<std::string, MenuEntry>::first);
-  for (auto& row : flat) entries.push_back(std::move(row.second));
+  if (!grouped) std::ranges::stable_sort(rows, {}, &ModelOption::label);
   for (const auto& model : state->Models()) {
-    if (!model.ref.id.value.starts_with("user-") || model.credential_ref.empty())
-      entries.emplace_back(item(model, model.ref.id.value == "ariamist.echo" ? echo : state->Describe(model.ref, false)));
+    const auto& id = model.ref.id.value;
+    if (!id.starts_with("user-") || model.credential_ref.empty())
+      rows.push_back({id, id == "ariamist.echo" ? UseString(app::strings::local_echo) : state->Describe(model.ref, false),
+                      app::images::ic_model});
   }
-  if (providers.empty()) {
-    entries.emplace_back(MenuSection{});
-    entries.emplace_back(MenuItem(app::images::ic_plus, app::strings::provider_new, [workspace] {
+
+  const auto model = state->MissingSelection() ? std::nullopt : state->SelectedModel();
+  const bool effort = model && model->ref.id.value.starts_with("user-");
+  constexpr float row_height = 34.0F;
+  const float width = std::clamp(size.width - 24.0F, 120.0F, 376.0F);
+  const float height = std::min(row_height * rows.size(), std::clamp(size.height * 0.36F, row_height, 272.0F));
+  return Column {
+    Row {
+      Text(app::strings::model, TextRole::Body).With(Grow()),
+      !providers.empty() ? CompactPillButton(grouped ? app::strings::models_flat : app::strings::models_group,
+          [state, grouped] { state->SetPreference("model_layout", grouped ? "flat" : "grouped"); },
+          grouped ? app::images::ic_list : app::images::ic_group, false, !state->busy, "picker-layout") : View{},
+    }.With(Padding(EdgeInsets::Symmetric(10.0F, 4.0F)), CrossAlign(CrossAxisAlignment::Center)),
+    rows.empty() ? View{} : View(VirtualList(std::move(rows), [collapsed](const ModelOption& row) {
+      return ModelOptionRow(row, collapsed);
+    }).ItemExtent(row_height).With(Frame{.height = height}, ScrollBar()).Key("picker-models")),
+    providers.empty() ? NavRow(app::images::ic_plus, app::strings::provider_new, [workspace, popup] {
+      popup.Dismiss();
       workspace->settings_section = kModels;
       workspace->show_settings = true;
-    }));
+    }, true, "picker-add-provider") : View{},
+    effort ? Divider() : View{},
+    effort ? EffortBar(*model).Key("effort/" + model->ref.id.value) : View{},
+  }.With(
+      Frame{.width = width},
+      Padding(6.0F),
+      Spacing(5.0F),
+      CrossAlign(CrossAxisAlignment::Stretch),
+      Background(theme.colors.surface_container),
+      Border{theme.colors.outline, 1.0F},
+      CornerRadius(theme.shapes.large),
+      Shadow{WithAlpha(Color::Black(), 0.14F), {0.0F, 5.0F}, 16.0F}
+  ).Key("model-popup");
+}
+
+[[huxerui::composable]]
+View ComposerPicker(ViewHandle anchor) {
+  auto state = UseService<AgentAppState>();
+  auto popup = UsePopup();
+  const auto& theme = UseTheme();
+  const auto model = state->MissingSelection() ? std::nullopt : state->SelectedModel();
+  const auto label = state->MissingSelection() ? UseString(app::strings::choose_model)
+      : state->next->model && state->next->model->id.value == "ariamist.echo" ? UseString(app::strings::local_echo)
+      : state->model_label.Get();
+  const float max_label = std::clamp(UseWindow().ClientSize().width * 0.32F, 96.0F, 300.0F);
+  View effort;
+  if (model && model->ref.id.value.starts_with("user-")) {
+    const auto value = EffortText(state->pending_effort->value_or(model->reasoning_effort), model->endpoint.protocol);
+    // Reserve one slot for all levels so dragging the slider never reflows the editor.
+    const auto& type = theme.typography;
+    const TextStyle style{Font::System(type.label_large).WithWeight(type.label_weight)};
+    const auto width = UseTextMeasurer().MeasureText(UseString(app::strings::effort_medium), style).size.width;
+    effort = Row {
+      Text("·", TextRole::Label),
+      Text(value, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+          .With(Frame{.width = std::max(44.0F, width + 4.0F)}, Tooltip(value)).Key("picker-effort"),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center), Foreground(theme.colors.on_surface_variant));
   }
-  return entries;
+  return Row {
+    Text(label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+        .With(Frame{.max_width = max_label}, Foreground(theme.colors.on_surface), Tooltip(label)),
+    std::move(effort),
+    Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
+  }.With(
+      anchor, Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
+      Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.height = kComposerActionSize},
+      CornerRadius(kComposerActionRadius), SurfaceHover(theme, kComposerActionRadius), Enabled{!state->ComposerBusy()}
+  ).OnClick([popup, anchor] {
+    popup.Show(anchor, [](PopupContext context) { return ModelPanel(context); },
+               {.placement = {AnchorSide::Above, AnchorAlignment::Start}, .gap = 6.0F, .trap_focus = true});
+  }).Key("model-picker");
 }
 
 } // namespace
@@ -1610,23 +1729,13 @@ bool CycleEffort(AgentAppState& state) {
 }
 
 [[huxerui::composable]]
-View ModelPicker(std::optional<kit::RunStartBinding>) {
+View ModelPicker(ViewHandle anchor) {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
-  auto anchor = UseViewHandle();
-  auto menu = UseMenu();
-  const auto echo = UseString(app::strings::local_echo);
-  const auto next = state->MissingSelection() ? UseString(app::strings::choose_model)
-                    : state->next->model && state->next->model->id.value == "ariamist.echo" ? echo : state->model_label.Get();
   const auto& draft = workspace->drafts[state->active->value];
-  auto selected_model = state->MissingSelection() ? std::nullopt : state->SelectedModel();
-  if (selected_model && !selected_model->ref.id.value.starts_with("user-")) selected_model.reset();
   return Flow {
     ComposerAddMenu(),
-    ComposerPicker(next, [state, anchor, menu, echo, workspace] {
-      menu.Show(anchor, ModelMenu(state, echo, workspace), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
-    }, anchor, !state->ComposerBusy(), "model-picker"),
-    selected_model ? EffortPicker(*selected_model) : View{},
+    ComposerPicker(anchor),
     !draft.skills->empty() ? Badge("skills/" + draft.skills->front().id.value, BadgeTone::Accent) : View{},
   }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center));
 }

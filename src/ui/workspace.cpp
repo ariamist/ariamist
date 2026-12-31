@@ -234,6 +234,31 @@ std::optional<View> ToolFeedback() {
 }
 
 [[huxerui::composable]]
+View FolderReadButton() {
+  auto state = UseService<AgentAppState>();
+  auto dialog = UseDialog();
+  auto folder = state->Folder();
+  if (!folder) return View{};
+  auto label = state->Describe(folder->model) + " (" + folder->endpoint + ")";
+  const bool can_revoke = folder->granted || folder->other_grant;
+  return CompactPillButton(
+      folder->other_grant ? app::strings::revoke_other_folder
+                          : folder->granted ? app::strings::revoke_folder : app::strings::allow_folder,
+      [=] {
+        if (can_revoke) state->SetFolderRead(*folder, false);
+        else dialog.Show(app::strings::allow_folder_title,
+            StringVariant::Format(app::strings::allow_folder_message, label, folder->path),
+            app::strings::allow_folder, app::strings::cancel,
+            [state, folder] { state->SetFolderRead(*folder, true); });
+      },
+      folder->granted ? app::images::ic_unlock : app::images::ic_lock,
+      can_revoke,
+      !state->busy && (can_revoke || folder->supported),
+      "folder-read")
+      .With(Tooltip(folder->supported ? app::strings::allow_folder_title : app::strings::select_tool_model));
+}
+
+[[huxerui::composable]]
 View FolderBar() {
   auto state = UseService<AgentAppState>();
   auto dialog = UseDialog();
@@ -267,8 +292,6 @@ View FolderBar() {
   auto affected = folder->path + "\n" + UseString(app::strings::project_affected);
   for (const auto& node : state->Projects().nodes)
     for (const auto& root : node.roots) if (root.folder == folder->id.value) affected += "\n" + state->Projects().Path(node.id);
-  auto label = state->Describe(folder->model) + " (" + folder->endpoint + ")";
-  const bool can_revoke = folder->granted || folder->other_grant;
   return Column {
     Row {
       ProjectFolders(),
@@ -276,21 +299,7 @@ View FolderBar() {
       Text(folder->path, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
           .With(Grow(), Foreground(theme.colors.on_surface_variant), Tooltip(folder->path)).Key("folder-path"),
       folder->granted ? EditHistory() : View{},
-      CompactPillButton(
-          folder->other_grant ? app::strings::revoke_other_folder
-                              : folder->granted ? app::strings::revoke_folder : app::strings::allow_folder,
-          [=] {
-            if (can_revoke) state->SetFolderRead(*folder, false);
-            else dialog.Show(app::strings::allow_folder_title,
-                StringVariant::Format(app::strings::allow_folder_message, label, folder->path),
-                app::strings::allow_folder, app::strings::cancel,
-                [state, folder] { state->SetFolderRead(*folder, true); });
-          },
-          folder->granted ? app::images::ic_unlock : app::images::ic_lock,
-          can_revoke,
-          !state->busy && (can_revoke || folder->supported),
-          "folder-read")
-          .With(Tooltip(folder->supported ? app::strings::allow_folder_title : app::strings::select_tool_model)),
+      FolderReadButton(),
       ActionIcon(app::images::ic_trash, app::strings::forget_folder, [=] {
         dialog.Show(app::strings::forget_folder_title, StringVariant::Format(app::strings::forget_folder_message, affected),
                     app::strings::forget_folder, app::strings::cancel, [state, folder] { state->ForgetFolder(*folder); });
@@ -1163,7 +1172,7 @@ View ComposerAddMenu() {
         CircleHover(theme),
         Enabled{!state->ComposerBusy()},
         Tooltip(app::strings::composer_add)
-    ).OnClick([=, selected_skills = draft.skills, route = draft.review] {
+    ).OnClick([=, route = draft.review] {
       std::vector<MenuEntry> items;
       if (can_image) {
         items.emplace_back(MenuItem(app::images::ic_image, app::strings::add_image, [=] {
@@ -1172,7 +1181,7 @@ View ComposerAddMenu() {
       }
       if (can_skill) {
         items.emplace_back(MenuItem(app::images::ic_skill, skill_label, [=] {
-          LaunchSkillsMenu(state, selected_skills, tasks, popup, anchor);
+          LaunchSkillsMenu(state, workspace, tasks, popup, anchor);
         }));
       }
 #if ARIAMIST_HAS_PLUGINS
@@ -1285,6 +1294,7 @@ View SideChatPanel(std::uint64_t id) {
               .chat_bubbles = false,
               .show_run_activity = false,
               .default_queue = state->Preference("send_mode") == "queue",
+              .show_context_usage = state->Preference("show_context_usage") != "off",
           },
           kit::AgentChat(std::move(current), std::move(options))
               .With(Grow(1.0F))
@@ -1540,8 +1550,8 @@ View RightSidebarBody() {
     switch (tab.kind) {
       case RightTabKind::SideChat: page = SideChatPanel(tab.id); break;
       case RightTabKind::Context: page = ContextPanel(); break;
-      case RightTabKind::Terminal: page = TerminalPanel(); break;
-      case RightTabKind::Browser: page = BrowserPanel(tab.target.empty() ? "about:blank" : tab.target); break;
+      case RightTabKind::Terminal: page = TerminalPanel(tab.target); break;
+      case RightTabKind::Browser: page = BrowserPanel(tab.id, tab.target.empty() ? "about:blank" : tab.target); break;
       case RightTabKind::Files: {
         if (!tab.target.empty()) {
           const auto folder = UseService<AgentAppState>()->Folder();

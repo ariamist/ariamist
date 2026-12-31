@@ -16,7 +16,7 @@ executable, scenario = sys.argv[1:]
 
 def run(mode, path):
     # These flows exercise several settings pages and animated menus in a single process.
-    timeout = 20 if mode in ("configure", "configured", "schedules", "after-side-chat") else 10
+    timeout = 20 if mode in ("computer-control", "computer-screen", "browser-control", "configure", "configured", "schedules", "after-side-chat") else 10
     if mode == "rewind":
         timeout = 90
     return subprocess.check_output([executable, mode, str(path)], text=True, timeout=timeout).strip()
@@ -25,7 +25,17 @@ def run(mode, path):
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     db = root / "profile.sqlite3"
-    if scenario == "restart":
+    if scenario == "computer-control":
+        run("computer-control", db)
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("INSERT INTO ariamist_image_models SELECT model_id,version FROM ariamist_models WHERE model_id='test'")
+        run("computer-screen", db)
+    elif scenario == "browser-control":
+        run("browser-control", db)
+        with closing(sqlite3.connect(db)) as conn:
+            settings = dict(conn.execute("SELECT key, value FROM ariamist_settings"))
+            assert settings["show_context_usage"] == "off" and settings["browser_control"] == "on"
+    elif scenario == "restart":
         first = run("write", db)
         assert first and first == run("read", db) == run("read", db)
         with closing(sqlite3.connect(db)) as conn:

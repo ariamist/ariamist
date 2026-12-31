@@ -246,7 +246,7 @@ std::optional<FileSnapshot> Snapshot(const std::wstring& path, std::stop_token s
       stop.stop_requested() || ((!preview || preview->IsText()) && !workspace::ValidText(text)) ||
       !Inspect(file.get(), path, end, false, false, maximum) ||
       Version(info) != Version(end)) return {};
-  if (preview) return FileSnapshot{std::move(text), {}};
+  if (preview && preview->kind != PreviewKind::Office) return FileSnapshot{std::move(text), {}};
   auto version = Version(info) + ":" + Digest(text);
   return FileSnapshot{std::move(text), std::move(version)};
 }
@@ -454,6 +454,14 @@ std::optional<FileSnapshot> InspectFile(Directory directory, std::string path, s
   return Snapshot(file.full, stop);
 }
 
+std::optional<FileSnapshot> OfficeSnapshot(Directory directory, std::string path, std::stop_token stop) {
+  const auto format = FileFormat(path);
+  if (format.kind != PreviewKind::Office || !WorkspaceAccess::ValidPath(path)) return {};
+  Path file;
+  if (!file.Target(directory, path)) return {};
+  return Snapshot(file.full, stop, false, &format);
+}
+
 std::optional<std::string> Preview(Directory directory, std::string path, std::stop_token stop) {
   Path file;
   if (!file.Target(directory, path)) return {};
@@ -509,9 +517,11 @@ bool Absent(Directory directory, std::string name) {
   return target.Target(directory, name) && Missing(target);
 }
 
-Result Create(Directory directory, std::string path, std::string text, std::stop_token stop) {
+Result CreateData(Directory directory, std::string path, std::string text, std::stop_token stop,
+                       const PreviewFormat* format) {
   Path target;
-  if (stop.stop_requested() || text.size() > limit || !workspace::ValidText(text) || !target.Target(directory, path))
+  if (stop.stop_requested() || (!format && (text.size() > limit || !workspace::ValidText(text))) ||
+      !target.Target(directory, path))
     return Result::Failure(denied);
   if (!Missing(target)) return Result::Failure(conflict);
   PrivateAccess access;
@@ -520,19 +530,24 @@ Result Create(Directory directory, std::string path, std::string text, std::stop
   if (file.get() == INVALID_HANDLE_VALUE) return Result::Failure(denied);
   DWORD written = 0;
   if (!WriteFile(file.get(), text.data(), static_cast<DWORD>(text.size()), &written, nullptr) ||
-      written != text.size() || !FlushFileBuffers(file.get())) return Result::Failure(denied);
+      written != text.size() || !FlushFileBuffers(file.get()) || stop.stop_requested()) {
+    file.reset();
+    DeleteFileW(target.full.c_str());
+    return Result::Failure(denied);
+  }
   file.reset();
-  auto after = Snapshot(target.full, {}, false);
+  auto after = Snapshot(target.full, {}, false, format);
   if (!after) return Result::Failure(unknown);
   return Result::Success(std::move(after->version));
 }
 
-Result Replace(Directory directory, Replacement patch, std::stop_token stop) {
+Result ReplaceData(Directory directory, Replacement patch, std::stop_token stop,
+                        const PreviewFormat* format) {
   const auto cancelled = [&] { return stop.stop_requested() || patch.revoked.stop_requested(); };
   Path file;
-  if (cancelled() || patch.text.size() > limit || !workspace::ValidText(patch.text) ||
+  if (cancelled() || (!format && (patch.text.size() > limit || !workspace::ValidText(patch.text))) ||
       !file.Target(directory, patch.path)) return Result::Failure(denied);
-  auto current = Snapshot(file.full, stop, true);
+  auto current = Snapshot(file.full, stop, true, format);
   if (!current || current->version != patch.expected_version) return Result::Failure(conflict);
   auto temp = file.full.substr(0, file.full.rfind(L'\\') + 1) + L".ariamist-" + Wide(kit::NewCommandId().value);
   PrivateAccess access;
@@ -548,15 +563,15 @@ Result Replace(Directory directory, Replacement patch, std::stop_token stop) {
   if (!WriteFile(output.get(), patch.text.data(), static_cast<DWORD>(patch.text.size()), &written, nullptr) ||
       written != patch.text.size() || !FlushFileBuffers(output.get())) return Result::Failure(denied);
   output.reset();
-  auto staged = Snapshot(temp, stop);
-  auto checked = Snapshot(file.full, stop, true);
+  auto staged = Snapshot(temp, stop, false, format);
+  auto checked = Snapshot(file.full, stop, true, format);
   if (!staged || staged->text != patch.text || !checked || checked->version != patch.expected_version)
     return Result::Failure(conflict);
   if (cancelled()) return Result::Failure(denied);
   // Require successful ACL and metadata merge. Do not fall back to remove-then-move.
   if (!ReplaceFileW(file.full.c_str(), temp.c_str(), nullptr, 0, nullptr, nullptr)) return Result::Failure(unknown);
   cleanup.path.clear();
-  auto after = Snapshot(file.full, {});
+  auto after = Snapshot(file.full, {}, false, format);
   if (!after || after->text != patch.text) return Result::Failure(unknown);
   return Result::Success(std::move(after->version));
 }

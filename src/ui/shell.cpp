@@ -105,6 +105,9 @@ View WorkspaceTitleBar() {
   const auto& theme = UseTheme();
   Lifecycle([shell, window] {
     shell->window = window;
+#if defined(_WIN32)
+    ConfigureWindowFrame(window);
+#endif
     return [shell] { shell->window.reset(); };
   });
 #if ARIAMIST_DESKTOP || defined(__APPLE__)
@@ -142,14 +145,16 @@ View WorkspaceTitleBar() {
   const auto show_label = UseString(app::strings::show_app);
   const auto new_label = UseString(app::strings::new_chat);
   const auto quit_label = UseString(app::strings::quit_app);
-  Lifecycle([tray, shell, state, workspace, tray_pref, show_label, new_label, quit_label, theme] {
+  const auto stop_label = UseString(app::strings::computer_stop);
+  const bool controlling = bool(state->computer.Get());
+  Lifecycle([tray, shell, state, workspace, tray_pref, show_label, new_label, quit_label, stop_label, controlling, theme] {
     if (!tray_pref) {
       tray.Hide();
       if (shell->hidden) shell->Show();
       return;
     }
     // Native tray menus require raster ImageAsset resources, even for monochrome icons.
-    ShowTray(tray, {
+    SystemTrayOptions options{
         .tooltip = "Ariamist",
         .menu = {
             MenuItem(app::images::ariamist, show_label, [shell] { shell->Show(); }),
@@ -166,8 +171,13 @@ View WorkspaceTitleBar() {
               if (shell->window) shell->window->Close();
             }),
         },
-    }, theme);
-  }, tray_pref, show_label, new_label, quit_label, theme.brightness, theme.colors);
+    };
+    if (controlling) {
+      options.menu.insert(options.menu.begin(), MenuItem(app::images::tray_window_close, stop_label,
+                                                         [state] { state->StopComputer(); }));
+    }
+    ShowTray(tray, std::move(options), theme);
+  }, tray_pref, show_label, new_label, quit_label, stop_label, controlling, theme.brightness, theme.colors);
   Lifecycle([shell, tray_active] {
     if (!tray_active && shell->hidden) shell->Show();
   }, tray_active);

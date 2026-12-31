@@ -1,5 +1,6 @@
 #include "workspace/access.h"
 #include "workspace/arguments.h"
+#include "workspace/office.h"
 
 #include <algorithm>
 
@@ -110,10 +111,19 @@ kit::JsonSchema EditSchema() {
 kit::ToolResourceResolver WorkspaceAccess::Resources() {
   return [self = shared_from_this()](kit::ToolInvocation invocation) -> kit::Async<std::vector<kit::ResourceAccess>> {
     using Result = kit::AgentResult<std::vector<kit::ResourceAccess>>;
-    if (invocation.effect == kit::ToolEffect::Read) co_return Result::Success({});
+    if (invocation.effect == kit::ToolEffect::Read ||
+        (!invocation.tool.catalog && (invocation.tool.id.value == "browser_control" || invocation.tool.id.value == "computer_use"))) co_return Result::Success({});
     auto path = Field(invocation.arguments, "path");
     const bool shell = invocation.tool.id.value == "shell";
-    const bool create = invocation.tool.id.value == "create_file";
+    const bool office = invocation.tool.id.value == "write_office";
+    const bool create = invocation.tool.id.value == "create_file" ||
+                        (office && Field(invocation.arguments, "mode") == "create");
+#if ARIAMIST_DESKTOP
+    if (office && (!self->backend_.office_snapshot || !self->backend_.office_write ||
+                   FileFormat(path).kind != PreviewKind::Office || !ValidPath(path))) co_return Result::Failure(denied);
+    if (!office && create && FileFormat(path).kind == PreviewKind::Office)
+      co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Use write_office for DOCX, XLSX and PPTX."});
+#endif
     auto root = self->Resolve(invocation.session, Field(invocation.arguments, "folder"));
     const bool review = invocation.tool.id.value == "agentkit/revert" || invocation.tool.id.value == "agentkit/rework-write";
     if (review) {
@@ -170,7 +180,11 @@ kit::ToolResourceResolver WorkspaceAccess::Resources() {
       if (command != "wc_lines") co_return Result::Failure(denied);
       if (invocation.phase == kit::ToolAccessPhase::Execute) co_return Result::Success({});
     }
-    auto file = co_await huxerui::RunWorker(self->backend_.snapshot, directory, path, stop);
+    auto snapshot = self->backend_.snapshot;
+#if ARIAMIST_DESKTOP
+    if (office) snapshot = self->backend_.office_snapshot;
+#endif
+    auto file = co_await huxerui::RunWorker(snapshot, directory, path, stop);
     if (!file || !self->Permitted(invocation.session, invocation.run, nonce)) co_return Result::Failure(denied);
     const auto id = Target(root->workspace.value, path);
     const auto mode = invocation.phase == kit::ToolAccessPhase::Prepare ? kit::ResourceAccessMode::Read :
@@ -444,5 +458,102 @@ kit::ToolDefinition WorkspaceAccess::CreateFile() {
       },
   };
 }
+
+#if ARIAMIST_DESKTOP
+kit::ToolDefinition WorkspaceAccess::WriteOffice() {
+  return {
+      .id = {"write_office"}, .version = 1,
+      .description = "Create or edit a DOCX, XLSX or PPTX file in an authorized folder. Use a relative path. "
+          "mode=create never overwrites. mode=edit requires version from read. Supply changes in order, up to 1024, "
+          "all indices 1-based. DOCX: {text,heading?:1..6} appends, {block,text} replaces a paragraph. "
+          "XLSX: {sheet?:1,row,column,input} sets a string, number or =formula. {add_sheet:name} adds a sheet. "
+          "PPTX: {title,body,notes} appends a slide, or include slide to edit selected fields. "
+          "Formatting and unsupported features may change when resaving. Do not use shell for Office files.",
+      .input_schema = OfficeSchema(), .effect = kit::ToolEffect::WriteResource,
+      .concurrency = kit::ToolConcurrency::Serial,
+      .prepare = [self = shared_from_this()](kit::ToolPrepareContext context, kit::ToolRequest request)
+          -> kit::Async<kit::PreparedChange> {
+        using Result = kit::AgentResult<kit::PreparedChange>;
+        if (!context.actor.session || !context.actor.run || context.readable.size() != 1)
+          co_return Result::Failure(denied);
+        const auto session = *context.actor.session;
+        const auto run = *context.actor.run;
+        auto grant = self->Resolve(session, Field(request.arguments, "folder"));
+        const auto path = Field(request.arguments, "path");
+        if (!grant || !ValidPath(path) || !self->Permitted(session, run, grant->nonce)) co_return Result::Failure(denied);
+        auto resource = Target(grant->workspace.value, path);
+        const auto& current = context.readable.front().current;
+        if (context.readable.front().resource != resource ||
+            (current ? current->version : "") != Field(request.arguments, "version")) co_return Result::Failure(changed);
+        if (!(co_await self->CheckRules(session, run, *grant, context.call.value, path, false, self->pending_.contains(session))))
+          co_return Result::Failure(changed);
+        auto directory = self->directories_.at(grant->workspace);
+        auto update = co_await huxerui::RunWorker(BuildOffice, self->backend_, directory,
+            Field(request.arguments, "version"), request.arguments, grant->revocation.get_token());
+        if (!self->Permitted(session, run, grant->nonce)) co_return Result::Failure(denied);
+        if (!update) co_return Result::Failure({kit::ErrorCode::InvalidArgument,
+            "Invalid Office changes, unsupported document or stale version. Read the file before editing."});
+        auto summary = grant->Alias() + " · " + directory.path + "/" + path + "\n" + update->summary;
+        if (summary.size() > 4096) {
+          auto end = std::size_t{4096};
+          while ((summary[end] & 0xc0) == 0x80) --end;
+          summary.resize(end);
+          summary += "\n… (truncated)";
+        }
+        Json plan{Json::Object{{"session", Json{session.value}}, {"run", Json{run.value}},
+            {"grant", Json{grant->nonce}}, {"args", request.arguments}}};
+        co_return Result::Success({.preview = {.title = current ? "Office · Edit" : "Office · Create", .summary = std::move(summary)},
+            .targets = {{resource, current}}, .execution_data = std::move(plan), .undo_support = kit::UndoSupport::None});
+      },
+      .execute = [self = shared_from_this()](kit::ToolContext context, kit::PreparedToolCall call)
+          -> kit::Async<kit::ToolExecutionResult> {
+        using Result = kit::AgentResult<kit::ToolExecutionResult>;
+        const auto& plan = call.change.execution_data;
+        const auto* fields = std::get_if<Json::Object>(&plan.value);
+        const auto& args = call.request.arguments;
+        SessionId session{Field(plan, "session")};
+        kit::RunId run{Field(plan, "run")};
+        auto nonce = Field(plan, "grant");
+        auto path = Field(args, "path");
+        auto version = Field(args, "version");
+        auto grant = self->Resolve(session, Field(args, "folder"));
+        auto resources = context.Resources();
+        if (!fields || !fields->contains("args") || fields->at("args") != args || context.CallId() != call.call ||
+            !grant || !self->Permitted(session, run, nonce) || resources.size() != 1 ||
+            resources.front().mode != kit::ResourceAccessMode::Write ||
+            resources.front().resource != Target(grant->workspace.value, path)) co_return Result::Failure(denied);
+        const auto& current = resources.front().current;
+        if ((current ? current->version : "") != version) co_return Result::Failure(changed);
+        const bool rules = co_await self->CheckRules(session, run, *grant, call.call.value, path, true, false);
+        if (!rules)
+          co_return Result::Failure(changed);
+        self->plans_.erase({run, call.call.value});
+        auto prior = co_await self->journal_.find(call.call.value);
+        if (!prior.Succeeded() || prior.Value() || !self->Permitted(session, run, nonce)) co_return Result::Failure(denied);
+        auto directory = self->directories_.at(grant->workspace);
+        auto update = co_await huxerui::RunWorker(BuildOffice, self->backend_, directory, version, args, context.StopToken());
+        if (!update || !self->Permitted(session, run, nonce)) co_return Result::Failure(changed);
+        Replacement patch{path, version, std::move(update->bytes), grant->revocation.get_token()};
+        auto result = co_await huxerui::RunWorker(self->backend_.office_write, directory, std::move(patch), context.StopToken());
+        if (!result.Succeeded())
+          co_return Result::Success({.outcome = result.Error().code == kit::ErrorCode::ResultUnknown
+              ? kit::ToolOutcome::ResultUnknown : kit::ToolOutcome::Failed, .reason = result.Error()});
+        FileReceipt receipt{.call = call.call.value, .session = session.value, .workspace = grant->workspace.value,
+                            .path = path, .before = version, .after = std::move(result).Value(), .operation = "office"};
+        auto saved = co_await self->journal_.save(receipt);
+        auto observed = Confirmed(receipt, grant->Alias());
+        if (!saved.Succeeded()) observed.blocks.push_back({{}, kit::TextBlock{"Office file saved without receipt.", false}});
+        co_return Result::Success(std::move(observed));
+      },
+      .lookup_result = [self = shared_from_this()](kit::ToolCallId call) -> kit::Async<std::optional<kit::ToolExecutionResult>> {
+        using Result = kit::AgentResult<std::optional<kit::ToolExecutionResult>>;
+        auto receipt = co_await self->journal_.find(call.value);
+        if (!receipt.Succeeded()) co_return Result::Failure(receipt.Error());
+        if (!receipt.Value() || receipt.Value()->operation != "office") co_return Result::Success({});
+        co_return Result::Success(Confirmed(*receipt.Value()));
+      },
+  };
+}
+#endif
 
 } // namespace ariamist

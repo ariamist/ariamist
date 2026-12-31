@@ -191,6 +191,9 @@ void AgentAppState::RefreshSelection() {
   if (saved == profile_->preferences.end()) return;
   const auto& id = saved->second;
   const auto ref = SessionModel(active->value).value_or(kit::ModelProviderRef{{id}, 1});
+#if ARIAMIST_DESKTOP
+  if (auto grant = computer.Get(); grant && grant->model != ref) StopComputer();
+#endif
   BindSideChat(ref);
   if (folders_) folders_->ModelChanged(active.Get(), ref);
   next = kit::UserRunOptions{.model = ref};
@@ -332,6 +335,7 @@ void AgentAppState::SetPreference(std::string key, std::string value) {
   if (key == "sidebar" || key == "appearance") return SaveLayout(std::move(key), std::move(value));
   if (key != "shortcuts" && key != "language" &&
       key != "tray_enabled" && key != "send_mode" && key != "draft_prediction" && key != "context_compaction" &&
+      key != "show_context_usage" && key != "browser_control" &&
       key != "default_shell" && key != "model_layout" && key != "task_notifications" &&
       key != "minimize_to_tray" && key != "close_action" && key != "connections" && key != "cloud_agents") return;
   if (key == "default_shell" && folders_) folders_->SetShell(value);

@@ -3,12 +3,24 @@
 #include <huxerui/agentkit/runtime.h>
 
 #include "receipt.h"
+#include "computer.h"
 #include "projects/tree.h"
 #include <set>
 
 namespace ariamist {
 
 enum class SessionApproval { Ask, AllowEdits, AllowAll };
+
+/// Host bridge for the active session. The opaque target changes whenever the document is replaced.
+struct BrowserControl {
+  struct Target {
+    std::string id;
+    std::string origin;
+  };
+  std::function<std::optional<Target>(bool open)> inspect;
+  std::function<huxerui::Task<std::optional<std::string>>(
+      std::string target, std::string action, std::string url, std::stop_token)> perform;
+};
 
 struct Directory {
   std::string path;
@@ -89,8 +101,12 @@ struct DirectoryBackend {
   std::function<std::vector<SkillFiles>(Directory, std::string, std::stop_token, std::stop_token)> skills;
   std::function<std::optional<std::vector<DirectoryEntry>>(Directory, std::string, std::stop_token)> list;
   std::function<std::vector<ShellOption>()> shells;
-  // UI-only snapshots. Agent tools continue to use read and snapshot.
+  // UI previews do not expose arbitrary bytes to the model.
   std::function<std::optional<std::string>(Directory, std::string, std::stop_token)> preview;
+#if ARIAMIST_DESKTOP
+  decltype(snapshot) office_snapshot;
+  decltype(replace) office_write;
+#endif
 };
 
 #if ARIAMIST_DESKTOP
@@ -132,6 +148,10 @@ public:
       SessionId session, WorkspaceId id, Model model, std::string path) const;
   huxerui::Task<std::optional<std::string>> ReadPreview(
       SessionId session, WorkspaceId id, Model model, std::string path) const;
+#if ARIAMIST_DESKTOP
+  huxerui::Task<std::optional<FileSnapshot>> OpenOffice(SessionId, WorkspaceId, Model, std::string path) const;
+  huxerui::agentkit::Async<std::string> SaveOffice(SessionId, WorkspaceId, Model, Replacement patch) const;
+#endif
   huxerui::Task<bool> Allow(SessionId session, WorkspaceId id, Model model);
   bool HasGrant(const SessionId& session) const;
   void Revoke(const SessionId& session);
@@ -162,6 +182,14 @@ public:
   bool StopCommand(const SessionId& session, const std::string& call);
   std::vector<std::string> BackgroundCommands(const SessionId& session) const;
   huxerui::Task<void> ShutdownCommands();
+#if ARIAMIST_DESKTOP
+  using ComputerSource = std::function<std::shared_ptr<ComputerSession>()>;
+  void SetComputerSource(ComputerSource source) { computer_ = std::move(source); }
+#endif
+  void SetBrowser(BrowserControl browser, std::function<bool(std::string_view)> enabled) {
+    browser_ = std::move(browser);
+    browser_enabled_ = std::move(enabled);
+  }
   void SetProcessCapability(std::function<bool()> enabled) { process_ = std::move(enabled); }
   void SetShell(std::string shell) { shell_ = std::move(shell); }
   const std::string& ShellExecutable() const { return shell_; }
@@ -176,6 +204,10 @@ public:
   static bool ValidPath(std::string_view path, bool include_hidden = false);
 
   static huxerui::agentkit::SkillSourceId SkillSourceId();
+  void SetSkillFilter(std::function<bool(const WorkspaceId&, const std::string&)> enabled) {
+    skill_enabled_ = std::move(enabled);
+  }
+  huxerui::Task<std::vector<SkillFiles>> InspectSkills(huxerui::agentkit::SkillSourceRequest request);
   huxerui::agentkit::Async<std::vector<huxerui::agentkit::SkillSummary>> ListAsync(
       huxerui::agentkit::SkillSourceRequest request) override;
   huxerui::agentkit::Async<huxerui::agentkit::SkillPackage> LoadAsync(
@@ -184,7 +216,18 @@ public:
       huxerui::agentkit::SkillSourceRequest request, huxerui::agentkit::SkillRef skill, std::string path) override;
 
 private:
+  std::function<bool(const WorkspaceId&, const std::string&)> skill_enabled_;
   huxerui::Task<std::vector<SkillFiles>> ReadSkills(huxerui::agentkit::SkillSourceRequest request, std::string id);
+#if ARIAMIST_DESKTOP
+  huxerui::agentkit::ToolDefinition WriteOffice();
+  ComputerSource computer_;
+  huxerui::agentkit::ToolDefinition ComputerTool();
+  void AttachScreen(huxerui::agentkit::ModelTurnRequest& request);
+#endif
+  BrowserControl browser_;
+  std::function<bool(std::string_view)> browser_enabled_;
+  huxerui::agentkit::ToolDefinition BrowserTool();
+  huxerui::agentkit::AccessDecision CheckControl(const huxerui::agentkit::PolicyRequest&) const;
   huxerui::agentkit::ToolDefinition ReadFile(bool search);
   huxerui::agentkit::ToolDefinition EditFile(bool revert, std::optional<std::string> replacement = {});
   huxerui::agentkit::ToolDefinition CreateFile();
@@ -207,6 +250,12 @@ private:
     Versions delivered;
     bool started = false;
     std::optional<std::string> input;
+#if ARIAMIST_DESKTOP
+    std::string control;
+    int width = 0, height = 0;
+    bool inspected = false;
+    std::optional<huxerui::agentkit::ModelAttachment> screenshot;
+#endif
   };
   std::map<Run, Turn> turns_;
   std::map<SessionId, std::pair<Model, std::string>> previews_;

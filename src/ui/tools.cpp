@@ -6,9 +6,9 @@
 #include <huxerui/codeeditor.h>
 #include <huxerui/markdown.h>
 #include <huxerui/terminal.h>
-#include <huxerui/webview.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <exception>
@@ -65,6 +65,17 @@ bool WslAvailable() {
 #endif
 }
 
+bool ValidConnection(const Connection& item) {
+  auto valid = [](const std::string& value, std::string_view alphabet) {
+    return !value.empty() && value.size() <= 255 && value.front() != '-' &&
+           value.find_first_not_of(alphabet) == std::string::npos;
+  };
+  constexpr std::string_view names = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
+  if (item.kind == ConnectionKind::Wsl) return valid(item.distro, std::string(names) + " ");
+  return item.port > 0 && item.port <= 65535 && valid(item.host, std::string(names) + ":") &&
+         (item.user.empty() || valid(item.user, names));
+}
+
 std::string ConnectionLabel(const Connection& connection) {
   if (!connection.name.empty()) return connection.name;
   if (connection.kind == ConnectionKind::Wsl) return connection.distro.empty() ? "WSL" : connection.distro;
@@ -119,127 +130,136 @@ std::string Join(const std::string& directory, const std::string& name) {
 } // namespace
 
 [[huxerui::composable]]
-View ConnectionDialog(DialogContext dialog) {
+View ConnectionDialog(DialogContext dialog, Connection initial) {
   auto state = UseService<AgentAppState>();
-  const auto& theme = UseTheme();
-  auto connections = UseState(LoadConnections(*state));
-  auto kind = UseState(ConnectionKind::Ssh);
-  auto name = UseState(TextEditingValue{});
-  auto host = UseState(TextEditingValue{});
-  auto user = UseState(TextEditingValue{});
-  auto port = UseState(TextEditingValue::FromText("22"));
-  auto distro = UseState(TextEditingValue{});
-  auto error = UseState(std::string{});
-  const auto invalid = UseString(app::strings::connection_invalid);
-
-  auto add = [=] {
-    Connection connection;
-    connection.kind = kind.Get();
+  auto name = UseState(TextEditingValue::FromText(initial.name));
+  auto host = UseState(TextEditingValue::FromText(initial.host));
+  auto user = UseState(TextEditingValue::FromText(initial.user));
+  auto port = UseState(TextEditingValue::FromText(std::to_string(initial.port)));
+  auto distro = UseState(TextEditingValue::FromText(initial.distro));
+  auto invalid = UseState(false);
+  const bool ssh = initial.kind == ConnectionKind::Ssh;
+  auto save = [=] {
+    if (state->busy) return;
+    auto connection = initial;
     connection.name = name->text;
-    connection.user = user->text;
-    if (connection.kind == ConnectionKind::Ssh) {
-      if (host->text.empty()) {
-        error = invalid;
-        return;
-      }
+    if (ssh) {
       connection.host = host->text;
-      try {
-        auto parsed = std::stoi(port->text);
-        if (parsed > 0 && parsed <= 65535) connection.port = parsed;
-      } catch (const std::exception&) {}
+      connection.user = user->text;
+      const auto& value = port->text;
+      const auto end = value.data() + value.size();
+      auto parsed = std::from_chars(value.data(), end, connection.port);
+      if (parsed.ec != std::errc{} || parsed.ptr != end) connection.port = 0;
     } else {
       connection.distro = distro->text;
-      if (connection.distro.empty()) {
-        error = invalid;
-        return;
-      }
     }
-    auto list = connections.Get();
-    auto index = list.empty() ? 1 : list.size() + 1;
-    connection.id = "c" + std::to_string(index) + "-" + std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count() % 100000);
-    list.push_back(connection);
-    connections = list;
+    if (!ValidConnection(connection)) {
+      invalid = true;
+      return;
+    }
+    auto list = LoadConnections(*state);
+    if (initial.id.empty()) {
+      connection.id = "c" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+      list.push_back(std::move(connection));
+    } else {
+      auto found = std::ranges::find(list, initial.id, &Connection::id);
+      if (found == list.end()) return;
+      *found = std::move(connection);
+    }
     SaveConnections(*state, list);
-    name = TextEditingValue{};
-    host = TextEditingValue{};
-    user = TextEditingValue{};
-    port = TextEditingValue::FromText("22");
-    distro = TextEditingValue{};
-    error = {};
+    dialog.Dismiss();
   };
-
-  std::vector<View> rows;
-  for (const auto& connection : connections.Get()) {
-    rows.push_back(Row {
-      Column {
-        Text(ConnectionLabel(connection), TextRole::Label),
-        connection.kind == ConnectionKind::Wsl
-            ? Text(connection.distro.empty() ? "WSL" : connection.distro, TextRole::Label)
-            : Text((connection.user.empty() ? "" : connection.user + "@") + connection.host + ":" +
-                       std::to_string(connection.port), TextRole::Label),
-      }.With(Grow(), Spacing(1.0F), CrossAlign(CrossAxisAlignment::Start)),
-      SecondaryButton(app::strings::connection_remove, [connections, state, id = connection.id] {
-        auto list = connections.Get();
-        std::erase_if(list, [&](const Connection& item) { return item.id == id; });
-        connections = list;
-        SaveConnections(*state, list);
-      }, true, "connection-remove-" + connection.id),
-    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
-  }
-  if (rows.empty()) {
-    rows.push_back(Text(app::strings::connection_none, TextRole::Label)
-        .With(Foreground(theme.colors.on_surface_variant)));
-  }
-
-  std::vector<View> fields{
-    DialogHeader(app::strings::connection_manage),
-    Text(app::strings::connection_add, TextRole::Label),
-    WslAvailable()
-        ? View(SegmentBar({
-              SegmentOption{app::strings::connection_ssh, kind.Get() == ConnectionKind::Ssh,
-                            [kind] { kind = ConnectionKind::Ssh; }, "connection-kind-ssh"},
-              SegmentOption{app::strings::connection_wsl, kind.Get() == ConnectionKind::Wsl,
-                            [kind] { kind = ConnectionKind::Wsl; }, "connection-kind-wsl"},
-          }))
-        : View{},
-    TextField(name).Variant(TextFieldVariant::Outlined).Label(app::strings::connection_name)
-        .OnChanged([name](const TextEditingValue& value) { name = value; })
-        .Key("connection-name"),
+  auto field = [](State<TextEditingValue> value, StringResource label, std::string key) -> View {
+    return TextField(value).Variant(TextFieldVariant::Outlined).Label(label)
+        .OnChanged([value](const TextEditingValue& next) { value = next; }).Key(std::move(key));
   };
-  if (kind.Get() == ConnectionKind::Ssh) {
-    fields.push_back(TextField(host).Variant(TextFieldVariant::Outlined).Label(app::strings::connection_host)
-        .OnChanged([host](const TextEditingValue& value) { host = value; })
-        .Key("connection-host"));
-    fields.push_back(TextField(user).Variant(TextFieldVariant::Outlined).Label(app::strings::connection_user)
-        .OnChanged([user](const TextEditingValue& value) { user = value; })
-        .Key("connection-user"));
-    fields.push_back(TextField(port).Variant(TextFieldVariant::Outlined).Label(app::strings::connection_port)
-        .OnChanged([port](const TextEditingValue& value) { port = value; })
-        .Key("connection-port"));
-  } else {
-    fields.push_back(TextField(distro).Variant(TextFieldVariant::Outlined).Label(app::strings::connection_distro)
-        .OnChanged([distro](const TextEditingValue& value) { distro = value; })
-        .Key("connection-distro"));
-  }
-  if (!error->empty()) fields.push_back(StatusBanner(BannerTone::Error, StringVariant(error.Get())));
-  fields.push_back(SectionCard(std::move(rows)));
-  return DialogFrame(DialogSize::Standard, std::move(fields), Row {
-    SecondaryButton(app::strings::connection_add, add, true, "connection-add"),
+  return DialogFrame(DialogSize::Standard, {
+    DialogHeader(ssh ? app::strings::connection_ssh : app::strings::connection_wsl),
+    field(name, app::strings::connection_name, "connection-name"),
+    ssh ? field(host, app::strings::connection_host, "connection-host")
+        : field(distro, app::strings::connection_distro, "connection-distro"),
+    ssh ? field(user, app::strings::connection_user, "connection-user") : View{},
+    ssh ? field(port, app::strings::connection_port, "connection-port") : View{},
+    invalid ? StatusBanner(BannerTone::Error, app::strings::connection_invalid, "connection-invalid") : View{},
+  }, Row {
     Spacer(),
-    Button(app::strings::done).OnClick([dialog] { dialog.Dismiss(); }),
+    SecondaryButton(app::strings::cancel, [dialog] { dialog.Dismiss(); }),
+    Button(app::strings::save).OnClick(save).With(Enabled{!state->busy}).Key("connection-add"),
   }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 
 [[huxerui::composable]]
-View TerminalPanel() {
+View TerminalConnections(ConnectionKind kind) {
+  auto state = UseService<AgentAppState>();
+  auto workspace = UseService<Workspace>();
+  auto dialogs = UseDialog();
+  const bool compact = UseCompactWorkspace();
+  const bool ssh = kind == ConnectionKind::Ssh;
+  const bool available = ConnectionSupported() && (ssh || WslAvailable());
+  const auto& theme = UseTheme();
+  auto edit = [dialogs](Connection connection) {
+    dialogs.Show([connection](DialogContext dialog) { return ConnectionDialog(dialog, connection); });
+  };
+  std::vector<View> rows{
+    SettingRow(ssh ? app::strings::connection_ssh : app::strings::connection_wsl,
+        available ? CompactPillButton(app::strings::connection_add, [edit, kind] {
+          edit(Connection{.kind = kind});
+        }, app::images::ic_plus, false, !state->busy, ssh ? "connection-add-ssh" : "connection-add-wsl") : View{},
+        ssh ? app::strings::connection_ssh_hint : app::strings::connection_wsl_hint),
+  };
+  for (const auto& item : LoadConnections(*state)) {
+    if (item.kind != kind) continue;
+    const auto target = ssh ? (item.user.empty() ? "" : item.user + "@") + item.host + ":" +
+                                  std::to_string(item.port) : item.distro;
+    const auto label = ConnectionLabel(item);
+    rows.push_back(Row {
+      Icon(app::images::ic_terminal, 16.0F, theme.colors.on_surface_variant),
+      Column {
+        Text(label, TextRole::Body).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis).With(Tooltip(label)),
+        target == label ? View{} : View(Text(target, TextRole::Label).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis)
+            .With(Foreground(theme.colors.on_surface_variant), Tooltip(target))),
+      }.With(Grow(), Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+      ActionIcon(app::images::ic_edit, app::strings::edit, [edit, item] { edit(item); },
+                 false, !state->busy, "connection-edit-" + item.id),
+      ActionIcon(app::images::ic_trash, app::strings::connection_remove, [state, id = item.id] {
+        auto list = LoadConnections(*state);
+        std::erase_if(list, [&](const Connection& entry) { return entry.id == id; });
+        SaveConnections(*state, list);
+      }, false, !state->busy, "connection-remove-" + item.id),
+      CompactPillButton(app::strings::connection_open, [workspace, state, compact, id = item.id] {
+        auto pane = workspace->Pane(*state);
+        const auto tab = workspace->next_right_tab_id++;
+        pane->tabs.Update([&](auto& tabs) { tabs.push_back({tab, RightTabKind::Terminal, id}); });
+        pane->active = tab;
+        workspace->ReturnToChat();
+        if (compact) workspace->compact_pane = CompactPane::Tools;
+        else pane->shown = true;
+      }, {}, true, available && !state->busy && ValidConnection(item), "connection-open-" + item.id),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)).Key("connection-row-" + item.id));
+  }
+  return Column(std::move(rows)).With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
+View ConnectionSettings() {
+  return SettingsList({
+#if ARIAMIST_DESKTOP
+    TerminalConnections(ConnectionKind::Ssh),
+    TerminalConnections(ConnectionKind::Wsl),
+#endif
+    DeviceConnections(),
+  }).Key("connection-settings");
+}
+
+[[huxerui::composable]]
+View TerminalPanel(std::string initial) {
   auto state = UseService<AgentAppState>();
   auto tasks = UseTaskScope();
-  auto dialogs = UseDialog();
+  auto workspace = UseService<Workspace>();
   auto popup = UsePopup();
   auto anchor = UseViewHandle();
   auto holder = UseState(std::shared_ptr<TerminalState>{});
-  auto selected_connection = UseState(std::string{});
+  auto selected_connection = UseState(initial);
   const auto& theme = UseTheme();
   auto folder = state->Folder();
   const auto root = folder && folder->granted ? folder->path : std::string{};
@@ -254,7 +274,13 @@ View TerminalPanel() {
                       std::to_string(connection->port) + "|" + connection->distro;
   }
 
-  Lifecycle([tasks, holder, root, connection] {
+  const auto invalid = UseString(app::strings::connection_invalid);
+  Lifecycle([tasks, holder, root, connection, selected_id, invalid] {
+    if (!selected_id.empty() && (!connection || !ValidConnection(*connection) ||
+        (connection->kind == ConnectionKind::Wsl && !WslAvailable()))) {
+      holder = std::make_shared<TerminalState>(TerminalState{.error = invalid});
+      return std::function<void()>{[] {}};
+    }
     auto current = std::make_shared<TerminalState>();
     // Publish the new pointer only when the session or its error is ready.
     holder = nullptr;
@@ -267,7 +293,7 @@ View TerminalPanel() {
           if (!connection->distro.empty()) shell.arguments = {"-d", connection->distro};
         } else {
           shell.executable = "ssh";
-          shell.arguments = {"-t", "-p", std::to_string(connection->port)};
+          shell.arguments = {"-t", "-p", std::to_string(connection->port), "--"};
           shell.arguments.push_back(connection->user.empty() ? connection->host
                                                               : connection->user + "@" + connection->host);
         }
@@ -304,7 +330,7 @@ View TerminalPanel() {
     std::string current_label = connection ? ConnectionLabel(*connection) : std::string{};
     StringVariant label = current_label.empty() ? StringVariant(app::strings::connection_local)
                                                 : StringVariant(current_label);
-    auto open_menu = [=, connections = connections, dialogs = dialogs] {
+    auto open_menu = [=] {
       std::vector<CheckPopupEntry> items;
       items.push_back({
           .icon = app::images::ic_terminal, .label = app::strings::connection_local,
@@ -313,6 +339,7 @@ View TerminalPanel() {
       });
       if (!connections.empty()) items.push_back({.kind = CheckPopupEntry::Kind::Section});
       for (const auto& item : connections) {
+        if (!ValidConnection(item) || (item.kind == ConnectionKind::Wsl && !WslAvailable())) continue;
         items.push_back({
             .icon = app::images::ic_plug, .label = StringVariant(ConnectionLabel(item)),
             .checked = selected_id == item.id,
@@ -322,7 +349,10 @@ View TerminalPanel() {
       items.push_back({.kind = CheckPopupEntry::Kind::Section});
       items.push_back({
           .icon = app::images::ic_settings, .label = app::strings::connection_manage,
-          .on_click = [dialogs] { dialogs.Show(ConnectionDialog); },
+          .on_click = [workspace] {
+            workspace->settings_section = kConnections;
+            workspace->show_settings = true;
+          },
       });
       ShowCheckPopup(popup, anchor, std::move(items), {.placement = {AnchorSide::Above, AnchorAlignment::Start}});
     };
@@ -367,73 +397,6 @@ View TerminalPanel() {
     BackgroundCommandsPanel().Key("jobs/" + state->active->value),
     std::move(body).With(Grow(1.0F)),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Grow(1.0F));
-}
-
-[[huxerui::composable]]
-View BrowserPanel(std::string initial) {
-  auto controller = UseWebViewController();
-  const auto& theme = UseTheme();
-  auto address = UseState(TextEditingValue::FromText(initial));
-  auto current = UseState(initial);
-  auto navigation = UseState(WebViewNavigationState{.url = initial});
-  auto failed = UseState(std::string{});
-
-  auto navigate = [address, current, controller] {
-    auto text = address.Get().text;
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.erase(text.begin());
-    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.pop_back();
-    if (text.empty()) return;
-    if (!text.contains("://") && !text.starts_with("about:")) {
-      const bool local = text.starts_with("localhost") || text.starts_with("127.0.0.1");
-      text = std::string(local ? "http://" : "https://") + text;
-    }
-    address = TextEditingValue::FromText(text);
-    if (current.Get() == text) {
-      controller.LoadUrl(text);
-    } else {
-      current = text;
-    }
-  };
-
-  View failure;
-  if (!failed.Get().empty()) {
-    failure = StatusBanner(BannerTone::Error, StringVariant(failed.Get()))
-        .With(Padding(EdgeInsets::Symmetric(8.0F, 0.0F)), CrossAlign(CrossAxisAlignment::Stretch));
-  }
-  return Column {
-    Row {
-      ActionIcon(app::images::ic_arrow_left, app::strings::browser_back, [controller] { controller.GoBack(); },
-                 false, navigation.Get().can_go_back, "browser-back", 24.0F),
-      ActionIcon(app::images::ic_chevron_right, app::strings::browser_forward, [controller] { controller.GoForward(); },
-                 false, navigation.Get().can_go_forward, "browser-forward", 24.0F),
-      ActionIcon(app::images::ic_refresh, app::strings::browser_reload, [controller] { controller.Reload(); },
-                 false, true, "browser-reload", 24.0F),
-      TextField(address).Variant(TextFieldVariant::Outlined).Placeholder(app::strings::browser_address)
-          .OnChanged([address](const TextEditingValue& value) { address = value; })
-          .OnSubmitted(navigate)
-          .With(Grow()).Key("browser-address"),
-      }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center),
-             Padding(EdgeInsets::Symmetric(8.0F, 6.0F))),
-      std::move(failure),
-      Divider(),
-    WebView({
-        .url = current.Get(),
-        .java_script_enabled = true,
-        .theme_brightness = theme.brightness,
-    }, controller)
-        .On<WebViewEvents::LoadStarted>([failed](const WebViewNavigationState&) { failed = std::string{}; })
-        .On<WebViewEvents::NavigationChanged>([address, navigation](const WebViewNavigationState& state) {
-          navigation = state;
-          if (!state.url.empty()) {
-            address = TextEditingValue::FromText(state.url);
-          }
-        })
-        .On<WebViewEvents::LoadFailed>([failed](const WebViewLoadError& error) {
-          failed = error.message;
-        })
-        // Inserting or clearing the error banner must not remount the native view and retry the URL.
-        .With(Grow(1.0F), ClipChildren()).Key("browser-webview"),
-  }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface));
 }
 
 [[huxerui::composable]]
@@ -599,6 +562,9 @@ View FilesPanel(std::string initial) {
       ActionIcon(app::images::ic_arrow_left, app::strings::files_back, go_up,
                  false, can_go_up, "files-back", 24.0F),
       std::move(title),
+#if ARIAMIST_DESKTOP
+      OfficeAction(relative_path, open_path, open, epoch),
+#endif
       std::move(toggle),
       ActionIcon(app::images::ic_refresh, app::strings::files_refresh, [epoch] { epoch = epoch.Get() + 1; },
                  false, true, "files-refresh", 24.0F),

@@ -113,7 +113,7 @@ function(ariamist_adapt_agentkit)
                            agentkit-host-delegation.patch agentkit-host-input.patch
                            agentkit-tool-failure.patch agentkit-composer-radius.patch
                            agentkit-composer-line-height.patch
-                           agentkit-no-regenerate.patch agentkit-context-meter.patch agentkit-chat-media.patch
+                           agentkit-no-regenerate.patch agentkit-context-visibility.patch agentkit-chat-media.patch
                            agentkit-output-tokens.patch agentkit-queue-reorder.patch agentkit-timeline.patch
                            agentkit-empty-history.patch agentkit-editor-decoration.patch agentkit-local-compaction.patch
                            agentkit-follow-latest.patch)
@@ -126,6 +126,8 @@ function(ariamist_adapt_agentkit)
             file(APPEND "${ARIAMIST_REPORT}" "AgentKit patch ${name} (included in empty history)\n")
         elseif (NOT needs_timeline AND name MATCHES "^agentkit-(message-actions|tool-failure|no-regenerate)[.]patch$")
             file(APPEND "${ARIAMIST_REPORT}" "AgentKit patch ${name} (included in timeline)\n")
+        elseif (name STREQUAL "agentkit-context-visibility.patch")
+            ariamist_patch(AgentKit "${root}" "${name}" agentkit-context-meter.patch)
         elseif (name STREQUAL "agentkit-side-model.patch")
             ariamist_patch(AgentKit "${root}" "${name}" agentkit-side-attachments.patch)
         elseif (name STREQUAL "agentkit-custom-effort.patch")
