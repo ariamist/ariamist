@@ -6,6 +6,7 @@
 #include <UIAutomation.h>
 #include <wrl/client.h>
 #include <map>
+#include <memory>
 
 namespace ariamist {
 namespace {
@@ -110,10 +111,15 @@ class WindowsComputer final : public ComputerDevice {
             return {"OK"};
         } else {
           ComPtr<IUIAutomationValuePattern> value;
-          auto content = Wide(cmd.text);
+          const auto content = Wide(cmd.text);
+          if (content.empty()) return {};
+          // UI Automation requires a length-prefixed BSTR owned by the caller.
+          const std::unique_ptr<OLECHAR, decltype(&SysFreeString)> input(
+              SysAllocStringLen(content.data(), static_cast<UINT>(content.size())), &SysFreeString);
+          if (!input) return {};
           if (SUCCEEDED(element->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&value))) &&
-              value && !content.empty() && !stop.stop_requested() && target == GetForegroundWindow() &&
-              SUCCEEDED(value->SetValue(content.c_str()))) return {"OK"};
+              value && !stop.stop_requested() && target == GetForegroundWindow() &&
+              SUCCEEDED(value->SetValue(input.get()))) return {"OK"};
         }
         return {};
       }
