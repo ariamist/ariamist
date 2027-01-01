@@ -13,11 +13,13 @@ namespace ariamist {
 using namespace huxerui;
 namespace kit = huxerui::agentkit;
 
-namespace {
-std::string SkillLabel(const kit::SkillRef& ref) {
-  return "skills/" + ref.id.value + " · v" + std::to_string(ref.version);
+std::string SkillLabel(const kit::SkillRef& ref, bool version) {
+  auto label = ref.id.value.starts_with(WorkspaceAccess::PersonalPrefix) ? ref.id.value : "skills/" + ref.id.value;
+  if (version) label += " · v" + std::to_string(ref.version);
+  return label;
 }
 
+namespace {
 Task<void> ShowSkills(std::shared_ptr<AgentAppState> state, std::shared_ptr<Workspace> workspace,
                       PopupHandle popup, ViewHandle anchor) {
   const auto session = state->active.Get();
@@ -64,15 +66,17 @@ namespace {
 using SkillCatalog = std::shared_ptr<const std::vector<SkillFiles>>;
 
 [[huxerui::composable]]
-View SkillRows(SkillCatalog catalog, FolderStatus folder) {
+View SkillRows(SkillCatalog catalog, std::optional<FolderStatus> folder) {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto query = UseState(TextEditingValue{});
   auto expanded = UseState(std::string{});
   auto limit = UseState(16);
-  auto selected = workspace->drafts[folder.session.value].skills;
+  const auto session = state->active.Get();
+  const auto scope = folder ? folder->id : kit::WorkspaceId{};
+  auto selected = workspace->drafts[session.value].skills;
   const auto& theme = UseTheme();
-  if (catalog->empty()) return SectionTitle(app::strings::skill_setup).Key("skills-empty");
+  if (catalog->empty()) return SectionTitle(folder ? app::strings::skill_setup : app::strings::skill_personal_setup).Key("skills-empty");
 
   auto search = TextField(query).Variant(TextFieldVariant::Outlined)
       .Placeholder(app::strings::skill_search).LeadingIcon(app::images::ic_search)
@@ -93,8 +97,9 @@ View SkillRows(SkillCatalog catalog, FolderStatus folder) {
       rows.push_back(SecondaryButton(app::strings::load_more, [limit] { limit = limit.Get() + 16; }));
       break;
     }
-    const kit::SkillRef ref{WorkspaceAccess::SkillSourceId(), {name}, skill.version};
-    const bool enabled = state->SkillEnabled(folder.id, name);
+    const auto id = folder ? name : std::string(WorkspaceAccess::PersonalPrefix) + name;
+    const kit::SkillRef ref{WorkspaceAccess::SkillSourceId(), {id}, skill.version};
+    const bool enabled = state->SkillEnabled(scope, name);
     const bool open = expanded.Get() == name;
     const bool chosen = !selected->empty() && selected->front().id == ref.id;
     auto toggle = [expanded, name] { expanded = expanded.Get() == name ? std::string{} : name; };
@@ -114,13 +119,16 @@ View SkillRows(SkillCatalog catalog, FolderStatus folder) {
     if (open) {
       std::vector<View> details;
       if (enabled || chosen) details.push_back(Flow {
-        enabled ? CompactPillButton(app::strings::skill_use, [state, workspace, selected, ref, folder] {
-          auto current = state->Folder();
-          if (!current || !current->granted || current->session != folder.session || current->id != folder.id ||
-              current->model != folder.model || !state->SkillEnabled(folder.id, ref.id.value)) return;
+        enabled ? CompactPillButton(app::strings::skill_use, [state, workspace, selected, ref, folder, session, scope, name] {
+          if (session != state->active.Get() || !state->SkillEnabled(scope, name)) return;
+          if (folder) {
+            auto current = state->Folder();
+            if (!current || !current->granted || current->id != folder->id || current->model != folder->model) return;
+          } else if (!state->CanUsePersonalSkills()) return;
           selected = std::vector{ref};
           workspace->ReturnToChat();
-        }, app::images::ic_skill, false, !state->ComposerBusy(), "skill-use-" + name) : View{},
+        }, app::images::ic_skill, false, !state->ComposerBusy() && (folder || state->CanUsePersonalSkills()),
+           "skill-use-" + name) : View{},
         chosen ? CompactPillButton(app::strings::skill_remove, [selected] {
           selected = std::vector<kit::SkillRef>{};
         }, app::images::ic_window_close, false, !state->ComposerBusy(), "skill-remove-" + name) : View{},
@@ -144,16 +152,17 @@ View SkillRows(SkillCatalog catalog, FolderStatus folder) {
 }
 
 [[huxerui::composable]]
-View AuthorizedSkills(FolderStatus folder) {
+View SkillList(std::optional<FolderStatus> folder) {
   auto state = UseService<AgentAppState>();
   auto tasks = UseTaskScope();
   auto catalog = UseState(SkillCatalog{});
   auto refresh = UseState(0);
   auto scanning = UseState(true);
-  Lifecycle([state, tasks, catalog, scanning] {
+  const bool personal = !folder;
+  Lifecycle([state, tasks, catalog, scanning, personal] {
     scanning = true;
-    auto worker = tasks.Launch([state, catalog, scanning]() -> Task<void> {
-      auto entries = co_await state->InspectSkills();
+    auto worker = tasks.Launch([state, catalog, scanning, personal]() -> Task<void> {
+      auto entries = co_await state->InspectSkills(personal);
       catalog = std::make_shared<const std::vector<SkillFiles>>(std::move(entries));
       scanning = false;
     });
@@ -161,27 +170,27 @@ View AuthorizedSkills(FolderStatus folder) {
   }, refresh.Get());
   return Column {
     Row {
-      SectionTitle(app::strings::skill_scope),
+      SectionTitle(personal ? app::strings::skill_personal : app::strings::skill_scope),
       catalog.Get() ? Badge(std::to_string(catalog.Get()->size())) : View{},
       Spacer(),
       ActionIcon(app::images::ic_refresh, app::strings::files_refresh, [refresh] { ++refresh; },
                  false, !scanning, "skills-refresh"),
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
-    SectionTitle(app::strings::skill_help),
+    SectionTitle(personal ? app::strings::skill_personal_help : app::strings::skill_help),
+    personal && !state->CanUsePersonalSkills()
+        ? (state->MissingKey() ? CredentialPrompt() : SectionTitle(app::strings::select_tool_model)) : View{},
     catalog.Get() ? SkillRows(catalog.Get(), folder) : SectionTitle(app::strings::skill_loading),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
-} // namespace
 
 [[huxerui::composable]]
-View SkillSettings() {
+View ProjectSkills() {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
   auto picker = UseService<FilePicker>();
   auto tasks = UseTaskScope();
   auto dialogs = UseDialog();
   auto folder = state->Folder();
-  if (state->UsingPreset()) return SectionTitle(app::strings::skill_preset);
   if (!folder || folder->path.empty() || !state->CanOpenFolder()) {
     const auto& theme = UseTheme();
     return SectionCard({
@@ -207,9 +216,51 @@ View SkillSettings() {
       FolderReadButton(),
     }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
     Divider(),
-    folder->granted ? AuthorizedSkills(*folder).Key(key)
+    folder->granted ? SkillList(folder).Key(key)
                     : SectionTitle(folder->supported ? app::strings::skill_grant : app::strings::select_tool_model),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
+View PersonalSkills() {
+  auto state = UseService<AgentAppState>();
+  auto tasks = UseTaskScope();
+  auto app = UseApplication();
+  auto failed = UseState(false);
+  auto directory = state->PersonalSkillDirectory();
+  if (!directory) return SectionTitle(app::strings::skill_open_failed);
+  auto path = directory->Path();
+  return Column {
+    Row {
+      Icon(app::images::ic_folder, 16.0F, UseTheme().colors.primary),
+      Text(path, TextRole::Body).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow(), Tooltip(path)),
+      CompactPillButton(app::strings::skill_open_folder, [app, tasks, failed, directory] {
+        tasks.Launch([app, failed, directory]() -> Task<void> {
+          failed = !(co_await app.OpenFileAsync(*directory));
+        });
+      }, app::images::ic_folder_open, false, true, "personal-skills-open"),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+    failed.Get() ? SectionTitle(app::strings::skill_open_failed) : View{},
+    Divider(),
+    SkillList(std::nullopt).Key("personal-" + state->active->value),
+  }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+} // namespace
+
+[[huxerui::composable]]
+View SkillSettings() {
+  auto state = UseService<AgentAppState>();
+  auto personal = UseState(!state->Folder() && state->PersonalSkillDirectory().has_value());
+  if (state->UsingPreset()) return SectionTitle(app::strings::skill_preset);
+  return Column {
+    Row {
+      CompactPillButton(app::strings::skill_personal, [personal] { personal = true; },
+                        app::images::ic_skill, personal.Get(), true, "skills-personal"),
+      CompactPillButton(app::strings::skill_project, [personal] { personal = false; },
+                        app::images::ic_folder, !personal.Get(), true, "skills-project"),
+    }.With(Spacing(6.0F)),
+    personal.Get() ? PersonalSkills() : ProjectSkills(),
+  }.With(Spacing(16.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 #endif
 } // namespace ariamist

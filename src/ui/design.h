@@ -12,6 +12,14 @@ namespace ariamist {
 enum class DialogSize { Compact, Standard, Wide };
 enum class BannerTone { Info, Warning, Error, Success };
 enum class BadgeTone { Neutral, Accent, Success, Warning, Danger };
+enum class RowSelection { None, Static, Sliding };
+
+/// Mark the active row with its stable key inside a sliding selection list.
+struct SelectedRow {
+  using Value = std::string;
+};
+
+huxerui::View WithSlidingSelection(huxerui::View list, const huxerui::ThemeSpec& theme);
 
 inline constexpr float kHeaderHeight = 44.0F;
 inline constexpr float kCompactHeaderHeight = kHeaderHeight + 8.0F;
@@ -73,7 +81,7 @@ huxerui::View ActionIcon(huxerui::ImageResource resource, huxerui::StringVariant
                          bool enabled = true, std::string key = {}, float size = 26.0F);
 huxerui::View NavRow(huxerui::ImageResource resource, huxerui::StringVariant label,
                      std::function<void()> on_click, bool enabled = true, std::string key = {},
-                     bool active = false);
+                     RowSelection selection = RowSelection::None);
 huxerui::View SegmentBar(std::vector<SegmentOption> options, bool enabled = true, bool expand = false);
 huxerui::View SecondaryButton(huxerui::StringVariant label, std::function<void()> on_click,
                               bool enabled = true, std::string key = {});

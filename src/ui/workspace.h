@@ -300,6 +300,7 @@ void LaunchPickFolder(std::shared_ptr<class AgentAppState> host,
 void ShowTrustFolderDialog(huxerui::DialogHandle dialogs,
                            std::string path,
                            std::function<void(bool trusted)> on_decide);
+std::string SkillLabel(const huxerui::agentkit::SkillRef& ref, bool version = true);
 void LaunchSkillsMenu(std::shared_ptr<class AgentAppState> host,
                       std::shared_ptr<Workspace> workspace,
                       huxerui::TaskScope tasks,

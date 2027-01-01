@@ -98,6 +98,15 @@ kit::Async<void> AgentAppState::StartAsync() {
     return available(HostCapability::Workspace);
   });
 #if ARIAMIST_DESKTOP
+  // Keep personal packages outside the directory/grant registry. They confer no file access.
+  if (options_.database) {
+    if (auto data = options_.database->Parent()) {
+      if (auto root = co_await folders_->Inspect(data->Path())) {
+        if (co_await data->Child("skills").CreateDirectoriesAsync())
+          folders_->SetPersonalSkillRoot(std::move(*root));
+      }
+    }
+  }
   folders_->SetComputerSource([weak = weak_from_this()] {
     if (auto host = weak.lock()) return host->CurrentComputer();
     return std::shared_ptr<ComputerSession>{};

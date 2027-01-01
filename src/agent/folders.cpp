@@ -14,6 +14,7 @@ namespace kit = huxerui::agentkit;
 
 namespace {
 std::string SkillKey(const kit::WorkspaceId& folder, const std::string& name) {
+  if (folder.value.empty()) return "disabled_personal_skill/" + name;
   return "disabled_skill/" + folder.value + "/" + name;
 }
 
@@ -22,10 +23,10 @@ bool SameGrant(const FolderStatus& expected, const std::optional<FolderStatus>& 
          expected.session == current->session && expected.model == current->model;
 }
 
-kit::SkillSourceRequest SkillQuery(const FolderStatus& folder) {
+kit::SkillSourceRequest SkillQuery(kit::SessionId session, const std::optional<FolderStatus>& folder) {
   // AgentKit's user catalog query omits actor.session. Never share grants across chats.
-  return {.actor = {.kind = kit::ActionParty::Kind::User, .principal = {"local-user"}, .session = folder.session},
-          .agent = {WorkspaceAccess::Assistant(), 1}, .workspace = folder.id};
+  return {.actor = {.kind = kit::ActionParty::Kind::User, .principal = {"local-user"}, .session = std::move(session)},
+          .agent = {WorkspaceAccess::Assistant(), 1}, .workspace = folder ? std::optional{folder->id} : std::nullopt};
 }
 } // namespace
 
@@ -33,28 +34,52 @@ bool AgentAppState::SkillEnabled(const kit::WorkspaceId& folder, const std::stri
   return Preference(SkillKey(folder, name)) != "1";
 }
 
-void AgentAppState::SetSkillEnabled(const FolderStatus& expected, const std::string& name, bool enabled) {
-  if (UsingPreset() || !SameGrant(expected, Folder()) || name.contains('/') || !WorkspaceAccess::ValidPath(name) ||
-      SkillEnabled(expected.id, name) == enabled) return;
-  StoreSetting(SkillKey(expected.id, name), enabled ? "0" : "1");
+std::optional<huxerui::File> AgentAppState::PersonalSkillDirectory() const {
+  if (!CanOpenFolder() || !folders_->PersonalSkillRoot()) return {};
+  return huxerui::File(folders_->PersonalSkillRoot()->path).Child("skills");
 }
 
-huxerui::Task<std::vector<SkillFiles>> AgentAppState::InspectSkills() {
-  const auto initial = Folder();
+bool AgentAppState::CanUsePersonalSkills() const {
+  return !UsingPreset() && PersonalSkillDirectory() && next->model && folders_->Supports(*next->model) &&
+         !MissingSelection() && !MissingKey();
+}
+
+void AgentAppState::SetSkillEnabled(const std::optional<FolderStatus>& expected, const std::string& name, bool enabled) {
+  if (UsingPreset() || (expected ? !SameGrant(*expected, Folder()) : !PersonalSkillDirectory()) ||
+      name.contains('/') || !WorkspaceAccess::ValidPath(name)) return;
+  const auto scope = expected ? expected->id : kit::WorkspaceId{};
+  if (SkillEnabled(scope, name) != enabled) StoreSetting(SkillKey(scope, name), enabled ? "0" : "1");
+}
+
+huxerui::Task<std::vector<SkillFiles>> AgentAppState::InspectSkills(bool personal) {
+  const auto initial = personal ? std::nullopt : Folder();
   auto folders = folders_;
-  if (UsingPreset() || !initial || !initial->granted || !runtime_) co_return std::vector<SkillFiles>{};
-  auto entries = co_await folders->InspectSkills(SkillQuery(*initial));
-  if (folders != folders_ || UsingPreset() || !SameGrant(*initial, Folder())) co_return std::vector<SkillFiles>{};
+  const auto session = active.Get();
+  if (UsingPreset() || !runtime_ || (personal ? !PersonalSkillDirectory() : !initial || !initial->granted))
+    co_return std::vector<SkillFiles>{};
+  auto entries = co_await folders->InspectSkills(SkillQuery(session, initial));
+  if (folders != folders_ || UsingPreset() || session != active.Get() || (initial && !SameGrant(*initial, Folder())))
+    co_return std::vector<SkillFiles>{};
   co_return entries;
 }
 
 kit::Async<std::vector<kit::SkillSummary>> AgentAppState::ListSkills() {
   using Result = kit::AgentResult<std::vector<kit::SkillSummary>>;
+  if (UsingPreset() || !runtime_) co_return Result::Success({});
+  const auto session = active.Get();
+  const auto model = next->model;
   const auto initial = Folder();
   auto folders = folders_;
-  if (UsingPreset() || !initial || !initial->granted || !runtime_) co_return Result::Success({});
-  auto result = co_await folders->ListAsync(SkillQuery(*initial));
-  if (folders != folders_ || UsingPreset() || !SameGrant(*initial, Folder())) co_return Result::Success({});
+  auto result = Result::Success({});
+  if (CanUsePersonalSkills()) result = co_await folders->ListAsync(SkillQuery(session, {}));
+  if (initial && initial->granted) {
+    auto local = co_await folders->ListAsync(SkillQuery(session, initial));
+    if (!local.Succeeded()) co_return local;
+    if (!SameGrant(*initial, Folder())) co_return Result::Success({});
+    if (result.Succeeded()) result.Value().insert(result.Value().end(), local.Value().begin(), local.Value().end());
+  }
+  if (folders != folders_ || UsingPreset() || session != active.Get() || model != next->model)
+    co_return Result::Success({});
   co_return result;
 }
 

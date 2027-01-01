@@ -23,7 +23,7 @@ Choose a built-in layout before writing a custom `Layout`:
 - Push siblings apart with `Spacer()` or `MainAlign(MainAxisAlignment::SpaceBetween)`.
 - Split bounded main-axis space with `Grow()` / `Grow(factor)` on direct logical children (transparent composition preserves it; does nothing on an unbounded main axis). Use `LayoutPriority` to control which siblings compress first when space tightens.
 - Prevent flexible text inside a `Row` from pushing trailing icons or buttons off-screen: combine `.LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow())` on the `Text` (putting `Text` fluent methods before `.With(...)`).
-- Fill cross axis with `CrossAlign(CrossAxisAlignment::Stretch)`.
+- Use `CrossAlign(CrossAxisAlignment::Stretch)` for equal-height cards in a `Row`. With flexible height, the row fits text wrapped at each card's allocated width. In a `Column`, the allocated heights determine the required width. Stretch preserves the main-axis shares assigned by `Grow()`.
 - `MainAlign` values: `Start`, `Center`, `End`, `SpaceBetween`, `SpaceAround`, `SpaceEvenly`. `CrossAlign` / `Stack`'s `Align` values: `Start`, `Center`, `End`, `Stretch`.
 
 ```cpp
@@ -36,7 +36,7 @@ return Row {
 
 ## Size, padding, and alignment
 
-- `Frame` sets optional exact/min/max width and height; parent constraints always win. Prefer min/max and `Grow` over fixed viewport sizes.
+- `Frame` sets optional exact/min/max width and height; parent constraints always win. An explicit `width`, `height`, or `max_*` bound on `Frame` caps a control's default themed minimum on that axis (an explicit `min_*` bound replaces it) without scaling inner padding, fonts, or icons. Prefer min/max and `Grow` over fixed viewport sizes.
 - `Padding` insets offered content space and adds insets back to measured size. For a single edge, use `Padding(EdgeInsets::Bottom(8.0F))` or the corresponding `Top`, `Right` or `Left` factory. Combine multiple edges in one `EdgeInsets` value in declaration order (`top`, `right`, `bottom`, `left`).
 - `Text::Align`, `TextField::Align`, and `.VerticalAlign` position paragraphs inside their text box; they do not position the View. Position Views with parent `MainAlign`/`CrossAlign` or `Stack`'s `Align` modifier.
 - Give vertical `Divider` bounded height and give `PlatformView` and `Canvas` bounded constraints (no portable intrinsic size).
@@ -82,6 +82,10 @@ return VirtualList(records, [](const Record& record) {
 
 Use `UseViewportClass()` to switch between `NavigationBar(items, selected_index)` (bottom compact), `NavigationPane(items, selected_index, expanded)` (side compact/expanded—attach `CrossAlign(CrossAxisAlignment::Stretch)` on its enclosing desktop `Row` so the rail background fills full window height), or `DrawerLayout` while sharing controlled destination state. `NavigationItem` supports icon, label, selected icon, and enabled state—**`NavigationBar` and compact `NavigationPane(..., false)` require an icon on every item** (label-only items throw at runtime). `TopAppBar(title, std::optional<View> leading = std::nullopt, std::vector<View> actions = {})` passes `std::nullopt` for `leading` when providing only trailing actions. Routed page stacks live in `NavigationStack` ([navigation-and-window.md](navigation-and-window.md)).
 
+`NavigationBarStyle::label_mode` accepts `NavigationBarLabelMode::All` (default), `SelectedOnly`, or `None`. Keep non-blank destination labels for screen readers even when showing icons only.
+
 ## Custom layout boundary
 
-Derive from `Layout<Derived>` or `VirtualLayout<Derived>` only when built-ins cannot express the measurement/placement algorithm (never to package reusable UI—use a component function). A custom layout owns geometry only: measure children via `LayoutContext`, obey incoming constraints, and return a constrained `LayoutResult` with valid placements.
+Use `Layout<Derived>` for custom child geometry and `VirtualLayout<Derived>` for on-demand items. Package reusable UI in a component function.
+
+In an ordinary layout, measure each participating child through `LayoutContext` and place it once. Constrain the parent size before returning the `LayoutResult`. `result.Place(child, offset)` keeps the last measured size. `result.Place(child, offset, size)` applies a finite, nonnegative outer size including padding at placement time. If wrapping affects parent size or sibling offsets, measure at the assigned width first. Preserve `Placement::size` when translating another layout's placements.

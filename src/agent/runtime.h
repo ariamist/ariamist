@@ -141,9 +141,11 @@ public:
   void SavePreset(Preset preset);
   bool CanOpenFolder() const;
   huxerui::agentkit::Async<std::vector<huxerui::agentkit::SkillSummary>> ListSkills();
-  huxerui::Task<std::vector<SkillFiles>> InspectSkills();
+  std::optional<huxerui::File> PersonalSkillDirectory() const;
+  bool CanUsePersonalSkills() const;
+  huxerui::Task<std::vector<SkillFiles>> InspectSkills(bool personal = false);
   bool SkillEnabled(const huxerui::agentkit::WorkspaceId& folder, const std::string& name) const;
-  void SetSkillEnabled(const FolderStatus& expected, const std::string& name, bool enabled);
+  void SetSkillEnabled(const std::optional<FolderStatus>& expected, const std::string& name, bool enabled);
   bool CanUseImages() const;
 #if ARIAMIST_DESKTOP
   bool CanControlComputer() const;

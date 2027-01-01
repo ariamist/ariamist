@@ -107,15 +107,15 @@ ThemeSpec AriamistTheme(bool dark) {
   colors.surface_container = surfaces.elevated;
   colors.surface_container_high = surfaces.selected;
   colors.surface_container_highest = surfaces.pressed;
-  colors.on_surface = dark ? Color::Rgb(236, 237, 239) : Color::Rgb(25, 26, 29);
-  colors.on_surface_variant = dark ? Color::Rgb(173, 175, 181) : Color::Rgb(91, 94, 102);
+  colors.on_surface = dark ? Color::Rgb(245, 246, 248) : Color::Rgb(21, 23, 27);
+  colors.on_surface_variant = dark ? Color::Rgb(193, 197, 204) : Color::Rgb(72, 77, 86);
   colors.outline = WithAlpha(colors.on_surface, dark ? 0.13F : 0.11F);
-  theme.typography.body_large = 14.0F;
-  theme.typography.body_medium = 13.0F;
-  theme.typography.body_small = 11.5F;
-  theme.typography.label_large = 12.5F;
-  theme.typography.title_large = 15.0F;
-  theme.typography.headline_small = 20.0F;
+  theme.typography.body_large = 15.0F;
+  theme.typography.body_medium = 14.0F;
+  theme.typography.body_small = 13.0F;
+  theme.typography.label_large = 13.5F;
+  theme.typography.title_large = 16.0F;
+  theme.typography.headline_small = 22.0F;
   theme.typography.title_weight = FontWeight::SemiBold;
   theme.typography.label_weight = FontWeight::Medium;
   theme.shapes.extra_small = 4.0F;
@@ -134,12 +134,13 @@ ThemeSpec AriamistTheme(bool dark) {
 [[huxerui::composable]]
 View ApplyWorkbenchStyles(View content) {
   const auto& theme = UseTheme();
+  const auto& type = theme.typography;
   const CornerRadii small{theme.shapes.small};
 
   auto buttons = UseEnvironment<ButtonStyle>();
   buttons.padding = EdgeInsets::Symmetric(11.0F, 5.0F);
   buttons.minimum_height = 28.0F;
-  buttons.label_style.font = Font::System(12.5F).WithWeight(FontWeight::Medium);
+  buttons.label_style.font = Font::FromFamily(type.family, type.label_large).WithWeight(type.label_weight);
   buttons.normal.corner_radii = small;
   buttons.disabled.corner_radii = small;
 
@@ -148,7 +149,7 @@ View ApplyWorkbenchStyles(View content) {
   chips.minimum_height = 26.0F;
   chips.icon_size = 13.0F;
   chips.icon_spacing = 5.0F;
-  chips.label_style.font = Font::System(12.0F).WithWeight(FontWeight::Medium);
+  chips.label_style.font = Font::FromFamily(type.family, type.body_small).WithWeight(type.label_weight);
   chips.normal.corner_radii = small;
   chips.normal.background = Color::Transparent();
   chips.normal.border = Border{theme.colors.outline, 1.0F};
@@ -251,25 +252,30 @@ View SettingsList(std::vector<View> rows) {
 View SectionTitle(StringVariant label) {
   const auto& theme = UseTheme();
   return Text(std::move(label), TextRole::Label)
-      .With(Foreground(theme.colors.on_surface_variant));
+      .Style({Font::FromFamily(theme.typography.family, theme.typography.body_medium)
+                  .WithWeight(theme.typography.title_weight), theme.colors.on_surface});
 }
 
 [[huxerui::composable]]
 View SettingRow(StringVariant label, View control, std::optional<StringVariant> description) {
   const auto& theme = UseTheme();
+  const auto& type = theme.typography;
+  auto heading = Text(std::move(label), TextRole::Body)
+      .Style({Font::FromFamily(type.family, type.body_medium).WithWeight(type.label_weight), theme.colors.on_surface});
+  View detail = description ? Text(*description, TextRole::Label)
+      .Style({Font::FromFamily(type.family, type.body_small), theme.colors.on_surface_variant}) : View{};
   if (description && UseWindow().ClientSize().width < 480.0F) {
     return Column {
-      Text(std::move(label), TextRole::Body).With(Foreground(theme.colors.on_surface)),
-      Text(*description, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+      std::move(heading),
+      std::move(detail),
       std::move(control),
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Start));
   }
   return Row {
     Column {
-      Text(std::move(label), TextRole::Body).With(Foreground(theme.colors.on_surface)),
-      description ? Text(*description, TextRole::Label)
-          .With(Foreground(theme.colors.on_surface_variant)) : View{},
-    }.With(Grow(1.0F), Spacing(2.0F), CrossAlign(CrossAxisAlignment::Start)),
+      std::move(heading),
+      std::move(detail),
+    }.With(Grow(1.0F), Spacing(theme.spacing.extra_small), CrossAlign(CrossAxisAlignment::Start)),
     std::move(control),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Center));
 }
@@ -394,10 +400,94 @@ View ActionIcon(ImageResource resource, StringVariant tooltip, std::function<voi
   return button;
 }
 
+namespace {
+
+struct SelectionTrack {
+  class Extension;
+  Color color;
+  float radius;
+  TweenSpec motion;
+  bool operator==(const SelectionTrack&) const = default;
+};
+
+// The track is on the scrolling content, or directly on a VirtualList whose
+// realized rows already have viewport-relative layout offsets.
+const std::string* FindSelectedRow(ViewNode& node, Rect& bounds) {
+  if (const auto* key = node.LayoutValue<SelectedRow>()) {
+    bounds = node.Bounds();
+    return key;
+  }
+  for (auto& child : node.Children()) {
+    if (const auto* key = FindSelectedRow(child, bounds)) {
+      const auto offset = child.LayoutOffset();
+      bounds.x += offset.x;
+      bounds.y += offset.y;
+      return key;
+    }
+  }
+  return nullptr;
+}
+
+class SelectionTrack::Extension final : public NodeExtension {
+public:
+  Extension(ViewNode&, const SelectionTrack& style) : style_(style) {}
+
+  void Update(ViewNode&, const SelectionTrack& style) {
+    style_ = style;
+    InvalidatePaint(PaintInvalidation::Content);
+  }
+
+  FrameResult OnFrame(ViewNode& node, const FrameInfo& frame) override {
+    Rect next;
+    const auto* key = FindSelectedRow(node, next);
+    if (!key || !next.Intersects(node.Bounds())) {
+      key_.clear();
+      offset_.Set(0.0F);
+      next = {};
+    } else if (*key != key_) {
+      // Animate only a change of identity. Scrolling and resizing follow the
+      // live layout, and another click starts at the current painted position.
+      if (!key_.empty()) {
+        offset_.Set(visible_.y - next.y);
+        offset_.AnimateTo(0.0F, style_.motion);
+      }
+      key_ = *key;
+    }
+    const auto step = offset_.Advance(frame);
+    next.y += offset_.Value();
+    if (visible_ != next) {
+      visible_ = next;
+      InvalidatePaint(PaintInvalidation::Content);
+    }
+    return {.needs_frame = step.needs_frame};
+  }
+
+  void PaintBehindContent(const ViewNode& node, PaintContext& paint) const override {
+    if (visible_.IsEmpty()) return;
+    paint.PushClip(node.Bounds());
+    paint.DrawRect(visible_, style_.color, CornerRadii{style_.radius});
+    paint.PopClip();
+  }
+
+private:
+  SelectionTrack style_;
+  std::string key_;
+  Rect visible_;
+  MotionController offset_;
+};
+
+} // namespace
+
+View WithSlidingSelection(View list, const ThemeSpec& theme) {
+  return std::move(list).With(SelectionTrack{theme.colors.surface_container_high, theme.shapes.small,
+                                             TweenSpec{theme.motion.normal, theme.motion.standard}});
+}
+
 [[huxerui::composable]]
 View NavRow(ImageResource resource, StringVariant label, std::function<void()> on_click,
-            bool enabled, std::string key, bool active) {
+            bool enabled, std::string key, RowSelection selection) {
   const auto& theme = UseTheme();
+  const bool active = selection != RowSelection::None;
   View row = Row {
     Icon(resource, 14.0F, active ? theme.colors.on_surface : theme.colors.on_surface_variant),
     Text(std::move(label), TextRole::Label)
@@ -408,11 +498,12 @@ View NavRow(ImageResource resource, StringVariant label, std::function<void()> o
       Spacing(8.0F),
       Padding(EdgeInsets::Symmetric(8.0F, 6.0F)),
       CrossAlign(CrossAxisAlignment::Center),
-      Background(active ? theme.colors.surface_container_high : Color::Transparent()),
+      Background(selection == RowSelection::Static ? theme.colors.surface_container_high : Color::Transparent()),
       CornerRadius(theme.shapes.small),
-      SurfaceHover(theme, theme.shapes.small),
+      active ? SurfaceFocusPress(theme, theme.shapes.small) : SurfaceHover(theme, theme.shapes.small),
       Enabled{enabled}
   ).OnClick(std::move(on_click));
+  if (selection == RowSelection::Sliding) row = std::move(row).LayoutValue<SelectedRow>(key);
   if (!key.empty()) row = std::move(row).Key(std::move(key));
   return row;
 }

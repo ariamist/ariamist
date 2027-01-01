@@ -1,0 +1,8 @@
+diff --git a/platform/ios/Package.swift b/platform/ios/LocalNetwork/Package.swift
+similarity index 100%
+rename from platform/ios/Package.swift
+rename to platform/ios/LocalNetwork/Package.swift
+diff --git a/platform/ios/Sources/LocalNetwork/LocalNetwork.swift b/platform/ios/LocalNetwork/Sources/LocalNetwork/LocalNetwork.swift
+similarity index 100%
+rename from platform/ios/Sources/LocalNetwork/LocalNetwork.swift
+rename to platform/ios/LocalNetwork/Sources/LocalNetwork/LocalNetwork.swift

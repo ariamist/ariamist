@@ -8,7 +8,7 @@ if (CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "D
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
 endif ()
 
-project(ariamist VERSION 0.1.17 LANGUAGES NONE)
+project(ariamist VERSION 0.1.18 LANGUAGES NONE)
 
 option(ARIAMIST_BUILD_TESTS "Build offline host tests" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/HuxerUIProject.cmake")
@@ -116,6 +116,12 @@ if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
             pkg_check_modules(ARIAMIST_SCREEN REQUIRED IMPORTED_TARGET gio-unix-2.0 gstreamer-app-1.0 gstreamer-video-1.0 x11)
             find_library(ARIAMIST_XTEST NAMES Xtst libXtst.so.6 REQUIRED)
+            # PDFium exports a bundled FreeType that renders variable CJK fonts at
+            # their thinnest weight. Resolve Pango's FT_* calls against the system
+            # library first, even with --as-needed and no direct FT_* calls.
+            find_library(ARIAMIST_FREETYPE NAMES freetype libfreetype.so.6 REQUIRED)
+            target_link_options(${target} PRIVATE
+                    "LINKER:--push-state,--no-as-needed,${ARIAMIST_FREETYPE},--pop-state")
             target_link_libraries(${target} PRIVATE PkgConfig::ARIAMIST_GTK PkgConfig::ARIAMIST_SCREEN ${ARIAMIST_XTEST})
         elseif (WIN32)
             target_link_libraries(${target} PRIVATE dwmapi ole32 oleaut32 uiautomationcore)

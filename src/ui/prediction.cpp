@@ -16,6 +16,48 @@ using namespace huxerui;
 namespace {
 namespace kit = huxerui::agentkit;
 
+struct HistoryCursor {
+  std::string session;
+  kit::Sequence sequence = 0;
+  std::string text;
+  bool operator==(const HistoryCursor&) const = default;
+};
+
+bool RecallInput(const std::shared_ptr<kit::Conversation>& chat, const std::string& session,
+                 State<HistoryCursor> cursor, State<TextEditingValue> draft, bool older) {
+  const auto& value = draft.Get();
+  if (value.composition || !value.selection.IsCollapsed()) return false;
+  const bool browsing = !value.text.empty() && cursor->session == session && cursor->text == value.text;
+  if (!browsing && (!older || !value.text.empty())) return false;
+  auto snapshot = chat ? chat->Snapshot() : nullptr;
+  if (!snapshot || snapshot->summary.id.value != session) return false;
+
+  // Use message sequence rather than an index. Streaming and loading earlier pages
+  // can change the visible list while the user is browsing.
+  auto recall = [&](const kit::Message& message) {
+    if (message.author != kit::MessageAuthor::User || message.state != kit::MessageState::Complete ||
+        (browsing && (older ? message.sequence >= cursor->sequence : message.sequence <= cursor->sequence)))
+      return false;
+    std::string text;
+    for (const auto& block : message.blocks)
+      if (auto part = std::get_if<kit::TextBlock>(&block.body)) text += part->text;
+    if (text.empty()) return false;
+    cursor = HistoryCursor{session, message.sequence, text};
+    draft = TextEditingValue::FromText(std::move(text));
+    return true;
+  };
+  if (older) {
+    for (auto it = snapshot->messages.rbegin(); it != snapshot->messages.rend(); ++it)
+      if (recall(*it)) return true;
+    return browsing;
+  }
+  for (const auto& message : snapshot->messages)
+    if (recall(message)) return true;
+  cursor = HistoryCursor{};
+  draft = TextEditingValue{};
+  return true;
+}
+
 struct Query {
   std::string session;
   std::string mode;
@@ -96,7 +138,13 @@ View PredictiveEditor(View editor, TextStyle style, float gutter, bool focused) 
   auto suggestion = UseState(Suggestion{});
   auto editor_width = UseState(std::make_shared<float>(0.0F)).Get();
   auto previous = UseState(std::make_shared<Query>()).Get();
-  const bool enabled = focused && mode != "off" && CanPredict(value);
+  auto history = UseState(HistoryCursor{});
+  const bool browsing = !history->text.empty() && history->session == session && history->text == value.text;
+  // Clear on the first edit, even if a later undo restores the recalled text.
+  Lifecycle([history, browsing] {
+    if (!browsing && !history->text.empty()) history = HistoryCursor{};
+  }, browsing);
+  const bool enabled = focused && !browsing && mode != "off" && CanPredict(value);
   Query query{session, mode, state->next->model, enabled ? value.text : std::string{}};
   Lifecycle([=]() -> std::function<void()> {
     suggestion = Suggestion{};
@@ -146,11 +194,14 @@ View PredictiveEditor(View editor, TextStyle style, float gutter, bool focused) 
   return PredictionLayout {
     std::move(field).LayoutValue<EditorWidth>(editor_width), std::move(hints),
   }.With(Grow()).On<ViewEvents::KeyIntercept>([=](const KeyEvent& event) {
-    if (event.type != KeyEventType::Down || event.repeat || event.modifiers != KeyModifiers{} ||
-        (event.key != Key::Tab && event.key != Key::Escape) || !has_hint ||
+    if (event.type != KeyEventType::Down || event.modifiers != KeyModifiers{} ||
+        state->active->value != session) return false;
+    if (event.key == Key::ArrowUp || event.key == Key::ArrowDown)
+      return RecallInput(state->conversation.Get(), session, history, draft, event.key == Key::ArrowUp);
+    if (event.repeat || (event.key != Key::Tab && event.key != Key::Escape) || !has_hint ||
         suggestion->query != query || !suggestion->placed || !*suggestion->placed ||
         !CanPredict(draft.Get()) || draft->text != query.prefix ||
-        state->active->value != session || state->next->model != query.model) return false;
+        state->next->model != query.model) return false;
     suggestion = Suggestion{};
     if (event.key == Key::Tab) {
       previous->prefix = query.prefix + suffix;

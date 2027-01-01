@@ -1,19 +1,11 @@
 --- a/platform/linux/linux_adapter.cpp
 +++ b/platform/linux/linux_adapter.cpp
-@@ -4,4 +4,7 @@
- #include <gtk/gtk.h>
- #include <pango/pangocairo.h>
-+#ifdef GDK_WINDOWING_WAYLAND
-+#include <gdk/wayland/gdkwayland.h>
-+#endif
- #ifdef GDK_WINDOWING_X11
- #include <gdk/x11/gdkx.h>
-@@ -1533,5 +1536,16 @@
+@@ -1533,5 +1533,16 @@
 
    std::shared_ptr<FilePickerTransport> CreateFilePickerTransport() override {
 -    return CreateLinuxFilePickerTransport([this] { return X11WindowId(); });
 +    return CreateLinuxFilePickerTransport([this] { return X11WindowId(); }, std::nullopt, [this] {
-+#ifdef GDK_WINDOWING_WAYLAND
++#ifdef GDK_TYPE_WAYLAND_TOPLEVEL
 +      if (window_) {
 +        auto* surface = gtk_native_get_surface(GTK_NATIVE(window_));
 +        if (surface && GDK_IS_WAYLAND_TOPLEVEL(surface)) {
@@ -26,11 +18,11 @@
 +    });
    }
 
-@@ -2201,5 +2215,33 @@
+@@ -2201,5 +2212,33 @@
    }
 
 -  static void WindowMapped(GtkWidget*, gpointer data) {
-+#ifdef GDK_WINDOWING_WAYLAND
++#ifdef GDK_TYPE_WAYLAND_TOPLEVEL
 +  static void ReleasePortalParent(GdkToplevel* toplevel, const char* handle) {
 +#if GTK_CHECK_VERSION(4, 12, 0)
 +    gdk_wayland_toplevel_drop_exported_handle(toplevel, handle);
@@ -54,19 +46,19 @@
 +#endif
 +
 +  static void WindowMapped(GtkWidget* widget, gpointer data) {
-+#ifdef GDK_WINDOWING_WAYLAND
++#ifdef GDK_TYPE_WAYLAND_TOPLEVEL
 +    auto* surface = gtk_native_get_surface(GTK_NATIVE(widget));
 +    if (surface && GDK_IS_WAYLAND_TOPLEVEL(surface))
 +      gdk_wayland_toplevel_export_handle(GDK_TOPLEVEL(surface), PortalParentReady, nullptr, nullptr);
 +#endif
      auto& self = *static_cast<LinuxUiWindow*>(data);
      ExecutionGuard guard(InternalAccess::WindowExecution(self));
-@@ -2214,5 +2256,15 @@
+@@ -2214,5 +2253,15 @@
    }
 
 -  static void WindowUnmapped(GtkWidget*, gpointer data) {
 +  static void WindowUnmapped(GtkWidget* widget, gpointer data) {
-+#ifdef GDK_WINDOWING_WAYLAND
++#ifdef GDK_TYPE_WAYLAND_TOPLEVEL
 +    auto* surface = gtk_native_get_surface(GTK_NATIVE(widget));
 +    if (surface && GDK_IS_WAYLAND_TOPLEVEL(surface)) {
 +      auto* handle = static_cast<char*>(g_object_steal_data(G_OBJECT(surface), "ariamist-portal-parent"));

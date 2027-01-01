@@ -352,9 +352,11 @@ View AgentWorkspace() {
     const auto id = state->active->value;
     auto& draft = workspace->drafts[id];
     kit::AgentChatOptions options{.composer = {.draft = draft.text, .sources = draft.sources, .skills = draft.skills}};
-    options.empty_history = [color = theme.colors.on_surface] {
+    const auto& type = theme.typography;
+    const auto greeting = Font::FromFamily(type.family, type.headline_small).WithWeight(type.title_weight);
+    options.empty_history = [greeting, color = theme.colors.on_surface] {
       return Text(app::strings::chat_greeting).Align(TextAlign::Center)
-          .Style({Font::System(22.0F).WithWeight(FontWeight::SemiBold), color})
+          .Style({greeting, color})
           .With(Padding(EdgeInsets::Symmetric(20.0F, 0.0F))).Key("main-chat-greeting");
     };
     options.composer.focus = composer_focus;
@@ -427,10 +429,17 @@ View AgentWorkspace() {
       };
     }
     auto folder = state->Folder();
-    const bool disabled_skill = folder && folder->granted && std::ranges::any_of(draft.skills.Get(), [&](const auto& ref) {
-      return !state->SkillEnabled(folder->id, ref.id.value);
-    });
-    const bool blocked_skill = !draft.skills->empty() && (!folder || !folder->granted || disabled_skill);
+    std::optional<StringVariant> blocked_skill;
+    for (const auto& ref : draft.skills.Get()) {
+      const auto& id = ref.id.value;
+      if (id.starts_with(ariamist::WorkspaceAccess::PersonalPrefix)) {
+        if (!state->SkillEnabled({}, id.substr(ariamist::WorkspaceAccess::PersonalPrefix.size())))
+          blocked_skill = app::strings::skill_disabled;
+        else if (!state->CanUsePersonalSkills()) blocked_skill = app::strings::select_tool_model;
+      } else if (!folder || !folder->granted) blocked_skill = app::strings::skill_permission;
+      else if (!state->SkillEnabled(folder->id, id)) blocked_skill = app::strings::skill_disabled;
+      if (blocked_skill) break;
+    }
     const bool blocked_image = !draft.sources->attachments.empty() && !state->CanUseImages();
     if (state->MissingSelection() || state->MissingKey()) {
       body = Column {
@@ -451,7 +460,7 @@ View AgentWorkspace() {
         Divider(),
         Column {
           ariamist::StatusBanner(ariamist::BannerTone::Warning,
-              disabled_skill ? app::strings::skill_disabled : blocked_skill ? app::strings::skill_permission : app::strings::image_permission),
+              blocked_skill.value_or(app::strings::image_permission)),
           !draft.sources->attachments.empty() ? kit::AgentChatAttachmentChips(draft.sources) : View{},
           TextField(draft.text).Variant(TextFieldVariant::Outlined)
               .LineLimits(TextFieldLineLimits::MultiLine(1, 3))

@@ -470,12 +470,47 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     Require(co_await RunWorker(ariamist::TestCommandTermination, path), "Process timeout or cancellation failed");
     Require(co_await RunWorker(TestReadLimits, path), "File read limits failed");
   }
-  if (mode == "folder" || mode == "office") {
+  if (mode == "folder" || mode == "office" || mode == "personal") {
     ariamist::ModelVersion model{{}, {"compatible", "workspace", "chat-completions", base}, ""};
     host->SaveModel(model, token);
     co_await Ready(host);
     host->SelectModel(host->Models().back().ref.id);
     co_await Ready(host);
+    if (mode == "personal") {
+      auto directory = host->PersonalSkillDirectory();
+      Require(!host->Folder() && directory && directory->IsDirectory(), "Missing personal skill directory");
+      auto package = directory->Child("format");
+      Require(package.Child("references").CreateDirectories(), "Missing references folder");
+      std::ofstream(package.Child("SKILL.md").Path()) << "personal-instructions";
+      std::ofstream(package.Resolve("references/sample.md").Path()) << "personal-reference";
+      auto catalog = co_await host->ListSkills();
+      Require(catalog.Succeeded() && catalog.Value().size() == 1, "Missing personal skill");
+      auto ref = catalog.Value().front().ref;
+      Require(ref.id.value == "personal/format", "Personal skill identity");
+      auto chat = host->conversation.Get();
+      auto observation = co_await chat->ObserveAsync([](auto) {});
+      Require(observation.Succeeded(), "Cannot observe ordinary chat");
+      co_await SendSkill(host, ref, "personal-skill", {});
+      host->SetSkillEnabled({}, "format", false);
+      co_await Ready(host);
+      Require((co_await host->ListSkills()).Value().empty() && (co_await host->InspectSkills(true)).size() == 1,
+              "Disabled personal skill not confined to settings");
+      co_await SendSkill(host, ref, "disabled-skill", kit::ErrorCode::PermissionDenied);
+      host->OpenFolder(path);
+      co_await Ready(host);
+      host->SetFolderRead(*host->Folder(), true);
+      co_await Ready(host);
+      auto project = co_await SelectedSkill(host);
+      host->SetSkillEnabled({}, "format", true);
+      co_await Ready(host);
+      auto both = co_await host->ListSkills();
+      Require(both.Value().size() == 3 && both.Value()[0].ref == ref && both.Value()[1].ref == project,
+              "Personal and project skills shadowed each other");
+      bool closed = false;
+      host->RequestClose([&closed] { closed = true; });
+      co_await Until([&closed] { return closed; });
+      co_return;
+    }
     auto original = host->active.Get();
     host->OpenFolder(path + "/not-found");
     co_await Ready(host);

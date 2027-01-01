@@ -121,24 +121,25 @@ View WorkspaceTitleBar() {
 #endif
 #endif
   const auto workspace = UseService<Workspace>();
-  const bool tray_pref = state->Preference("tray_enabled") != "off";
-  const bool min_to_tray = state->Preference("minimize_to_tray") != "off";
-  const bool close_to_tray = state->Preference("close_action") == "tray";
 #if ARIAMIST_DESKTOP
+  const bool tray_pref = state->Preference("tray_enabled") != "off";
+  const bool close_to_tray = state->Preference("close_action") != "quit";
   const auto tray = UseApplication().SystemTray();
   const auto updates = UseService<Updates>();
   const bool ready = state->phase.Get() == Phase::Ready;
   const bool available = tray.IsAvailable();
   const bool tray_active = tray_pref && available;
-  window.OnCloseRequest([state, shell, window, tray, tray_pref, close_to_tray] {
-    if (!shell->force_quit && tray_pref && close_to_tray && tray.IsAvailable()) {
+  // Leave minimize to the OS. Only consume a close when the tray can restore this window.
+  window.OnCloseRequest([state, shell, window, tray, updates, tray_pref, close_to_tray] {
+    if (!shell->force_quit && state->phase.Get() == Phase::Ready && updates->step.Get() != UpdateStep::Installing &&
+        tray_pref && close_to_tray && tray.IsAvailable()) {
       shell->hidden = true;
       window.Hide();
-      return false;
+      return true;
     }
     shell->force_quit = false;
     return state->RequestClose([window] { window.Close(); });
-  });
+  }, tray_pref, close_to_tray);
   Lifecycle([updates, ready] {
     if (ready) UseApplicationTaskScope().Launch(updates->Startup());
   }, ready);
@@ -181,12 +182,6 @@ View WorkspaceTitleBar() {
   Lifecycle([shell, tray_active] {
     if (!tray_active && shell->hidden) shell->Show();
   }, tray_active);
-  window.OnMinimizeRequest([shell, window, tray, tray_pref, min_to_tray] {
-    if (!tray_pref || !min_to_tray || !tray.IsAvailable()) return false;
-    shell->hidden = true;
-    window.Hide();
-    return true;
-  });
 #else
   window.OnCloseRequest([state, window] {
     return state->RequestClose([window] { window.Close(); });

@@ -84,6 +84,7 @@ for action, alias in [("approve", "app"), ("deny", "kit"), ("undo", "app")]:
 calls["rule-change @app/docs/edit.txt"] = calls["approve @app/docs/edit.txt"]
 external_methods = []
 calls["use-skill"] = ("agentkit_read_skill", {})
+calls["personal-skill"] = ("agentkit_read_skill", {})
 prompts = set(calls) | {"ordinary", "revoked", "unsupported", "stale-skill", "revoked-skill"}
 turns = []
 errors = []
@@ -149,7 +150,16 @@ class Handler(BaseHTTPRequestHandler):
                 assert b"workspace-alpha" not in data
             assert b"unselected-guidance" not in data
             expected = ["read", "search", "shell", "edit", "revert_edit", "create", "run_command", "write_office"] if prompt in calls else []
-            if prompt == "use-skill":
+            if prompt == "personal-skill":
+                expected = ["agentkit_read_skill"]
+                assert b"selected-markdown" not in data
+                line = next(line for m in messages if m["role"] == "system"
+                            for line in m["content"].splitlines() if "personal-instructions" in line)
+                ref = json.loads(line)["ref"]
+                assert ref["id"] == "personal/format" and int(ref["version"])
+                calls[prompt][1].update(ref, path="references/sample.md")
+                assert (b"personal-reference" in data) == result
+            elif prompt == "use-skill":
                 expected.append("agentkit_read_skill")
                 line = next(line for m in messages if m["role"] == "system"
                             for line in m["content"].splitlines() if "selected-markdown" in line)
@@ -386,7 +396,12 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         thread.join()
         sys.exit(0)
 
+    personal = Path(temp, "personal")
+    personal.mkdir()
+    run("personal", root, personal / "test.sqlite3")
+    assert (personal / "skills").is_dir()
     run("folder", root)
+    assert Path(temp, "skills").is_dir()
     assert len(ports) == 1
     with socket.socket() as client:
         client.settimeout(1)
@@ -402,8 +417,12 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         db.execute("""INSERT OR REPLACE INTO ariamist_settings (key, value)
                       SELECT 'folder_trust/' || substr(key, 11), 'untrusted'
                       FROM ariamist_settings WHERE key GLOB 'workspace/*'""")
+    preview = ui_profile.parent / "skills/format/SKILL.md"
+    preview.parent.mkdir(parents=True)
+    preview.write_text("personal-preview")
     subprocess.run([sys.argv[1], "skills-ui", str(ui_profile)],
                    env=dict(os.environ, XDG_DATA_HOME=temp), check=True, timeout=25)
+    preview.unlink()
     with sqlite3.connect(Path(temp, "test.sqlite3")) as db:
         assert db.execute("SELECT removed,inserted FROM ariamist_file_receipts WHERE operation='edit' ORDER BY rowid").fetchall() == [
             ("green", "violet"), ("violet", "green"), (created_text, edited_text), ("temp/", "build/"), ("one\ntwo\nthree", "ONE\ntwo\nTHREE")]
@@ -458,6 +477,7 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         assert db.execute("SELECT count(*) FROM ariamist_file_receipts").fetchone() == (0,)
     assert "tools/list" in external_methods and "tools/call" not in external_methods
     assert [(prompt, result) for prompt, result, _ in turns] == [
+        ("personal-skill", False), ("personal-skill", True),
         ("ordinary", False), ("use-skill", False), ("use-skill", True), ("valid", False), ("valid", True),
         ("outside", False), ("outside", True), ("symlink", False), ("symlink", True),
         ("search", False), ("search", True), ("deny", False), ("deny", True), ("cancel", False),

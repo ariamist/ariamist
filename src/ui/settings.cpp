@@ -975,8 +975,7 @@ View GeneralSection(bool show_header = true) {
   const auto tray = UseApplication().SystemTray();
   const bool tray_available = tray.IsAvailable();
   const bool tray_enabled = state->Preference("tray_enabled") != "off";
-  const bool min_to_tray = state->Preference("minimize_to_tray") != "off";
-  const bool close_to_tray = state->Preference("close_action") == "tray";
+  const bool close_to_tray = state->Preference("close_action") != "quit";
   const std::vector<ChoiceItem> close_choices{
       {"close-quit", app::strings::settings_close_quit, ""},
       {"close-tray", app::strings::settings_close_tray, ""},
@@ -992,11 +991,6 @@ View GeneralSection(bool show_header = true) {
           state->SetPreference("tray_enabled", on ? "on" : "off");
         }).Key("setting-tray-enabled"),
         app::strings::settings_tray_desc),
-    SettingRow(app::strings::settings_minimize_tray,
-        Switch(min_to_tray).OnChanged([state](bool on) {
-          state->SetPreference("minimize_to_tray", on ? "on" : "off");
-        }).With(Enabled{tray_enabled && tray_available}).Key("setting-minimize-tray"),
-        app::strings::settings_minimize_desc),
     SettingRow(app::strings::settings_close_action,
         Select(close_choices, close_to_tray ? 1 : 0, ChoiceText)
             .OnChanged([state](std::size_t idx) {
@@ -1251,13 +1245,13 @@ View SettingsNav() {
     return NavRow(icon, label, [workspace, idx] {
       if (workspace->settings_section.Get() == idx) return;
       workspace->LeaveProvider([workspace, idx] { workspace->settings_section = idx; });
-    }, true, std::move(key), current == idx);
+    }, true, std::move(key), current == idx ? RowSelection::Sliding : RowSelection::None);
   };
   return Column {
     NavRow(app::images::ic_arrow_left, workspace->show_cloud.Get() ? app::strings::cloud_agent : app::strings::back_to_chats,
            [workspace] { workspace->LeaveProvider([workspace] { workspace->show_settings = false; }); },
            true, "settings-back"),
-    ScrollView(Column {
+    ScrollView(WithSlidingSelection(Column {
       item(kGeneral, app::images::ic_settings, app::strings::settings_general, "settings-nav-general"),
       item(kShortcuts, app::images::ic_keyboard, app::strings::settings_shortcuts, "settings-nav-shortcuts"),
       item(kCloud, app::images::ic_agents, app::strings::cloud_agent, "settings-nav-ami"),
@@ -1281,7 +1275,7 @@ View SettingsNav() {
       item(kPlugins, app::images::ic_plugin, app::strings::plugins, "settings-nav-plugins"),
 #endif
       item(kAbout, app::images::ic_info, app::strings::settings_about, "settings-nav-about"),
-    }.With(Spacing(3.0F), CrossAlign(CrossAxisAlignment::Stretch))).With(Grow(), ScrollBar()),
+    }.With(Spacing(3.0F), CrossAlign(CrossAxisAlignment::Stretch)), UseTheme())).With(Grow(), ScrollBar()),
   }.With(
       CrossAlign(CrossAxisAlignment::Stretch),
       Spacing(8.0F),
@@ -1368,7 +1362,8 @@ View SettingsPage() {
         const auto& entry = entries[i];
         const auto& preset = PresetFor(providers[i].models.front().endpoint.base_url.value_or(""));
         rows.push_back(NavRow(preset.logo, entry.literal, [choose, id = entry.key] { choose(id); },
-                              !state->busy, "provider-select/" + entry.key, target == entry.key));
+                              !state->busy, "provider-select/" + entry.key,
+                              target == entry.key ? RowSelection::Sliding : RowSelection::None));
       }
       provider_nav = Column {
         Row {
@@ -1376,8 +1371,9 @@ View SettingsPage() {
         }.With(Frame{.height = kHeaderHeight}, CrossAlign(CrossAxisAlignment::Center),
                Padding(EdgeInsets::Symmetric(8.0F, 0.0F))),
         NavRow(app::images::ic_plus, app::strings::provider_new, [choose] { choose("+"); },
-               !state->busy, "add-model", adding),
-        ScrollView(Column(std::move(rows)).With(Spacing(3.0F), CrossAlign(CrossAxisAlignment::Stretch)))
+               !state->busy, "add-model", adding ? RowSelection::Static : RowSelection::None),
+        ScrollView(WithSlidingSelection(
+            Column(std::move(rows)).With(Spacing(3.0F), CrossAlign(CrossAxisAlignment::Stretch)), theme))
             .With(Grow(), ScrollBar()),
       }.With(Frame{.width = std::clamp(available * 0.24F, 172.0F, 236.0F)},
              CrossAlign(CrossAxisAlignment::Stretch), Padding(EdgeInsets::Symmetric(8.0F, 0.0F)),
@@ -1592,7 +1588,7 @@ View ModelOptionRow(ModelOption option, State<std::set<std::string>> collapsed) 
       CrossAlign(CrossAxisAlignment::Center),
       Background(current ? WithAlpha(colors.primary, 0.10F) : Color::Transparent()),
       CornerRadius(theme.shapes.small),
-      SurfaceHover(theme, theme.shapes.small), Enabled{option.provider || !state->busy}
+      SurfaceHover(theme, theme.shapes.small), Enabled{option.provider || !state->ComposerBusy()}
   ).OnClick([state, collapsed, id, provider = option.provider] {
     if (provider) {
       collapsed.Update([&](auto& ids) {
@@ -1654,7 +1650,7 @@ View ModelPanel(PopupContext popup) {
       Text(app::strings::model, TextRole::Body).With(Grow()),
       !providers.empty() ? CompactPillButton(grouped ? app::strings::models_flat : app::strings::models_group,
           [state, grouped] { state->SetPreference("model_layout", grouped ? "flat" : "grouped"); },
-          grouped ? app::images::ic_list : app::images::ic_group, false, !state->busy, "picker-layout") : View{},
+          grouped ? app::images::ic_list : app::images::ic_group, false, !state->ComposerBusy(), "picker-layout") : View{},
     }.With(Padding(EdgeInsets::Symmetric(10.0F, 4.0F)), CrossAlign(CrossAxisAlignment::Center)),
     rows.empty() ? View{} : View(VirtualList(std::move(rows), [collapsed](const ModelOption& row) {
       return ModelOptionRow(row, collapsed);
@@ -1689,25 +1685,26 @@ View ComposerPicker(ViewHandle anchor) {
       : state->model_label.Get();
   const float max_label = std::clamp(UseWindow().ClientSize().width * 0.32F, 96.0F, 300.0F);
   View effort;
+  float gap = 0.0F;
   if (model && model->ref.id.value.starts_with("user-")) {
     const auto value = EffortText(state->pending_effort->value_or(model->reasoning_effort), model->endpoint.protocol);
     // Reserve one slot for all levels so dragging the slider never reflows the editor.
     const auto& type = theme.typography;
-    const TextStyle style{Font::System(type.label_large).WithWeight(type.label_weight)};
-    const auto width = UseTextMeasurer().MeasureText(UseString(app::strings::effort_medium), style).size.width;
-    effort = Row {
-      Text("·", TextRole::Label),
-      Text(value, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-          .With(Frame{.width = std::max(44.0F, width + 4.0F)}, Tooltip(value)).Key("picker-effort"),
-    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center), Foreground(theme.colors.on_surface_variant));
+    const TextStyle style{Font::FromFamily(type.family, type.label_large).WithWeight(type.label_weight),
+                          theme.colors.on_surface};
+    auto& measurer = UseTextMeasurer();
+    const auto width = measurer.MeasureText(UseString(app::strings::effort_medium), style).size.width;
+    gap = measurer.MeasureText(" ", style).size.width;
+    effort = Text(value, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+        .With(Frame{.width = std::max(44.0F, width + 4.0F)}, Foreground(theme.colors.on_surface_variant),
+              Tooltip(value)).Key("picker-effort");
   }
   return Row {
     Text(label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
         .With(Frame{.max_width = max_label}, Foreground(theme.colors.on_surface), Tooltip(label)),
     std::move(effort),
-    Icon(app::images::ic_chevron_down, 11.0F, theme.colors.on_surface_variant),
   }.With(
-      anchor, Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center),
+      anchor, Spacing(gap), CrossAlign(CrossAxisAlignment::Center),
       Padding(EdgeInsets::Symmetric(8.0F, 4.0F)), Frame{.height = kComposerActionSize},
       CornerRadius(kComposerActionRadius), SurfaceHover(theme, kComposerActionRadius), Enabled{!state->ComposerBusy()}
   ).OnClick([popup, anchor] {
@@ -1736,7 +1733,7 @@ View ModelPicker(ViewHandle anchor) {
   return Flow {
     ComposerAddMenu(),
     ComposerPicker(anchor),
-    !draft.skills->empty() ? Badge("skills/" + draft.skills->front().id.value, BadgeTone::Accent) : View{},
+    !draft.skills->empty() ? Badge(SkillLabel(draft.skills->front(), false), BadgeTone::Accent) : View{},
   }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center));
 }
 

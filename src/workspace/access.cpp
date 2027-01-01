@@ -237,18 +237,26 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
       const auto& actor = request.actor;
       const bool picker = action == DiscoverSkill && !actor.run && actor.kind == kit::ActionParty::Kind::User;
       const bool selected = action == ActivateSkill && actor.kind == kit::ActionParty::Kind::User;
-      if (!request.agent || request.agent->id != Assistant() || request.agent->version != 1 ||
-          actor.principal.value != "local-user" || !actor.session || !request.workspace ||
-          !request.skill || request.skill->source != SkillSourceId() || !self->grants_.contains(*actor.session)) {
+      if (!request.agent || request.agent->version != 1 || actor.principal.value != "local-user" ||
+          !actor.session || !request.skill || request.skill->source != SkillSourceId() ||
+          (!picker && (!actor.run || !request.run_configuration ||
+                       (request.recipient_model && request.recipient_model != request.run_configuration->model.id) ||
+                       (!selected && actor.kind != kit::ActionParty::Kind::Agent) ||
+                       (action == ActivateSkill && !selected)))) {
+        decision = Deny;
+      } else if (request.skill->id.value.starts_with(PersonalPrefix)) {
+        const auto name = request.skill->id.value.substr(PersonalPrefix.size());
+        if (!self->personal_root_ || !self->Available() || name.contains('/') || !ValidPath(name) ||
+            (request.agent->id != Assistant() && request.agent->id.value != "ariamist.assistant") ||
+            (!picker && !self->Supports(request.run_configuration->model)) ||
+            (self->skill_enabled_ && !self->skill_enabled_({}, name))) decision = Deny;
+      } else if (request.agent->id != Assistant() || !request.workspace || !self->grants_.contains(*actor.session)) {
         decision = Deny;
       } else {
         const auto& grant = self->grants_.at(*actor.session);
         if (!self->Granted(*actor.session, *request.workspace, grant.model) ||
             (self->skill_enabled_ && !self->skill_enabled_(*request.workspace, request.skill->id.value)) ||
-            (!picker && (!actor.run || !request.run_configuration || request.run_configuration->model != grant.model ||
-                         (request.recipient_model && request.recipient_model != grant.model.id) ||
-                         (!selected && actor.kind != kit::ActionParty::Kind::Agent) ||
-                         (action == ActivateSkill && !selected)))) decision = Deny;
+            (!picker && request.run_configuration->model != grant.model)) decision = Deny;
       }
     } else if ((action == DiscoverTool || action == PrepareTool || action == ExecuteTool) &&
                request.tool && request.tool->id == kAsk && !request.tool->catalog) {

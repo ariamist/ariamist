@@ -132,14 +132,16 @@ View ChatRow(kit::SessionSummary row, float indent_left, std::optional<SidebarRo
       .With(Grow(), Padding(EdgeInsets{.top = padding, .right = 7.0F, .bottom = padding, .left = 7.0F + indent_left}),
             Foreground(foreground), Indication{});
   auto surface = [&](View text, View button_view) {
-    return Row {
+    View surface = Row {
       std::move(text),
       std::move(button_view),
     }.With(CrossAlign(CrossAxisAlignment::Center),
            Padding(EdgeInsets{.right = 2.0F}),
            CornerRadius(theme.shapes.small),
-           Background(RowSurfaceColor(theme, selected, hovered)),
+           Background(selected && actions ? Color::Transparent() : RowSurfaceColor(theme, selected, hovered)),
            SurfaceFocusPress(theme, theme.shapes.small));
+    if (selected && actions) return std::move(surface).LayoutValue<SelectedRow>(row.id.value);
+    return surface;
   };
   if (!actions) return surface(std::move(label), {});
   auto show_menu = [=](std::optional<Point> position) {
@@ -929,9 +931,11 @@ View SidebarList() {
   }
   return Column {
     std::move(filter_header),
-    VirtualList(visible, [pages](const Branch& branch) { return BranchRow(branch, pages); })
-        .Controller(scroll)
-        .With(Grow(), SidebarFade{scroll, theme.colors.surface_container_low}, ScrollBar(), Spacing(2.0F)),
+    WithSlidingSelection(
+        VirtualList(visible, [pages](const Branch& branch) { return BranchRow(branch, pages); })
+            .Controller(scroll)
+            .With(Grow(), SidebarFade{scroll, theme.colors.surface_container_low}, ScrollBar(), Spacing(2.0F)),
+        theme),
     state->has_more ? SecondaryButton(app::strings::load_more, [state, projects, pages] {
       if (projects) state->LoadDirectory();
       else {
@@ -1114,7 +1118,7 @@ View Sidebar() {
       NavRow(app::images::ic_agents, app::strings::cloud_agent, [workspace] {
         workspace->compact_pane = CompactPane::Chat;
         workspace->show_cloud = true;
-      }, true, "sidebar-ami", workspace->show_cloud.Get()).With(Grow()),
+      }, true, "sidebar-ami", workspace->show_cloud.Get() ? RowSelection::Static : RowSelection::None).With(Grow()),
     }.With(Padding(EdgeInsets::Symmetric(8.0F, 0.0F))),
     Row {
       NavRow(app::images::ic_settings, app::strings::settings, [workspace] {
@@ -1149,7 +1153,7 @@ View ComposerAddMenu() {
   const auto project_id = state->Projects().Of(session_id).project;
   auto node = project_id.empty() ? nullptr : state->Projects().Find(project_id);
   const bool has_roots = node && !node->roots.empty();
-  const bool can_skill = folder && folder->granted && !state->UsingPreset();
+  const bool can_skill = !state->UsingPreset() && (state->PersonalSkillDirectory() || (folder && folder->granted));
   const bool can_image = state->CanUseImages() && picker;
   const bool can_folder = state->CanOpenFolder();
   const bool can_history = folder && folder->granted && chat;
@@ -1157,7 +1161,7 @@ View ComposerAddMenu() {
   const bool can_collab = state->Collaborative();
   const auto skill_label = draft.skills->empty()
       ? UseString(app::strings::skill_choose)
-      : "skills/" + draft.skills->front().id.value + " · v" + std::to_string(draft.skills->front().version);
+      : SkillLabel(draft.skills->front());
 
   return Row {
     Row {
@@ -1385,7 +1389,7 @@ View ContextPanel() {
   if (!draft.skills->empty()) {
     tools_card.push_back(Row {
       Icon(app::images::ic_skill, 13.0F, theme.colors.primary),
-      Text("skills/" + draft.skills->front().id.value + " · v" + std::to_string(draft.skills->front().version),
+      Text(SkillLabel(draft.skills->front()),
            TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)));
   }

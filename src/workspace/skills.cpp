@@ -5,9 +5,9 @@ namespace ariamist {
 namespace kit = huxerui::agentkit;
 
 namespace {
-const kit::AgentError stale{.code = kit::ErrorCode::Conflict, .message = "The selected workspace skill changed. Select it again.",
+const kit::AgentError stale{.code = kit::ErrorCode::Conflict, .message = "The selected skill changed. Select it again.",
                             .provider_code = "skill_changed"};
-const kit::AgentError denied{kit::ErrorCode::PermissionDenied, "Workspace skill access has expired."};
+const kit::AgentError denied{kit::ErrorCode::PermissionDenied, "Skill access has expired."};
 }
 
 kit::SkillSourceId WorkspaceAccess::SkillSourceId() { return {"workspace.skills"}; }
@@ -16,8 +16,25 @@ huxerui::Task<std::vector<SkillFiles>> WorkspaceAccess::ReadSkills(kit::SkillSou
                                                                    std::string id) {
   using List = std::vector<SkillFiles>;
   const auto& actor = request.actor;
-  if (!backend_.skills || !request.workspace || !actor.session || actor.principal.value != "local-user" ||
-      request.agent.id != Assistant() || request.agent.version != 1 || !grants_.contains(*actor.session))
+  if (!Available() || !backend_.skills || !actor.session || actor.principal.value != "local-user" ||
+      request.agent.version != 1) co_return List{};
+  // The picker uses an unbound query for personal packages. Runs may have a workspace
+  // binding even when the user selected a personal package.
+  if (id.starts_with(PersonalPrefix) || (id.empty() && !actor.run && !request.workspace)) {
+    if (!personal_root_ || (request.agent.id != Assistant() && request.agent.id.value != "ariamist.assistant"))
+      co_return List{};
+    if (!id.empty()) {
+      id.erase(0, PersonalPrefix.size());
+      if (id.empty() || id.contains('/') || !ValidPath(id)) co_return List{};
+    }
+    auto entries = co_await huxerui::RunWorker(backend_.skills, *personal_root_, std::move(id),
+                                               request.stop, std::stop_token{});
+    if (request.stop.stop_requested() || !Available()) co_return List{};
+    if (actor.run && skill_enabled_)
+      std::erase_if(entries, [&](const auto& entry) { return !skill_enabled_({}, entry.name); });
+    co_return entries;
+  }
+  if (!request.workspace || request.agent.id != Assistant() || !grants_.contains(*actor.session))
     co_return List{};
   const auto grant = grants_.at(*actor.session);
   auto folder = Lookup(*request.workspace);
@@ -43,8 +60,9 @@ kit::Async<std::vector<kit::SkillSummary>> WorkspaceAccess::ListAsync(kit::Skill
   std::vector<kit::SkillSummary> catalog;
   auto entries = co_await InspectSkills(request);
   for (const auto& entry : entries) {
-    if (skill_enabled_ && !skill_enabled_(*request.workspace, entry.name)) continue;
-    catalog.push_back({{SkillSourceId(), {entry.name}, entry.version}, entry.name,
+    if (skill_enabled_ && !skill_enabled_(request.workspace.value_or(WorkspaceId{}), entry.name)) continue;
+    auto id = request.workspace ? entry.name : std::string(PersonalPrefix) + entry.name;
+    catalog.push_back({{SkillSourceId(), {id}, entry.version}, entry.name,
                        "skills/" + entry.name + "/SKILL.md"});
   }
   co_return kit::AgentResult<std::vector<kit::SkillSummary>>::Success(std::move(catalog));

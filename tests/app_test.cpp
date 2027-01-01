@@ -174,6 +174,43 @@ struct Fixture {
   }
 };
 
+struct SelectionProbe {
+  State<bool> second{false};
+};
+
+View SelectionRoot() {
+  const bool second = UseService<SelectionProbe>()->second;
+  auto row = [](std::string id, bool selected) -> View {
+    View item = Stack {}.With(Frame{.height = 32.0F});
+    if (selected) return std::move(item).LayoutValue<ariamist::SelectedRow>(id);
+    return item;
+  };
+  return ariamist::WithSlidingSelection(Column {
+    row("first", !second),
+    Stack {}.With(Frame{.height = 80.0F}),
+    row("second", second),
+  }.With(CrossAlign(CrossAxisAlignment::Stretch)), ariamist::AriamistTheme(true));
+}
+
+void CheckSlidingSelection() {
+  std::shared_ptr<SelectionProbe> probe;
+  Application app(SelectionRoot, {.application_hooks = {
+    [&probe](ApplicationContext& context) { context.Provide(probe = std::make_shared<SelectionProbe>()); },
+  }});
+  UiTest ui(app, {.viewport = {220, 200}});
+  ui.Pump();
+  const auto first = ui.CaptureSnapshot();
+  probe->second = true;
+  ui.Pump();
+  ui.Pump(std::chrono::milliseconds(90));
+  const auto moving = ui.CaptureSnapshot();
+  ui.Pump(std::chrono::milliseconds(350));
+  const auto second = ui.CaptureSnapshot();
+  Check(first != second && moving != first && moving != second, "selection skipped its slide");
+  ui.Pump(std::chrono::milliseconds(350));
+  Check(ui.CaptureSnapshot() == second, "selection did not settle");
+}
+
 void CheckWorkspaceColors() {
   const auto luminance = [](Color color) {
     const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
@@ -182,6 +219,10 @@ void CheckWorkspaceColors() {
   for (bool dark : {false, true}) {
     const auto theme = ariamist::AriamistTheme(dark);
     const auto& colors = theme.colors;
+    const auto& type = theme.typography;
+    Check(type.body_small >= 13.0F && type.label_large >= type.body_small &&
+          type.body_medium > type.label_large && type.body_large > type.body_medium &&
+          type.title_large > type.body_large, "workspace text sizes lost their hierarchy");
     const double main = luminance(colors.surface);
     const double sidebar = luminance(colors.surface_container_low);
     Check(dark ? main < sidebar : main > sidebar, "main and sidebar brightness reversed");
@@ -191,7 +232,9 @@ void CheckWorkspaceColors() {
     for (Color bg : {colors.surface, colors.surface_container_low, colors.surface_container, selected, pressed}) {
       for (Color fg : {colors.on_surface, colors.on_surface_variant}) {
         const auto a = luminance(fg), b = luminance(bg);
-        Check((std::max(a, b) + 0.05) / (std::min(a, b) + 0.05) >= 4.5, "insufficient text contrast");
+        const double minimum = bg == selected || bg == pressed ? 5.5 : 7.0;
+        Check(fg.alpha == 1.0F && (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05) >= minimum,
+              "insufficient text contrast");
       }
     }
   }
@@ -413,7 +456,10 @@ void ConnectionsTest() {
 #endif
 
 void EchoTest(bool retry) {
-  if (!retry) CheckWorkspaceColors();
+  if (!retry) {
+    CheckSlidingSelection();
+    CheckWorkspaceColors();
+  }
   Fixture f(retry);
   auto& ui = f.ui;
   f.state->Start();
@@ -1112,6 +1158,34 @@ void CommandsTest() {
   }
   Check(compacted && !kept_old, "compaction summary not applied to next turn");
 
+  editor.Tap();
+  auto recall = [&](Key key, std::string_view expected, std::source_location at = std::source_location::current()) {
+    ui.PressKey(key);
+    ui.Pump();
+    if (editor.One().value != expected || !editor.One().focused)
+      throw std::runtime_error("Incorrect composer history at line " + std::to_string(at.line()) +
+                               ", got " + editor.One().value.value_or("<empty>"));
+  };
+  ui.PressKey(Key::ArrowUp, {.shift = true});
+  ui.Pump();
+  Check(editor.One().value.value_or("").empty(), "modified arrow entered history");
+  recall(Key::ArrowUp, "after");
+  recall(Key::ArrowUp, "hello");
+  recall(Key::ArrowUp, "hello");
+  recall(Key::ArrowDown, "after");
+  recall(Key::ArrowDown, "");
+  recall(Key::ArrowUp, "after");
+  editor.ReplaceText("after!");
+  recall(Key::ArrowUp, "after!");
+  editor.ReplaceText("after");
+  recall(Key::ArrowDown, "after");
+  editor.ReplaceText("line 1\nline 2");
+  recall(Key::ArrowUp, "line 1\nline 2");
+  f.state->SetPreference("draft_prediction", "off");
+  editor.ReplaceText("");
+  recall(Key::ArrowUp, "after");
+  Check(script->observed.size() == 3, "browsing history sent a request");
+
   editor.ReplaceText("/goal finish task");
   ui.PressKey(Key::Enter);
   f.Wait([&] {
@@ -1137,6 +1211,7 @@ void CommandsTest() {
 
   editor = ui.Find(UiSelector::Key("composer"));
   editor.Tap();
+  recall(Key::ArrowUp, "");
   editor.ReplaceText("/settings");
   ui.PressKey(Key::Enter);
   f.Wait([&] { return ui.Find(UiSelector::Key("settings-page")).Exists(); });
@@ -1716,6 +1791,10 @@ void LocaleTest(std::string_view mode, const char* path) {
     ui.PressKey(Key::Comma, primary);
     f.Wait([&] { return key("setting-language").Exists(); });
     ui.Pump(std::chrono::milliseconds(350));
+#if ARIAMIST_DESKTOP
+    Check(!key("setting-minimize-tray").Exists(), "Minimize should always use the system action");
+    Check(key("setting-close-action").Exists() && text("Hide to tray").Exists(), "Expected close to tray by default");
+#endif
     key("setting-send-mode").Tap();
     f.Wait([&] { return key("send-mode-queue").Exists(); });
     key("send-mode-queue").Tap();
@@ -1728,6 +1807,11 @@ void LocaleTest(std::string_view mode, const char* path) {
                         !key("compaction-model").Exists(); });
 #if ARIAMIST_DESKTOP
     key("settings-nav-skills").Tap();
+    f.Wait([&] { return key("skills-project").Exists(); });
+    if (state->PersonalSkillDirectory()) {
+      f.Wait([&] { return key("personal-skills-open").Exists(); });
+      key("skills-project").Tap();
+    }
     f.Wait([&] { return key("skills-open-folder").Exists(); });
     Check(!key("skills-refresh").Exists(), "Skills scanned without a folder");
     key("settings-nav-terminal").Tap();
@@ -1909,6 +1993,17 @@ void SkillSettingsTest(const char* path) {
   tap("settings-nav-skills");
   f.Wait([&] { return key("folder-read").Exists(); });
   Check(!key("skills-refresh").Exists(), "Skill settings bypassed authorization");
+  tap("skills-personal");
+  f.Wait([&] { return key("personal-skills-open").Exists() && key("skill-enabled-format").Exists(); });
+  Check(state->SkillEnabled({}, "format") && !state->SkillEnabled(folder.id, "format"),
+        "Personal and folder settings collided");
+  tap("skill-preview-format");
+  f.Wait([&] { return key("skill-instructions-format").Exists(); });
+  Check(key("skill-instructions-format").One().text == "personal-preview", "Leaked project skill preview");
+  tap("skill-enabled-format");
+  f.Wait([&] { return !state->busy && !state->SkillEnabled({}, "format"); });
+  tap("skills-project");
+  f.Wait([&] { return key("folder-read").Exists(); });
   state->SetFolderRead(folder, true);
   f.Wait([&] { return !state->busy && key("skill-enabled-format").Exists(); });
   Check(!state->SkillEnabled(folder.id, "format"), "Disabled skill setting not restored");
@@ -2212,6 +2307,10 @@ void ProviderTest(const char* path) {
   }
   Check(std::abs(key("model-picker").One().bounds.height - ariamist::kComposerActionSize) <= 0.5F &&
         !key("effort-picker").Exists(), "Expected one combined composer picker");
+  const auto labels = key("model-picker").Find(UiSelector::Type<Text>()).All();
+  Check(labels.size() == 2 && labels[1].bounds.x > labels[0].bounds.x + labels[0].bounds.width &&
+        !key("model-picker").Find(UiSelector::Type<Image>()).Exists(),
+        "model picker should display only the model and effort with a space between them");
   auto effort_is = [&](const std::string& name) {
     return key("effort-value").Exists() && key("effort-value").One().text == name;
   };
@@ -2246,6 +2345,23 @@ void ProviderTest(const char* path) {
   ui.Pump(std::chrono::milliseconds(250));
   const auto track = key("effort-slider").One().bounds;
   Check(track.height >= 42 && track.width > track.height * 4, "Expected a wide touch slider");
+  // Hold the pending frame explicitly. A fast SQLite commit can otherwise finish
+  // before the test observes HuxerUI's disabled opacity on the popup controls.
+  const auto panel = key("model-popup").One().bounds;
+  const auto chosen = key("picker-model/" + state->next->model->id.value);
+  const auto local = key("picker-model/ariamist.echo");
+  const auto layout = key("picker-layout");
+  state->pending_effort = std::string("low");
+  state->busy = true;
+  ui.Pump();
+  Check(effort_is("Low") && chosen.One().enabled && local.One().enabled && layout.One().enabled,
+        "saving effort dimmed the model list or grouping button");
+  Check(key("model-popup").One().bounds == panel && key("effort-slider").One().bounds == track,
+        "saving effort shifted the model popup");
+  state->pending_effort = std::nullopt;
+  state->busy = false;
+  ui.Pump();
+  Check(effort_is("Auto") && key("model-popup").One().bounds == panel, "effort rollback shifted the popup");
   const float y = track.y + track.height / 2;
   PointerEvent drag{.type = PointerEventType::Down, .pointer_id = 7, .position = {track.x + 8, y},
       .device_kind = PointerDeviceKind::Touch, .changed_button = PointerButton::Primary,

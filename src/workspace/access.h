@@ -204,6 +204,10 @@ public:
   static bool ValidPath(std::string_view path, bool include_hidden = false);
 
   static huxerui::agentkit::SkillSourceId SkillSourceId();
+  // Package directory names are single path components. Reserve a separate ID namespace.
+  static constexpr std::string_view PersonalPrefix = "personal/";
+  void SetPersonalSkillRoot(Directory root) { personal_root_ = std::move(root); }
+  const std::optional<Directory>& PersonalSkillRoot() const { return personal_root_; }
   void SetSkillFilter(std::function<bool(const WorkspaceId&, const std::string&)> enabled) {
     skill_enabled_ = std::move(enabled);
   }
@@ -216,6 +220,7 @@ public:
       huxerui::agentkit::SkillSourceRequest request, huxerui::agentkit::SkillRef skill, std::string path) override;
 
 private:
+  std::optional<Directory> personal_root_;
   std::function<bool(const WorkspaceId&, const std::string&)> skill_enabled_;
   huxerui::Task<std::vector<SkillFiles>> ReadSkills(huxerui::agentkit::SkillSourceRequest request, std::string id);
 #if ARIAMIST_DESKTOP

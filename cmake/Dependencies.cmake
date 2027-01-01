@@ -77,6 +77,13 @@ function(ariamist_use_library name)
     set(url "https://github.com/HuxerUI/Lib-${name}.git")
     ariamist_resolve("${name}" "${url}")
     huxerui_use_library(ariamist TARGET HuxerUI::${name} URL "${url}" COMMIT "${${name}_REVISION}")
+    # The iOS CLI reads Swift packages from the host library graph before Xcode runs.
+    if (HUXERUI_LIBRARY_GRAPH_ONLY AND name STREQUAL "LocalNetwork")
+        get_target_property(root HuxerUI::LocalNetwork SOURCE_DIR)
+        if (EXISTS "${root}/platform/ios/Package.swift")
+            ariamist_patch(LocalNetwork "${root}" localnetwork-ios-package.patch)
+        endif ()
+    endif ()
 endfunction()
 
 # Only patch our fetched dependency. Upstreamed patches pass the reverse check

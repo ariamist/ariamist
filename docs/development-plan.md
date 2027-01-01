@@ -16,7 +16,7 @@ Ariamist 从可恢复的多会话工作台起步，逐步提供受审批的工�
 
 - [x] 六端平台壳已建立。应用最低使用 C++23，CMake 通过 `huxerui_use_library` 引入 AgentKit。HuxerUI、Media、AlphaVideo、Markdown、RichEditor、AgentKit、SQLite、SecureStorage 及桌面端的 Archive 和 DesktopUpdater 在配置时跟随各自默认分支的最新提交。实际版本与兼容补丁见构建目录的 `ariamist-dependencies.txt`，解析逻辑见 [Dependencies.cmake](../cmake/Dependencies.cmake)。
 - [x] [ariamist.agent](../src/agent/runtime.cppm) 导出运行时接口。[运行时实现](../src/agent/runtime.cpp) 支持本地 Echo 和通过环境变量配置的 OpenAI 兼容 Chat Completions。[应用入口](../src/app.cpp) 挂载 `AgentChat` 并提供新建会话按钮。
-- [x] Linux Debug 已分别通过命名模块和头文件兼容构建，两种模式在 HuxerUI `a6a739e4` 上均通过 37 项本地离线测试。自动化见 [CTest 配置](../CMakeLists.txt) 与 [平台 CI](../.github/workflows/linux.yml)。Huxer Design 跟随系统明暗主题，Linux 实机已验证自定义标题栏、最小化到托盘、激活恢复及托盘退出。
+- [x] Linux Debug 已分别通过命名模块和头文件兼容构建，两种模式在 HuxerUI `a6a739e4` 上均通过 37 项本地离线测试。自动化见 [CTest 配置](../CMakeLists.txt) 与 [平台 CI](../.github/workflows/linux.yml)。Huxer Design 跟随系统明暗主题，Linux 实机已验证自定义标题栏、系统最小化、关闭到托盘、激活恢复及托盘退出。
 - **尚未验证**　Android 和 iOS 实机、生产签名升级，以及外部服务的多轮对话和工具调用。
 - **当前限制**　原生端使用 SQLite，Web 使用 IndexedDB，密钥仅在本次页面有效。桌面工作区会话可授权已保存的 Chat Completions 模型读取、搜索、创建和修改文件，以及在授权目录中运行 shell 命令。修改、回滚、创建文件、创建目录和 shell 命令默认需要逐次审批；shell 输出上限 128 KiB，超时或取消时终止进程组。普通聊天中支持工具调用的已保存 Chat Completions 模型可以委派分析与审阅，内置子任务没有工作区权限。MCP 需另行按会话、模型版本和工具授权。新添加的模型在重启后启用旁聊。系统密钥库实测覆盖 Linux Secret Service 和 Android 模拟器。
 
@@ -36,7 +36,7 @@ Ariamist 从可恢复的多会话工作台起步，逐步提供受审批的工�
 
 ### 1.0 运行时生命周期与测试
 
-Linux Debug 的 `ariamist.echo`、`retry`、`stream`、`cancel`、`failure`、`shutdown` 和 `capabilities` 均在模块开关两种模式下通过。用隔离数据目录执行 `huxerui run linux`，首屏显示 Huxer Design 深色主题和自定义标题栏。最小化后从系统托盘激活可恢复窗口，托盘菜单新建会话后活动 ID 改变，退出后进程正常结束。
+Linux Debug 的 `ariamist.echo`、`retry`、`stream`、`cancel`、`failure`、`shutdown` 和 `capabilities` 均在模块开关两种模式下通过。用隔离数据目录执行 `huxerui run linux`，首屏显示 Huxer Design 深色主题和自定义标题栏。最小化保留任务栏入口，关闭到托盘后从托盘激活可恢复窗口，托盘菜单新建会话后活动 ID 改变，退出后进程正常结束。
 
 - [x] 将 Echo 从运行时装配中独立出来。应用持有一个 `AgentRuntime`，拆开启动、打开会话、新建会话和关闭操作。启动期间合并重复请求，失败后允许重试。
 - [x] 在应用任务作用域中注册依赖并调用 `StartAsync()`。退出时停止接收新请求、释放页面订阅，在任务作用域失效前等待 `CloseAsync()`。页面切换只取消页面任务。
@@ -216,7 +216,7 @@ Linux 本地另以显式开启的 `live-probe` 完成一次外部 HTTPS Chat Com
 
 ### 2.4 Skills、旁聊与附件
 
-- [x] 实现 `SkillSource`，按授权目录发现 Markdown 技能并加载指定版本。输入框展示来源、版本与选中状态，资源读取受工作区策略约束。
+- [x] 实现 `SkillSource`，分别从应用数据目录下的个人技能库和已授权项目目录发现 Markdown 技能并加载指定版本。输入框展示来源、版本与选中状态，资源读取受工作区策略约束。
 - [x] 通过 `ApplicationContext::Provide()` 注册 `AgentChatSelection`。支持划词引用、临时旁聊和用户主动带回结论。旁聊仅获得获准的选区和显式附件。
 - [x] 接入 `AgentChatOptions::composer.attachment_import` 和附件暂存，按模型能力、类型及大小限制导入，提供预览、移除和失败提示。
 

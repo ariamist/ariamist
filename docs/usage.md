@@ -64,6 +64,8 @@ Turn on **Settings → General → Task notifications** to receive a local alert
 
 The app or browser tab must still be running. Mobile systems may suspend background work. Linux requires a desktop notification service on the session bus. Web requires a secure origin and browser support for page notifications. No push server is involved.
 
+On desktop, **Minimize** keeps the window in the taskbar or Dock. By default, **Close** hides it to the tray. Choose **Settings → General → When closing window → Quit Ariamist** to exit on close. If the tray is disabled or unavailable, closing the window always quits Ariamist.
+
 Right-click the desktop tray icon to show Ariamist, start a new chat or quit. On Windows and macOS, the menu follows the app's light or dark appearance. Windows uses the system menu in high contrast mode. On Linux, the desktop panel draws the menu using its own theme.
 
 To get a different answer after a reply finishes, send a follow-up with the changes you want. **Retry** is available for eligible failed requests.
@@ -296,6 +298,12 @@ Use **Next** and **Back** to review the group. **Skip** clears the current answe
 
 Each call can include up to six questions and eight options per question. The tool is available in regular and folder chats and eligible tool-enabled agent presets. Side chats, Echo, environment models and text-only providers do not offer it.
 
+### Input history
+
+With the main composer empty, press **↑** to recall the most recent message you sent in this chat. Press **↑** again for older messages and **↓** for newer ones. One more **↓** after the newest message clears the editor. Editing recalled text returns both keys to normal cursor movement until you clear the draft.
+
+History uses the messages loaded in the current conversation. It recalls only your text, leaving attachments and selected skills alone. Browsing works with predictions turned off and makes no model requests.
+
 ### Inline predictions
 
 In the main chat, type at the end of a draft and pause. Press **Tab** to insert a gray suggestion or **Esc** to dismiss it. Copying or sending the draft excludes the suggestion until you accept it. With no visible suggestion, Tab keeps its normal focus behavior.
@@ -387,15 +395,20 @@ Use **Add image**, paste an image or drop PNG and JPEG files into the main compo
 
 Draft images stay in memory. Submitting an image to a normal conversation stores its exact bytes in the local profile, including any embedded metadata. Click the image entry to preview it after restart. A normal follow-up does not automatically send the previous image again. Deleting the conversation removes the stored images. Side chats do not inherit images from the parent conversation. After the first side chat question you can paste or drop images into its separate composer when the session model accepts images. Side chat images live in memory until exit with a combined 16 MiB limit.
 
-## Workspace skills
+## Personal and folder skills
 
-In a desktop folder chat, open **Settings → Skills**. If the chat does not already have read access, review the folder and model before granting access. Put each skill in `skills/<name>/SKILL.md` under that folder. Refresh after adding or editing files. Search by name and expand a row to review the instructions and reference filenames locally.
+On desktop, open **Settings → Skills**. Choose a location for your skill.
 
-The switch controls availability in all chats using this folder. Disabling a skill leaves its files intact and hides it from the composer. If a draft already uses it, remove the skill or enable it again before sending. Each chat still needs its own folder access.
+- **Personal skills** are available across regular chats, including chats with no project. Ariamist creates a `skills` directory next to `ariamist.sqlite3` in its application data directory. Click **Open folder**, then add `<name>/SKILL.md` inside it. This gives the model no access to your other files.
+- **Folder skills** live in `skills/<name>/SKILL.md` in the current chat folder. Review the folder and model before granting read access. Each chat needs its own permission.
+
+Refresh after adding or editing files. Search by name and expand a row to review instructions and reference filenames locally. Select a model that supports tools to use a skill. In the composer, `personal/<name>` and `skills/<name>` distinguish packages with the same name.
+
+A personal skill switch applies across chats. A folder skill switch applies only to chats using that folder. Disabling a skill leaves its files intact and hides it from the composer. If a draft already uses it, remove the skill or enable it again before sending.
 
 Pick **Use in chat** to attach a skill to the current draft, or choose **+ → Choose skill** in the composer. The same menu includes **Manage skills** even when every skill is disabled. Only the selected instructions go to the model when you send the message. It can request text from the selected package’s `references/*.md` and `references/*.txt` with AgentKit’s skill reader. Ariamist does not run scripts from a skill.
 
-Changing the instructions or a reference invalidates the earlier version. Select the new version before sending again. Revoking folder access keeps the draft in the editor until you remove the skill or restore access. The desktop reader applies the existing folder restrictions and 64 KiB per-file limit, with up to 64 skill directories, 16 references per package and a 4 MiB discovery budget.
+Changing the instructions or a reference invalidates the earlier version. Select the new version before sending again. For folder skills, revoking access keeps the draft in the editor until you remove the skill or restore access. The desktop reader applies the existing folder restrictions and 64 KiB per-file limit, with up to 64 skill directories, 16 references per package and a 4 MiB discovery budget.
 
 ## MCP servers and tool access
 
