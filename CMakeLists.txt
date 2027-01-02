@@ -268,6 +268,11 @@ endif ()
 if (NOT EMSCRIPTEN)
     set(HUXERUI_LOCALNETWORK_BUILD_WEB_BRIDGE OFF CACHE BOOL "Ariamist uses native paired streams")
     ariamist_use_library(LocalNetwork)
+    if (IOS AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
+        # ZXing imports Threads in a child directory. HuxerUI walks the link
+        # graph here and would otherwise emit -lThreads::Threads in link.rsp.
+        find_package(Threads REQUIRED)
+    endif ()
     ariamist_use_library(QRCode)
     if (ANDROID OR IOS OR HUXERUI_LIBRARY_GRAPH_ONLY)
         ariamist_use_library(AudioCapture)
