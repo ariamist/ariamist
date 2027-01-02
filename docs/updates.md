@@ -10,11 +10,11 @@ With a verification key and a supported self-managed installation, select **Down
 
 ## GitHub Actions release builds
 
-`.github/workflows/linux.yml` resolves HuxerUI and all `Lib-*` dependencies to their upstream default-branch `HEAD` at configure time (recorded in each build's `ariamist-dependencies.txt`); subsequent test steps in the same job reuse those resolved revisions with `ARIAMIST_OFFLINE=ON` so tests run against the exact packaged sources. Standard branch pushes, pull requests and `workflow_dispatch` run the six-target build matrix without publishing a release. Pushing a `v*` tag (for example `v0.1.0`) or running `workflow_dispatch` with a non-empty `release_tag` also runs the **Publish GitHub Release** job once the build matrix finishes.
+`.github/workflows/linux.yml` resolves HuxerUI and all `Lib-*` dependencies to their upstream default-branch `HEAD` at configure time (recorded in each build's `ariamist-dependencies.txt`). Subsequent test steps in the same job reuse those resolved revisions with `ARIAMIST_OFFLINE=ON` so tests run against the exact packaged sources. Standard branch pushes, pull requests and `workflow_dispatch` run the six-target build matrix without publishing a release. A version tag or workflow dispatch with a matching `release_tag` publishes each platform after its own checks pass. The [release naming table](build.md#publishing-a-tag) lists the public filenames. The CI archive retains the original toolchain filenames.
 
-For automated publishing push the existing `v*` tag to the remote; `gh release create` intentionally omits `--target` so GitHub does not demand a `workflows` scope on commits that edit workflow files. On Windows, host tests copy built DLLs next to `ariamist_tests.exe` before running CTest so `0xc0000135` loader failures do not occur.
+The publisher uses the existing tag and checks its commit before uploading. On Windows, host tests copy built DLLs next to `ariamist_tests.exe` before running CTest.
 
-macOS, iOS and Web matrix legs are non-blocking (`continue-on-error: true`): macOS runner quota/signing and Web builds are optional for CI releases and their failure never blocks publishing. The release job always runs after the matrix, collects the packages that were produced, and requires a Windows installer plus Linux DEB/RPM packages so an incomplete desktop build fails loudly instead of publishing an empty release. Attached packages are the Windows setup executable, Linux RPM and DEB and split Android release APKs (`arm64-v8a` and `x86_64`). When the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` (plus optional `ANDROID_KEY_PASSWORD`) are configured, CI signs and verifies both APKs into `ariamist-<version>-android-<abi>.apk` using a temporary file outside the checkout and deletes it at the end of the job. Without those secrets, CI emits unsigned APKs (`ariamist-<version>-android-<abi>-unsigned.apk`) so they can be signed externally. Never commit a release keystore or generate an ephemeral key for user-facing releases, because Android requires a consistent signing certificate across upgrades. The Web bundle archive and macOS DMG are attached only if their respective non-blocking jobs succeeded. iOS simulator builds are not uploaded as user packages. Note that GitHub Releases created by CI contain CI build outputs, not the Ed25519-signed `update-manifest.json` produced by the offline release tool described above.
+Android CI uses `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and optionally `ANDROID_KEY_PASSWORD` to sign and verify both APKs. Keep the release keystore outside the repository and use the same signing certificate for upgrades. Without signing secrets, the APKs keep the `-unsigned` suffix for external signing. iOS simulator builds stay in Actions. Automated releases omit the offline `update-manifest.json` described below.
 
 ## Preparing a desktop release
 
@@ -24,10 +24,12 @@ Build the offline release tool with `cmake --build build --target ariamist_relea
 
 ```bash
 build/ariamist_release prepare candidate \
-  dist/linux/ariamist-0.1.0.AppImage linux-build/ariamist-build.txt \
-  dist/windows/ariamist-Setup-0.1.0.exe windows-build/ariamist-build.txt \
-  dist/macos/ariamist-0.1.0.dmg macos-build/ariamist-build.txt
+  dist/linux/ariamist-0.1.0-linux-x86_64.AppImage linux-build/ariamist-build.txt \
+  dist/windows/ariamist-0.1.0-windows-x86_64.exe windows-build/ariamist-build.txt \
+  dist/macos/ariamist-0.1.0-macos-arm64.dmg macos-build/ariamist-build.txt
 ```
+
+The release tool normalizes input names when staging packages. For example, `x64` in the updater protocol and signing payload maps to `x86_64` in the public package filename.
 
 Choose a new output directory. The tool creates it and refuses to reuse an existing directory. For each `candidate/<platform>-<arch>.payload`, have the external signer sign the exact file bytes using Ed25519. Put the standard single-line Base64 signature in the matching `.sig` file, for example `candidate/linux-x64.sig`. Keep private keys out of the build and staging directories. Then run
 

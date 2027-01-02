@@ -232,9 +232,9 @@ const boundaries = [
       </div>
       {linuxVersion && <p id="download">
         {zh ? '也可以直接下载并安装 ' : 'You can also download and install the '}
-        <a href={`apt/pool/main/ariamist-${linuxVersion}.deb`}>DEB</a>
+        <a href={`apt/pool/main/ariamist-${linuxVersion}-linux-x86_64.deb`}>DEB</a>
         {zh ? ' 或 ' : ' or '}
-        <a href={`rpm/ariamist-${linuxVersion}.rpm`}>{zh ? '已签名的 RPM' : 'signed RPM'}</a>
+        <a href={`rpm/ariamist-${linuxVersion}-linux-x86_64.rpm`}>{zh ? '已签名的 RPM' : 'signed RPM'}</a>
         {zh ? '。首次安装会配置软件源和公钥，可跳过上面的脚本。Fedora 可能要求先确认' :
           '. The first install sets up the repository and key, so you can skip the script. Fedora may ask you to confirm the '}
         <a href="ariamist.asc">{zh ? '签名公钥' : 'signing key'}</a>{zh ? '。' : '.'}

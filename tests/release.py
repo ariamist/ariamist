@@ -88,6 +88,10 @@ with TemporaryDirectory() as temp:
     result = json.loads(manifest.read_bytes())
     assert result["schema_version"] == 1 and result["version"] == "1.2.3" and result["channel"] == "stable"
     assert len(result["assets"]) == len(assets)
+    assert {p.name for p in output.iterdir()} == {
+        "update-manifest.json", "ariamist-1.2.3-linux-x86_64.AppImage",
+        "ariamist-1.2.3-windows-x86_64.exe", "ariamist-1.2.3-macos-arm64.dmg",
+    }
     for item in result["assets"]:
         package, = [file for file in output.iterdir() if file.name == item["url"].split("/")[-1]]
         assert item["url"] == "https://github.com/ariamist/ariamist/releases/download/v1.2.3/" + package.name

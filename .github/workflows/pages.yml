@@ -66,7 +66,7 @@ jobs:
           version=$(dpkg-deb -f "$RUNNER_TEMP"/packages/apt/pool/main/*.deb Version)
           ARIAMIST_LINUX_VERSION="$version" npm run build
           test -s dist/index.html && test -s dist/en.html
-          for file in "apt/pool/main/ariamist-$version.deb" "rpm/ariamist-$version.rpm"; do
+          for file in "apt/pool/main/ariamist-$version-linux-x86_64.deb" "rpm/ariamist-$version-linux-x86_64.rpm"; do
             test -s "$RUNNER_TEMP/packages/$file"
             grep -Fq "$file" dist/index.html
             grep -Fq "$file" dist/en.html
@@ -75,6 +75,11 @@ jobs:
           grep -Fxq "  key_sha256=$(sha256sum dist/ariamist.asc | cut -d ' ' -f1)" dist/install.sh
           cmp dist/ariamist.asc "$RUNNER_TEMP/packages/ariamist.asc"
           mv "$RUNNER_TEMP"/packages/{apt,rpm} dist/
+          # Keep cached 0.1.18 repository indexes usable during the filename transition.
+          if [[ "$version" == 0.1.18 ]]; then
+            cp dist/apt/pool/main/ariamist-$version{-linux-x86_64,}.deb
+            cp dist/rpm/ariamist-$version{-linux-x86_64,}.rpm
+          fi
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site/dist

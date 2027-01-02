@@ -29,7 +29,7 @@ curl -fsSL https://ariamist.github.io/ariamist/install.sh | sudo sh
 
 安装后可在终端运行 `ariamist` 启动桌面应用。0.1.13 及更早版本可运行 `/usr/lib/org.ariamist.app/bin/ariamist`。
 
-也可以从[官网](https://ariamist.github.io/ariamist/#download)下载 DEB 或已签名的 RPM，在下载目录执行 `sudo apt install ./ariamist-<版本号>.deb` 或 `sudo dnf install ./ariamist-<版本号>.rpm`，将 `<版本号>` 换成实际版本。首次安装会配置软件源和随包公钥，保留已有的自定义配置，无需再运行上面的脚本。若系统要求先信任签名公钥，请核对[公钥指纹](docs/build.md#linux-package-repositories)。
+也可以从[官网](https://ariamist.github.io/ariamist/#download)下载 DEB 或已签名的 RPM，在下载目录执行 `sudo apt install ./ariamist-<版本号>-linux-x86_64.deb` 或 `sudo dnf install ./ariamist-<版本号>-linux-x86_64.rpm`，将 `<版本号>` 换成实际版本。首次安装会配置软件源和随包公钥，保留已有的自定义配置，无需再运行上面的脚本。若系统要求先信任签名公钥，请核对[公钥指纹](docs/build.md#linux-package-repositories)。
 
 从源码构建时，先安装 Git、HuxerUI CLI、CMake、支持 C++23 的编译器和[系统依赖](docs/build.md#prerequisites)。首次构建需要联网。
 
@@ -80,7 +80,7 @@ Run `sudo apt install ariamist` or `sudo dnf install ariamist`. Your distributio
 
 Run `ariamist` in a terminal to launch the desktop app. For version 0.1.13 and earlier, use `/usr/lib/org.ariamist.app/bin/ariamist`.
 
-Alternatively, download the DEB or signed RPM from the [website](https://ariamist.github.io/ariamist/en.html#download). In the download directory, run `sudo apt install ./ariamist-<version>.deb` or `sudo dnf install ./ariamist-<version>.rpm` with the actual version. The first installation configures the repository and bundled public key, preserving custom settings. You can skip the setup script. If prompted to trust the signing key, check its [fingerprint](docs/build.md#linux-package-repositories).
+Alternatively, download the DEB or signed RPM from the [website](https://ariamist.github.io/ariamist/en.html#download). In the download directory, run `sudo apt install ./ariamist-<version>-linux-x86_64.deb` or `sudo dnf install ./ariamist-<version>-linux-x86_64.rpm` with the actual version. The first installation configures the repository and bundled public key, preserving custom settings. You can skip the setup script. If prompted to trust the signing key, check its [fingerprint](docs/build.md#linux-package-repositories).
 
 To build from source on Linux, install Git, the HuxerUI CLI, CMake, a C++23 compiler and the [system dependencies](docs/build.md#prerequisites). The first build requires internet access.
 

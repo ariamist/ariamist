@@ -103,7 +103,17 @@ For Android, install JDK 17, SDK Build Tools 35.0.0, the SDK emulator and the AP
 
 For a version tag such as `v0.1.12`, the [per-platform workflow](../.github/workflows/platform.yml) publishes each platform immediately after its own checks pass. Build jobs have read access and archive diagnostic files even on failure. A separate upload job downloads only its validated artifact, checks that the tag matches the project version and the checked-out commit, and uploads only that platform's packages. The first publisher creates the release if needed. Existing release notes are preserved.
 
-Windows publishes the installer, Linux publishes `ariamist-<version>.deb` and `ariamist-<version>.rpm`, macOS publishes a DMG, Android publishes two lowercase `.apk` files and Web publishes a tarball. Unsigned APKs keep the `-unsigned` suffix. The iOS simulator archive stays in Actions. To retry just one platform, select it in **Run workflow** and specify `release_tag` with a ref that points at that tag's commit. For example, run `gh workflow run linux.yml --ref v0.1.12 -f platform=macos -f release_tag=v0.1.12`. Run `python3 tests/stage_release.py` to check package selection locally.
+Starting with 0.1.18, public packages use `ariamist-<version>-<platform>-<architecture>.<extension>`. The upload job uses the target build report for desktop and Web packages and the verified ABI of each split APK for Android. Only unsigned APKs add `-unsigned` before the extension.
+
+| Platform | Architecture | Extensions |
+| --- | --- | --- |
+| Windows | `x86_64` | `.exe` |
+| macOS | `arm64` | `.dmg` |
+| Linux | `x86_64` | `.deb`, `.rpm` |
+| Android | `arm64`, `x86_64` | `.apk` |
+| Web | `wasm32` | `.tar.gz` |
+
+The iOS simulator archive stays in Actions. To retry just one platform, select it in **Run workflow** and specify `release_tag` with a ref that points at that tag's commit. For example, run `gh workflow run linux.yml --ref v0.1.12 -f platform=macos -f release_tag=v0.1.12`. Run `python3 tests/stage_release.py` to check package selection locally.
 
 ## Project site
 

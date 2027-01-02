@@ -24,12 +24,16 @@ assert "Name=Ariamist" in (platform / "linux/package/ariamist.desktop").read_tex
 assert "<title>Ariamist</title>" in (platform / "web/index.html.in").read_text(encoding="utf-8")
 
 
-def check(target, files, expected):
+def check(target, files, expected, arches=()):
     with tempfile.TemporaryDirectory() as tmp:
         artifact = Path(tmp, "artifact")
         artifact.mkdir()
         for name in files + ["host.txt", "build-report.patch"]:
             (artifact / name).write_text(name)
+        for i, arch in enumerate(arches):
+            report = artifact / f"build-{i}" / "ariamist-build.txt"
+            report.parent.mkdir()
+            report.write_text(f"target={target}\nversion=1.2.3\narchitecture={arch}\n")
         out = Path(tmp, "staged")
         run = subprocess.run([sys.executable, script, artifact, out, "1.2.3", target],
                              capture_output=True, text=True)
@@ -40,24 +44,28 @@ def check(target, files, expected):
             assert {p.name: p.read_text() for p in out.iterdir()} == expected, target
 
 
-for target, files in [
-    ("windows", ["ariamist-Setup-1.2.3.exe"]),
-    ("linux", ["ariamist-1.2.3.deb", "ariamist-1.2.3.rpm"]),
-    ("macos", ["ariamist-1.2.3.dmg"]),
+for target, raw, arch, files in [
+    ("windows", "AMD64", "x86_64", ["ariamist-Setup-1.2.3.exe"]),
+    ("windows", "ARM64", "arm64", ["ariamist-Setup-1.2.3.exe"]),
+    ("linux", "x86_64", "x86_64", ["ariamist-1.2.3.deb", "ariamist-1.2.3.rpm"]),
+    ("linux", "amd64", "x86_64", ["org.ariamist.app-1.2.3.deb", "org.ariamist.app-1.2.3.rpm"]),
+    ("macos", "arm64", "arm64", ["ariamist-1.2.3.dmg"]),
 ]:
-    check(target, files + ["application.tar.gz"], {name: name for name in files})
-    check(target, files[:-1], None)
-
-legacy = {f"ariamist-1.2.3.{ext}": f"org.ariamist.app-1.2.3.{ext}" for ext in ("deb", "rpm")}
-check("linux", list(legacy.values()), legacy)
-check("linux", list(legacy.values()) + list(legacy), None)
+    expected = {f"ariamist-1.2.3-{target}-{arch}{Path(name).suffix}": name for name in files}
+    check(target, files + ["application.tar.gz"], expected, [raw])
+    check(target, files[:-1], None, [raw])
+    check(target, files + ["extra-" + files[0]], None, [raw])
+    check(target, files, None)
+    check(target, files, None, ["x86_64", "arm64"])
+    check(target, files, None, ["unknown"])
 
 for suffix in ("", "-unsigned"):
-    packages = {f"ariamist-1.2.3-android-{abi}{suffix}.apk": f"ariamist-{abi}-release{suffix}.apk"
-                for abi in ("arm64-v8a", "x86_64")}
+    packages = {f"ariamist-1.2.3-android-{arch}{suffix}.apk": f"ariamist-{abi}-release{suffix}.apk"
+                for abi, arch in (("arm64-v8a", "arm64"), ("x86_64", "x86_64"))}
     check("android", list(packages.values()), packages)
     check("android", list(packages.values())[:1], None)
 
-check("web", ["application.tar.gz"], {"ariamist-1.2.3-web.tar.gz": "application.tar.gz"})
-check("web", [], None)
+check("web", ["application.tar.gz"], {"ariamist-1.2.3-web-wasm32.tar.gz": "application.tar.gz"}, ["wasm32"])
+check("web", ["application.tar.gz"], None, ["AMD64"])
+check("web", [], None, ["wasm32"])
 check("ios", ["application.zip"], None)

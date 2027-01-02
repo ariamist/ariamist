@@ -86,12 +86,14 @@ Package FromReport(std::string_view text) {
     asset.format = du::PackageFormat::MacOsDmg;
     suffix = ".dmg";
   } else throw std::runtime_error("Unsupported update target");
-  if (arch == "x86_64" || arch == "AMD64" || arch == "x64") asset.architecture = du::Architecture::X64;
+  if (arch == "x86_64" || arch == "AMD64" || arch == "amd64" || arch == "x64") asset.architecture = du::Architecture::X64;
   else if (arch == "arm64" || arch == "aarch64" || arch == "ARM64") asset.architecture = du::Architecture::Arm64;
   else if (arch == "x86" || arch == "i686" || arch == "Win32") asset.architecture = du::Architecture::X86;
   else throw std::runtime_error("Unsupported or ambiguous architecture");
   auto id = os + "-" + std::string(du::ToString(asset.architecture));
-  auto name = std::string(os == "windows" ? "ariamist-Setup-" : "ariamist-") + version->ToString() + "-" + id + suffix;
+  // Keep the updater's protocol identifier (x64) separate from the public filename.
+  const auto public_arch = asset.architecture == du::Architecture::X64 ? "x86_64" : du::ToString(asset.architecture);
+  auto name = "ariamist-" + version->ToString() + "-" + os + "-" + std::string(public_arch) + suffix;
   asset.url = "https://github.com/ariamist/ariamist/releases/download/v" + version->ToString() + "/" + name;
   return {*version, std::move(asset), id, name, fields["update_key_sha256"]};
 }
