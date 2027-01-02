@@ -144,6 +144,8 @@ void Finalize(const fs::path& root, std::string_view key) {
   if (targets.empty()) throw std::runtime_error("Missing release targets");
   Batch batch;
   Json assets = Json::array();
+  std::map<std::string, std::string> signatures;
+  std::string checksums;
   std::set<fs::path> expected;
   for (const auto& id : targets) {
     if (id.empty() || id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != id.npos)
@@ -159,6 +161,8 @@ void Finalize(const fs::path& root, std::string_view key) {
       throw std::runtime_error("Signature did not verify for " + id);
     const auto& asset = package.asset;
     expected.insert(package.name);
+    checksums += asset.sha256_hex + "  " + package.name + "\n";
+    signatures.emplace(package.name, signature);
     assets.push_back({{"platform", du::ToString(asset.platform)}, {"arch", du::ToString(asset.architecture)},
                       {"format", du::ToString(asset.format)}, {"url", asset.url}, {"sha256", asset.sha256_hex},
                       {"size", *asset.size_bytes}, {"ed25519_sig", signature}});
@@ -167,6 +171,10 @@ void Finalize(const fs::path& root, std::string_view key) {
     if (!expected.erase(file.path().filename())) throw std::runtime_error("Unexpected file in packages directory");
   if (!expected.empty()) throw std::runtime_error("Missing package");
   Json manifest = {{"schema_version", 1}, {"channel", "stable"}, {"version", batch.version}, {"assets", assets}};
+  // GitHub fallback uses the same canonical Ed25519 payload as the manifest.
+  for (const auto& [name, signature] : signatures)
+    Write(root / "packages" / (name + ".sig"), signature + "\n");
+  Write(root / "packages/SHA256SUMS", checksums);
   Write(root / "packages/update-manifest.json", manifest.dump(2) + "\n");
 }
 } // namespace ariamist::release

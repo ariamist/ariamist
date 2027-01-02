@@ -10,7 +10,8 @@
 #include <sys/xattr.h>
 #include <fcntl.h>
 #include <fstream>
-#include <set>
+#include <map>
+#include <tuple>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -340,17 +341,26 @@ kit::AgentResult<CommandOutput> RunShellPosix(int root, const std::string& comma
 
 std::vector<ShellOption> ListShells() {
   std::vector<ShellOption> result;
-  std::set<std::string> seen;
+  // /bin and /usr/bin may be aliases. Keep sh and bash distinct even when
+  // they refer to the same binary, since argv[0] can change shell behavior.
+  std::map<std::tuple<std::string, dev_t, ino_t>, std::size_t> seen;
   auto add = [&](std::string path) {
     while (!path.empty() && (path.back() == '\r' || path.back() == '\n' || path.back() == ' ' || path.back() == '\t'))
       path.pop_back();
     std::size_t start = 0;
     while (start < path.size() && (path[start] == ' ' || path[start] == '\t')) ++start;
     if (start > 0) path.erase(0, start);
-    if (path.empty() || path.front() != '/' || path.front() == '#' || !seen.insert(path).second) return;
+    if (path.empty() || path.front() != '/') return;
     struct stat info{};
     if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || access(path.c_str(), X_OK) != 0) return;
-    result.push_back({path, path.substr(path.rfind('/') + 1)});
+    const auto name = path.substr(path.rfind('/') + 1);
+    auto [it, inserted] = seen.try_emplace(std::tuple{name, info.st_dev, info.st_ino}, result.size());
+    if (inserted) result.push_back({path, name});
+    else {
+      auto& item = result[it->second];
+      if (item.id != path && std::ranges::find(item.aliases, path) == item.aliases.end())
+        item.aliases.push_back(path);
+    }
   };
   if (std::ifstream file("/etc/shells"); file.is_open()) {
     std::string line;
@@ -364,6 +374,13 @@ std::vector<ShellOption> ListShells() {
   std::ranges::sort(result, [](const ShellOption& a, const ShellOption& b) {
     return a.label == b.label ? a.id < b.id : a.label < b.label;
   });
+  for (std::size_t i = 0; i < result.size();) {
+    auto end = i + 1;
+    while (end < result.size() && result[end].label == result[i].label) ++end;
+    if (end > i + 1)
+      for (auto j = i; j < end; ++j) result[j].label = result[j].id;
+    i = end;
+  }
   return result;
 }
 

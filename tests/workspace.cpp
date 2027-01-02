@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 
 namespace ariamist {
@@ -281,11 +282,19 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
     co_await Until([chat] { return chat->Snapshot() != nullptr; });
     const auto session = host->active->value;
     if (mode == "projects") {
+      auto shells = co_await host->AvailableShells();
+      std::set<std::string> labels;
+      for (const auto& shell : shells)
+        Require(labels.insert(shell.label).second, "Duplicate shell in settings: " + shell.label);
       ariamist::ModelVersion model{{}, {"openai", "workspace", "chat-completions", base}, ""};
       host->SaveModel(model, token);
       co_await Ready(host);
       host->SelectModel(host->Models().back().ref.id);
       co_await Ready(host);
+      co_await Send(host, "locked-tools", true);
+      Require(!host->Folder() && !chat->Snapshot()->tools.empty() &&
+              chat->Snapshot()->tools.back().state == kit::ToolCallState::Denied,
+              "Discovering a locked tool must not give the model access");
       host->OpenFolder(path, {}, {}, true, kit::SessionId{"stale"});
       Require(!host->busy && !host->Folder(), "A stale picker attached a folder to another chat");
       host->OpenFolder(path, {}, {}, false, host->active.Get());
@@ -320,6 +329,16 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
       host->SetFolderRead(*host->Folder(), true);
       co_await Ready(host);
       co_await Send(host, "only-app @app/docs/edit.txt", true);
+      const auto prior = chat->Snapshot();
+      auto last_user = std::ranges::find(prior->messages.rbegin(), prior->messages.rend(),
+                                         kit::MessageAuthor::User, &kit::Message::author);
+      Require(last_user != prior->messages.rend(), "Missing user message before rewind");
+      std::string restored;
+      host->RewindTo(*last_user, false, [&](std::string draft) { restored = std::move(draft); });
+      co_await Ready(host);
+      Require(host->active->value == session && host->conversation.Get() == chat &&
+              host->Projects().Of(session) == tree.Of(session) && host->Folder() && host->Folder()->granted &&
+              restored == "only-app @app/docs/edit.txt", "Rewind lost the project, folder grant or draft");
       tree.chats[session].current = second;
       host->SaveProjects(tree);
       co_await Ready(host);

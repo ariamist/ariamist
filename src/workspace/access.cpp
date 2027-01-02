@@ -196,13 +196,15 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
     const auto action = request.capability;
     const auto* preset = request.agent && self->presets_.contains(request.agent->id) ?
                          &self->presets_.at(request.agent->id) : nullptr;
-    const auto allowed = [&] {
+    const auto valid_actor = [&] {
       return request.agent && (preset ? preset->ref == request.agent :
              (request.agent->id == Assistant() || request.agent->id.value == "ariamist.assistant") && request.agent->version == 1) &&
              request.actor.kind == kit::ActionParty::Kind::Agent && request.actor.agent == request.agent &&
              request.actor.session && request.actor.run && request.run_configuration &&
-             (!request.recipient_model || request.recipient_model == request.run_configuration->model.id) &&
-             self->Anchored(*request.actor.session, request.workspace, request.run_configuration->model);
+             (!request.recipient_model || request.recipient_model == request.run_configuration->model.id);
+    };
+    const auto allowed = [&] {
+      return valid_actor() && self->Anchored(*request.actor.session, request.workspace, request.run_configuration->model);
     };
     const bool edit_source = !request.sources.empty() && std::ranges::all_of(request.sources, [](const auto& slice) {
       const auto* ref = std::get_if<kit::ArtifactRef>(&slice.source);
@@ -259,6 +261,24 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
             (!picker && request.run_configuration->model != grant.model)) decision = Deny;
       }
     } else if ((action == DiscoverTool || action == PrepareTool || action == ExecuteTool) &&
+               request.tool && request.tool->id.value == "send_to_main" && !request.tool->catalog) {
+      const auto& actor = request.actor;
+      const auto& call = request.invocation;
+      decision = Deny;
+      if (!request.workspace && request.agent && request.agent->version == 1 && request.tool->version == 1 &&
+          actor.kind == kit::ActionParty::Kind::Agent && actor.agent == request.agent && actor.session && actor.run &&
+          request.run_configuration && self->ToolCapable(request.run_configuration->model) &&
+          request.agent->id.value == "ariamist.panel." + request.run_configuration->model.id.value) {
+        if (action == DiscoverTool) decision = Allow;
+        else if (call && call->tool == *request.tool && call->effect == kit::ToolEffect::ExternalSubmit &&
+                 call->session == actor.session && call->run == actor.run && call->call == actor.call &&
+                 call->actor.agent == actor.agent && !call->workspace) {
+          if (action == PrepareTool && call->phase == kit::ToolAccessPhase::Prepare) decision = Allow;
+          if (action == ExecuteTool && call->phase == kit::ToolAccessPhase::Execute && request.plan)
+            decision = RequireConfirmation;
+        }
+      }
+    } else if ((action == DiscoverTool || action == PrepareTool || action == ExecuteTool) &&
                request.tool && request.tool->id == kAsk && !request.tool->catalog) {
       // Asking the current user reads no workspace resources and confers no grants.
       const bool registered = request.agent && (preset ?
@@ -274,6 +294,15 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
       decision = self->CheckControl(request);
     } else if (action == DiscoverTool || action == PrepareTool || action == ExecuteTool) {
       const auto tools = self->Tools();
+      // An unbound desktop chat may discover schemas, never prepare or execute
+      // against an implicit working directory. Keep revoked and preset scopes closed.
+      const auto discover_unbound = [&] {
+        if (action != DiscoverTool || preset || !valid_actor() || request.workspace ||
+            self->HasGrant(*request.actor.session) || !self->Supports(request.run_configuration->model)) return false;
+        const auto member = self->projects_.Of(request.actor.session->value);
+        const auto* project = self->projects_.Find(member.project);
+        return member.current.empty() && (!project || project->roots.empty());
+      };
       // Restoring a prepared edit skips PrepareTool. Keep the durable interaction
       // available for review without recreating a grant or authorizing execution.
       const bool review_only = preset && request.agent == preset->ref && request.actor.agent == request.agent &&
@@ -282,7 +311,7 @@ kit::AccessPolicy WorkspaceAccess::Policy() {
           request.tool && (request.tool->id == kEdit || request.tool->id == kRevert) &&
           request.invocation && request.invocation->prepared_targets.size() == 1 &&
           (!self->reading_.contains(*request.actor.run) || self->reading_.at(*request.actor.run).empty());
-      if ((!allowed() && !review_only) || !request.tool || request.tool->version != 1 || request.tool->catalog ||
+      if ((!allowed() && !discover_unbound() && !review_only) || !request.tool || request.tool->version != 1 || request.tool->catalog ||
           (preset && std::ranges::find(preset->tools, request.tool->id) == preset->tools.end()) ||
           std::ranges::find(tools, request.tool->id) == tools.end()) {
         decision = Deny;

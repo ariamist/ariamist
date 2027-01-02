@@ -256,7 +256,7 @@ View ProviderCardLogo(const ImageResource& logo) {
 
 const ProviderPreset& PresetFor(const std::string& base) {
   for (const auto& preset : provider_presets)
-    if (!preset.custom && base == preset.base_url) return preset;
+    if (!preset.custom && ProviderKeyScope(base) == preset.base_url) return preset;
   return provider_presets[std::size(provider_presets) - 1];
 }
 
@@ -436,7 +436,8 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
   auto selected_preset = UseState(-1);
   auto search = UseState(TextEditingValue{});
   auto selected_protocol = UseState(WireProtocolIndex(input.endpoint.protocol));
-  auto selected_dialect = UseState(ChatDialectIndex(input.endpoint.provider));
+  auto selected_dialect = UseState(ChatDialectIndex(input.endpoint.protocol == "messages" &&
+      ProviderKeyScope(input.endpoint.base_url.value_or("")) == "https://api.deepseek.com" ? "deepseek" : input.endpoint.provider));
   auto custom = UseState(account_data.info.custom_efforts);
   auto disabled = UseState(account_data.info.disabled_efforts);
   auto catalog = UseState(EffortCatalog{input.endpoint.base_url.value_or(""), account_data.info.efforts});
@@ -448,11 +449,29 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
   const bool supports_images = protocol == "chat-completions" || protocol == "generate-content" ||
                                protocol == "interactions";
   auto name = UseState(TextEditingValue{});
-  auto url = UseState(TextEditingValue::FromText(input.endpoint.base_url.value_or(std::string(wire.default_url))));
+  auto url = UseState(TextEditingValue::FromText(ProviderBase(
+      input.endpoint.base_url.value_or(std::string(wire.default_url)), protocol)));
   auto token = UseState(TextEditingValue{});
-  const auto base = ProviderBase(url->text);
-  const bool reuse = !input.credential_ref.empty() && input.endpoint.provider == provider_tag &&
-      input.endpoint.protocol == protocol && input.endpoint.base_url == base;
+  auto key_changed = UseState(false);
+  auto key_failed = UseState(false);
+  auto tasks = UseTaskScope();
+  // ProviderEditor is unmounted when switching accounts. Load once per editor,
+  // and never replace an edit with a delayed vault response.
+  Lifecycle([state, tasks, token, key_changed, key_failed, credential = input.credential_ref,
+             address = input.endpoint.base_url.value_or("")] {
+    if (credential.empty()) return;
+    tasks.Launch([=]() -> Task<void> {
+      auto result = co_await state->ProviderKeyAsync(credential, address);
+      if (key_changed.Get() || !token->text.empty()) co_return;
+      if (result.Succeeded()) token = TextEditingValue::FromText(std::move(result).Value());
+      else key_failed = true;
+    });
+  });
+  const auto base = ProviderBase(url->text, protocol);
+  const bool reuse = !input.credential_ref.empty() && input.endpoint.base_url &&
+      ProviderKeyScope(*input.endpoint.base_url) == ProviderKeyScope(base);
+  const bool connection_changed = input.endpoint.provider != provider_tag || input.endpoint.protocol != protocol ||
+      input.endpoint.base_url != base;
   const auto& saved = account_data.info;
   auto account = UseState(TextEditingValue::FromText(saved.name));
   auto list_url = UseState(TextEditingValue::FromText(saved.models_url));
@@ -483,7 +502,7 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
     name = TextEditingValue{};
   };
   std::vector<View> suggestions;
-  if (adding && selected_preset.Get() >= 0 && base == provider_presets[selected_preset.Get()].base_url) {
+  if (adding && selected_preset.Get() >= 0 && ProviderKeyScope(base) == provider_presets[selected_preset.Get()].base_url) {
     for (const auto& id : SplitModels(provider_presets[selected_preset.Get()].suggestions)) {
       if (std::ranges::find(names, id) != names.end()) continue;
       suggestions.push_back(CompactPillButton(id, [ids, expanded, id] {
@@ -498,13 +517,13 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
   const auto notice = state->notice.Get();
   const bool probe_feedback = notice == ModelNotice::Testing || notice == ModelNotice::Connected ||
                               notice == ModelNotice::Failed || notice == ModelNotice::Cancelled;
-  const bool has_key = reuse || !token->text.empty();
+  const bool has_key = key_changed.Get() ? !token->text.empty() : reuse;
   const bool valid = limits_valid && urls_valid && has_key && !names.empty();
   const auto options = info.Encode();
   auto initial_info = saved;
   if (adding && selected_preset.Get() >= 0) initial_info.name = provider_presets[selected_preset.Get()].label;
-  bool dirty = !token->text.empty() || names.size() != models.size() || options != initial_info.Encode() ||
-               (adding ? selected_preset.Get() >= 0 && url->text != provider_presets[selected_preset.Get()].base_url : !reuse);
+  bool dirty = key_changed.Get() || names.size() != models.size() || options != initial_info.Encode() ||
+               (adding ? selected_preset.Get() >= 0 && url->text != provider_presets[selected_preset.Get()].base_url : connection_changed);
   std::vector<ModelVersion> batch;
   std::set<std::string> initially_disabled;
   std::vector<View> model_rows;
@@ -567,7 +586,7 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
           Text(id).LineLimit(1).Overflow(TextOverflow::MiddleEllipsis).With(Grow()),
         }.With(Spacing(6.0F), Grow(), Frame{.height = 34.0F}, CrossAlign(CrossAxisAlignment::Center))
             .OnClick([expanded, id, open] { expanded = open ? std::string{} : id; }).Key("provider-model/" + id),
-        ModelControls(id, probed, has_key && urls_valid && valid_limits,
+        ModelControls(id, probed, has_key && !token->text.empty() && urls_valid && valid_limits,
             [state, token, model] { state->TestConnection(model, token->text); },
             ref.value.empty() ? draft.enabled : !state->Disabled(ref),
             [state, drafts, id, ref](bool on) {
@@ -612,7 +631,6 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
   Lifecycle([save_failed] { save_failed = false; },
             options, protocol, provider_tag, url->text, token->text, ids.Get(), drafts.Get());
   auto confirm_removal = UseState(false);
-  auto tasks = UseTaskScope();
   *exit = [=](std::function<void()> next) {
     if (saving.Get() || state->busy) return;
     if (!dirty) {
@@ -626,14 +644,17 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
     }
     auto save = [=] {
       if (saving.Get() || state->busy) return;
-      *pending = [reload, next, token, submitted = token->text] {
-        if (token->text == submitted) token = TextEditingValue{};
+      *pending = [reload, next, token, key_changed, key_failed, submitted = token->text] {
+        if (token->text == submitted) {
+          key_changed = false;
+          key_failed = false;
+        }
         reload();
         if (next) next();
       };
       save_failed = false;
       saving = true;
-      state->SaveProvider({info, batch}, token->text, initially_disabled);
+      state->SaveProvider({info, batch}, key_changed.Get() ? token->text : std::string{}, initially_disabled);
     };
     if (removed.empty()) return save();
     confirm_removal = true;
@@ -716,14 +737,23 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
     adding && UseCompactWorkspace() ? SecondaryButton(app::strings::model_provider, [workspace, discard] {
       workspace->LeaveProvider(discard);
     }, !state->busy, "back-to-providers") : View{},
+    saved.id.empty() ? View{} : Row {
+      Text(app::strings::provider_id, TextRole::Label),
+      SelectionArea(Text(saved.id, TextRole::Label).Key("provider-id")).With(Grow()),
+    }.With(Spacing(8.0F), Foreground(UseTheme().colors.on_surface_variant)),
+    TextField(account).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_name)
+        .OnChanged([account](const TextEditingValue& value) { account = value; }).Key("provider-account"),
     Column {
       Text(app::strings::model_protocol, TextRole::Label)
           .With(Foreground(UseTheme().colors.on_surface_variant)),
       Select(wire_protocols, static_cast<std::size_t>(selected_protocol.Get()), [](const WireProtocol& item) {
         return Text(StringVariant(item.label)).Key("model-wire-" + std::string(item.id));
-      }).OnChanged([selected_protocol, drafts](std::size_t next) {
+      }).OnChanged([selected_protocol, drafts, url](std::size_t next) {
         const int next_index = static_cast<int>(next);
-        if (next_index != selected_protocol.Get()) ResetImageInputs(drafts);
+        if (next_index == selected_protocol.Get()) return;
+        ResetImageInputs(drafts);
+        const auto address = ProviderBase(url->text, wire_protocols[next].id);
+        if (address != ProviderBase(url->text)) url = TextEditingValue::FromText(address);
         selected_protocol = next_index;
       }).Key("model-protocol-select"),
     }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
@@ -731,10 +761,12 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
     TextField(url).Variant(TextFieldVariant::Outlined).Label(app::strings::base_url)
         .Placeholder(StringVariant(wire.default_url))
         .OnChanged([url](const TextEditingValue& value) { url = value; }).Key("model-url"),
-    ProviderSecret(token, reuse ? input.credential_ref : "", base, "model-secret"),
+    ProviderSecret(token, key_changed, "model-secret").Key("provider-secret-field"),
+    !key_changed.Get() && (key_failed.Get() || (!reuse && !input.credential_ref.empty()))
+        ? Text(app::strings::provider_key_needed, TextRole::Label).With(Foreground(UseTheme().colors.error)) : View{},
     input.credential_ref.empty() ? View{} :
         Text(app::strings::provider_shared, TextRole::Label).With(Foreground(UseTheme().colors.on_surface_variant)),
-    ProviderLookup(query, reuse ? input.credential_ref : "", token, ids, catalog)
+    ProviderLookup(query, has_key, token, ids, catalog)
         .Key("lookup/" + base + "/" + protocol),
     Row {
       TextField(name).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_ids)
@@ -746,8 +778,6 @@ View ProviderEditor(ProviderAccount account_data, View navigation, std::function
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
     suggestions.empty() ? View{} : Flow(std::move(suggestions)).With(Spacing(6.0F)),
     model_rows.empty() ? View{} : Column(std::move(model_rows)).With(CrossAlign(CrossAxisAlignment::Stretch)),
-    TextField(account).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_name)
-        .OnChanged([account](const TextEditingValue& value) { account = value; }).Key("provider-account"),
     SecondaryButton(app::strings::provider_api, [advanced] { advanced = !advanced.Get(); }, true, "provider-api"),
     advanced.Get() ? Column {
       TextField(list_url).Variant(TextFieldVariant::Outlined).Label(app::strings::provider_models_url)
@@ -803,7 +833,7 @@ View CredentialPrompt(bool rejected) {
         DialogHeader(state->Describe(model->ref), model->endpoint.base_url.value_or("")),
         StatusBanner(rejected ? BannerTone::Error : BannerTone::Warning,
                      rejected ? app::strings::rejected_key : app::strings::temporary_key),
-        ProviderSecret(key, {}, {}, "restore-secret", apply),
+        ProviderSecret(key, UseState(false), "restore-secret", apply),
       }, Row {
         Spacer(),
         SecondaryButton(app::strings::cancel, [context] { context.Dismiss(); }),
@@ -1155,7 +1185,7 @@ View TerminalSection(bool show_header = true) {
   std::size_t selected = 0;
   bool saved_found = saved.empty();
   for (std::size_t i = 0; i < list.size(); ++i) {
-    if (list[i].id == saved) {
+    if (list[i].id == saved || std::ranges::find(list[i].aliases, saved) != list[i].aliases.end()) {
       selected = ids.size();
       saved_found = true;
     }
@@ -1564,47 +1594,83 @@ struct ModelOption {
   std::string id;
   std::string label;
   ImageResource icon;
-  bool provider = false;
+  std::vector<ModelOption> children;
 };
 
 [[huxerui::composable]]
-View ModelOptionRow(ModelOption option, State<std::set<std::string>> collapsed) {
+View ModelChoice(ModelOption option, State<std::string> opened) {
   auto state = UseService<AgentAppState>();
   const auto& theme = UseTheme();
   const auto& colors = theme.colors;
-  const auto& id = option.id;
-  const bool current = !option.provider && state->next->model && state->next->model->id.value == id;
-  const bool folded = option.provider && collapsed->contains(id);
+  const bool current = state->next->model && state->next->model->id.value == option.id;
   return Row {
     Icon(option.icon, 15.0F, current ? colors.primary : colors.on_surface_variant),
     Text(option.label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
-        .With(Grow(), Foreground(option.provider ? colors.on_surface_variant : colors.on_surface), Tooltip(option.label)),
-    option.provider ? Icon(folded ? app::images::ic_chevron_right : app::images::ic_chevron_down,
-                           12.0F, colors.on_surface_variant)
-                    : current ? Icon(app::images::ic_check, 14.0F, colors.primary) : View{},
-  }.With(
-      Padding(EdgeInsets::Symmetric(10.0F, 6.0F)),
-      Spacing(9.0F),
-      CrossAlign(CrossAxisAlignment::Center),
-      Background(current ? WithAlpha(colors.primary, 0.10F) : Color::Transparent()),
-      CornerRadius(theme.shapes.small),
-      SurfaceHover(theme, theme.shapes.small), Enabled{option.provider || !state->ComposerBusy()}
-  ).OnClick([state, collapsed, id, provider = option.provider] {
-    if (provider) {
-      collapsed.Update([&](auto& ids) {
-        if (!ids.erase(id)) ids.insert(id);
-      });
-    } else if (!state->next->model || state->next->model->id.value != id) {
-      state->SelectModel({id});
-    }
-  }).Key((option.provider ? "picker-provider/" : "picker-model/") + id);
+        .With(Grow(), Foreground(colors.on_surface), Tooltip(option.label)),
+    current ? Icon(app::images::ic_check, 14.0F, colors.primary) : View{},
+  }.With(Padding(EdgeInsets::Symmetric(10.0F, 6.0F)), Spacing(9.0F), CrossAlign(CrossAxisAlignment::Center),
+         Background(current ? WithAlpha(colors.primary, 0.10F) : Color::Transparent()),
+         CornerRadius(theme.shapes.small), SurfaceHover(theme, theme.shapes.small), Enabled{!state->ComposerBusy()})
+      .OnClick([state, opened, id = option.id] {
+        opened = std::string{};
+        if (!state->next->model || state->next->model->id.value != id) state->SelectModel({id});
+      }).Key("picker-model/" + option.id);
+}
+
+[[huxerui::composable]]
+View ProviderModelsMenu(ModelOption group, State<std::string> opened) {
+  const auto& theme = UseTheme();
+  const auto size = UseWindow().ClientSize();
+  const float height = std::min(34.0F * group.children.size(), std::clamp(size.height * 0.5F, 34.0F, 340.0F));
+  return Column {
+    VirtualList(group.children, [opened](const ModelOption& model) {
+      return ModelChoice(model, opened);
+    }).ItemExtent(34.0F).With(Frame{.height = height}, ScrollBar()),
+  }.With(Frame{.width = std::clamp(size.width - 24.0F, 120.0F, 304.0F)}, Padding(6.0F),
+         CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface_container),
+         Border{theme.colors.outline, 1.0F}, CornerRadius(theme.shapes.large),
+         Shadow{WithAlpha(Color::Black(), 0.14F), {0.0F, 5.0F}, 16.0F}).Key("provider-model-menu");
+}
+
+[[huxerui::composable]]
+View ProviderOptionRow(ModelOption group, State<std::string> opened) {
+  auto state = UseService<AgentAppState>();
+  auto popup = UsePopup();
+  auto anchor = UseViewHandle();
+  const auto& theme = UseTheme();
+  const auto& colors = theme.colors;
+  const bool active = opened.Get() == group.id;
+  const bool selected = state->next->model && std::ranges::any_of(group.children, [&](const auto& model) {
+    return model.id == state->next->model->id.value;
+  });
+  // The child only intercepts its own content. The parent still handles hover,
+  // effort changes and outside clicks. Recycling the anchor dismisses its child.
+  Lifecycle([=] {
+    if (!active) return std::function<void()>{[] {}};
+    auto layer = popup.Show(anchor, [group, opened] { return ProviderModelsMenu(group, opened); },
+        {.placement = {AnchorSide::Right, AnchorAlignment::Start}, .gap = 4.0F,
+         .dismiss_on_outside_press = false,
+         .on_dismiss_request = [opened] { opened = std::string{}; }});
+    return std::function<void()>{[popup, layer] { popup.Dismiss(layer); }};
+  }, active, group.id);
+  return Row {
+    Icon(group.icon, 15.0F, selected ? colors.primary : colors.on_surface_variant),
+    Text(group.label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+        .With(Grow(), Foreground(colors.on_surface)),
+    Icon(app::images::ic_chevron_right, 12.0F, colors.on_surface_variant),
+  }.With(anchor, Padding(EdgeInsets::Symmetric(10.0F, 6.0F)), Spacing(9.0F), CrossAlign(CrossAxisAlignment::Center),
+         Background(active ? colors.surface_container_high : selected ? WithAlpha(colors.primary, 0.10F) : Color::Transparent()),
+         CornerRadius(theme.shapes.small), SurfaceHover(theme, theme.shapes.small))
+      .On<ViewEvents::Hover>([opened, id = group.id](const HoverEvent& event) {
+        if (event.type == HoverEventType::Enter) opened = id;
+      }).OnClick([opened, id = group.id] { opened = id; }).Key("picker-provider/" + group.id);
 }
 
 [[huxerui::composable]]
 View ModelPanel(PopupContext popup) {
   auto state = UseService<AgentAppState>();
   auto workspace = UseService<Workspace>();
-  auto collapsed = UseState(std::set<std::string>{});
+  auto opened = UseState(std::string{});
   const auto& theme = UseTheme();
   const auto size = UseWindow().ClientSize();
   const bool grouped = state->Preference("model_layout") != "flat";
@@ -1622,13 +1688,13 @@ View ModelPanel(PopupContext popup) {
     const auto& label = labels.at(id);
     if (grouped) {
       const auto& preset = PresetFor(provider.models.front().endpoint.base_url.value_or(""));
-      rows.push_back({id, label, preset.logo, true});
-      if (collapsed->contains(id)) continue;
+      rows.push_back({id, label, preset.logo});
       std::ranges::sort(provider.models, {}, [](const auto& model) { return model.endpoint.model; });
     }
+    auto& choices = grouped ? rows.back().children : rows;
     for (const auto& model : provider.models) {
       const auto& name = model.endpoint.model;
-      rows.push_back({model.ref.id.value, !grouped && counts[name] > 1 ? name + " · " + label : name,
+      choices.push_back({model.ref.id.value, !grouped && counts[name] > 1 ? name + " · " + label : name,
                       app::images::ic_model});
     }
   }
@@ -1649,11 +1715,14 @@ View ModelPanel(PopupContext popup) {
     Row {
       Text(app::strings::model, TextRole::Body).With(Grow()),
       !providers.empty() ? CompactPillButton(grouped ? app::strings::models_flat : app::strings::models_group,
-          [state, grouped] { state->SetPreference("model_layout", grouped ? "flat" : "grouped"); },
+          [state, grouped, opened] {
+            opened = std::string{};
+            state->SetPreference("model_layout", grouped ? "flat" : "grouped");
+          },
           grouped ? app::images::ic_list : app::images::ic_group, false, !state->ComposerBusy(), "picker-layout") : View{},
     }.With(Padding(EdgeInsets::Symmetric(10.0F, 4.0F)), CrossAlign(CrossAxisAlignment::Center)),
-    rows.empty() ? View{} : View(VirtualList(std::move(rows), [collapsed](const ModelOption& row) {
-      return ModelOptionRow(row, collapsed);
+    rows.empty() ? View{} : View(VirtualList(std::move(rows), [opened](const ModelOption& row) {
+      return row.children.empty() ? ModelChoice(row, opened) : ProviderOptionRow(row, opened);
     }).ItemExtent(row_height).With(Frame{.height = height}, ScrollBar()).Key("picker-models")),
     providers.empty() ? NavRow(app::images::ic_plus, app::strings::provider_new, [workspace, popup] {
       popup.Dismiss();

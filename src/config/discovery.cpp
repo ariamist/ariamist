@@ -263,7 +263,15 @@ ProviderInfo ProviderInfo::Decode(const std::string& value) {
   }
 }
 
-std::string ProviderBase(std::string url) {
+// Only documented paths on the same official host share a credential.
+// In particular, separate tenants behind a proxy can have the same origin.
+std::string ProviderKeyScope(const std::string& base) {
+  if (base == "https://api.deepseek.com/v1" || base == "https://api.deepseek.com/anthropic" ||
+      base == "https://api.deepseek.com/anthropic/v1") return "https://api.deepseek.com";
+  return base;
+}
+
+std::string ProviderBase(std::string url, std::string_view protocol) {
   while (url.ends_with('/')) url.pop_back();
   for (std::string_view suffix : {"/chat/completions", "/responses", "/messages", "/interactions", "/models"}) {
     if (url.ends_with(suffix)) {
@@ -271,11 +279,15 @@ std::string ProviderBase(std::string url) {
       break;
     }
   }
+  if (ProviderKeyScope(url) == "https://api.deepseek.com") {
+    if (protocol == "messages") return "https://api.deepseek.com/anthropic/v1";
+    if (protocol == "chat-completions" || protocol == "responses") return "https://api.deepseek.com";
+  }
   return url;
 }
 
 std::vector<std::string> ProviderUrls(const ProviderQuery& query) {
-  const auto base = ProviderBase(query.base_url);
+  const auto base = ProviderBase(query.base_url, query.protocol);
   const auto origin = CheckedOrigin(base);
   if (origin.empty()) return {};
   const auto& custom = query.balance ? query.info.balance_url : query.info.models_url;
@@ -289,6 +301,7 @@ std::vector<std::string> ProviderUrls(const ProviderQuery& query) {
     if (std::ranges::find(urls, url) == urls.end()) urls.push_back(std::move(url));
   };
   if (!query.balance) {
+    if (ProviderKeyScope(base) == "https://api.deepseek.com") add(origin + "/models");
     add(base + "/models");
     if (!base.ends_with("/v1")) add(base + "/v1/models");
     add(origin + "/v1/models");
@@ -343,6 +356,9 @@ huxerui::Task<ProviderResponse> InspectProvider(ProviderQuery query, std::string
                   origin == "https://api.minimax.io" || origin == "https://api.stepfun.com" ||
                   origin == "https://api.xiaomimimo.com" || origin == "https://api.deepseek.com" ||
                   origin == "https://api.moonshot.cn")) {
+        request.headers.push_back({"Authorization", "Bearer " + key});
+      } else if (!query.balance && query.info.models_url.empty() && origin == "https://api.deepseek.com" &&
+                 (url == origin + "/models" || url == origin + "/v1/models")) {
         request.headers.push_back({"Authorization", "Bearer " + key});
       } else if (query.protocol == "messages") {
         request.headers.push_back({"x-api-key", key});

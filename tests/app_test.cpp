@@ -1819,13 +1819,22 @@ void LocaleTest(std::string_view mode, const char* path) {
     key("setting-default-shell").Tap();
     f.Wait([&] { return key("shell-0").Exists(); });
     const auto shell = key("shell-0").One().text.value_or("");
-    Check(!shell.empty() && shell.find_first_of("/\\(") == std::string::npos, "shell menu exposed a path");
     const auto shells = ariamist::desktop::ListShells();
+    Check(!shell.empty() && (shell.find_first_of("/\\(") == std::string::npos ||
+          std::ranges::count_if(shells, [&](const auto& item) {
+            return std::filesystem::path(item.id).filename() == std::filesystem::path(shell).filename();
+          }) > 1), "shell menu exposed an unnecessary path");
     Check(!shells.empty() && shell == shells.front().label, "wrong shell label");
     key("shell-0").Tap();
     f.Wait([&] { return !state->busy && !state->Preference("default_shell").empty() &&
                         !key("shell-system").Exists(); });
     Check(state->Preference("default_shell") == shells.front().id, "shell executable path lost");
+    if (!shells.front().aliases.empty()) {
+      state->SetPreference("default_shell", shells.front().aliases.front());
+      f.Wait([&] { return !state->busy && state->Preference("default_shell") == shells.front().aliases.front(); });
+      Check(key("shell-0").One().text == shell && !key("shell-missing").Exists() &&
+            !key("shell-missing-banner").Exists(), "shell alias marked missing");
+    }
     key("settings-nav-about").Tap();
     f.Wait([&] { return key("update-action").Exists(); });
     Check(key("update-action").One().enabled && text("Check for updates").Exists(), "missing desktop updater");
@@ -2159,6 +2168,13 @@ void ProviderTest(const char* path) {
   tap("model-secret");
   key("model-secret").ReplaceText(std::getenv("ARIAMIST_TEST_TOKEN"));
   ui.Pump();
+  for (const auto* wire : {"model-wire-messages", "model-wire-chat-completions"}) {
+    tap("model-protocol-select");
+    f.Wait([&] { return key(wire).Exists() && key(wire).One().enabled; });
+    tap(wire);
+    ui.Pump(std::chrono::milliseconds(350));
+    Check(key("fetch-models").One().enabled, "Protocol change lost the API key");
+  }
   const auto area = key("model-secret").One().bounds;
   ui.SendScroll({.position = {area.x + 12, area.y + 5}, .delta_y = 260});
   ui.Pump(std::chrono::milliseconds(400));
@@ -2270,7 +2286,8 @@ void ProviderTest(const char* path) {
   Check(state->Providers().front().info.efforts.size() == 2, "Missing fetched reasoning levels");
   auto text = [&](const std::string& name) { return ui.Find(UiSelector::Text(name)); };
   auto pick = [&](const std::string& label, std::source_location at = std::source_location::current()) {
-    auto item = key("model-popup").Find(UiSelector::Text(label));
+    auto item = key(key("provider-model-menu").Exists() ? "provider-model-menu" : "model-popup")
+        .Find(UiSelector::Text(label));
     f.Wait([&] { return item.Count() == 1 && item.One().in_viewport; }, at);
     ui.Pump(std::chrono::milliseconds(250));
     item.Tap();
@@ -2289,9 +2306,14 @@ void ProviderTest(const char* path) {
   tap("model-picker");
   Check(!text("Use default").Exists(), "Default model item still in menu");
   const auto group = std::string(std::getenv("ARIAMIST_TEST_URL")) + "/catalog";
-  pick(group);
-  Check(!key("model-popup").Find(UiSelector::Text("alpha")).Exists(), "Group did not collapse");
-  pick(group);
+  const auto group_key = "picker-provider/" + state->Providers().front().info.id;
+  f.Wait([&] { return key(group_key).Exists(); });
+  Check(!key("model-popup").Find(UiSelector::Text("alpha")).Exists(), "Provider expanded inline");
+  const auto provider_row = key(group_key).One().bounds;
+  ui.SendPointer({.type = PointerEventType::Move, .pointer_id = 1,
+                  .position = {provider_row.x + 12, provider_row.y + 8}, .device_kind = PointerDeviceKind::Mouse});
+  ui.Pump();
+  f.Wait([&] { return key("provider-model-menu").Exists(); });
   pick("alpha");
   f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha" &&
                       state->next->model && state->next->model->version == alpha_version; });
@@ -2348,7 +2370,7 @@ void ProviderTest(const char* path) {
   // Hold the pending frame explicitly. A fast SQLite commit can otherwise finish
   // before the test observes HuxerUI's disabled opacity on the popup controls.
   const auto panel = key("model-popup").One().bounds;
-  const auto chosen = key("picker-model/" + state->next->model->id.value);
+  const auto chosen = key(group_key);
   const auto local = key("picker-model/ariamist.echo");
   const auto layout = key("picker-layout");
   state->pending_effort = std::string("low");
@@ -2432,6 +2454,9 @@ void ProviderTest(const char* path) {
   }
   pick("Group by provider");
   f.Wait([&] { return !state->busy && state->Preference("model_layout") == "grouped"; });
+  pick(group);
+  f.Wait([&] { return key("provider-model-menu").Exists(); });
+  pick("beta");
   close_picker();
   tap("composer");
   f.Wait([&] { return editor.One().focused; });
@@ -2481,6 +2506,31 @@ void ProviderTest(const char* path) {
   f.Wait([&] { return key("provider-picker").Exists() && !key("provider-list").Exists() &&
                       key("provider-account").Exists(); });
   Check(key("provider-account").One().value == "Second provider", "resize lost provider selection");
+  Check(key("provider-id").One().text == second.info.id, "Missing stable provider ID");
+  const auto before = state->Providers();
+  tap("provider-account");
+  key("provider-account").ReplaceText("Renamed");
+  ui.Pump();
+  ui.Pump(std::chrono::seconds(1));
+  f.Wait([&] { return !state->busy && std::ranges::any_of(state->Providers(), [&](const auto& row) {
+    return row.info.id == second.info.id && row.info.name == "Renamed";
+  }); });
+  const auto after = state->Providers();
+  Check(std::ranges::equal(before, after, [](const auto& a, const auto& b) {
+    return a.info.id == b.info.id && std::ranges::equal(a.models, b.models, [](const auto& x, const auto& y) {
+      return x.ref == y.ref && x.credential_ref == y.credential_ref;
+    });
+  }), "Rename replaced model or key");
+  tap("model-protocol-select");
+  f.Wait([&] { return key("model-wire-messages").Exists() && key("model-wire-messages").One().enabled; });
+  tap("model-wire-messages");
+  ui.Pump();
+  ui.Pump(std::chrono::seconds(1));
+  f.Wait([&] { return !state->busy && std::ranges::any_of(state->Providers(), [&](const auto& row) {
+    return row.info.id == second.info.id && row.models.front().endpoint.protocol == "messages" &&
+           row.models.front().credential_ref == second.models.front().credential_ref;
+  }); });
+  Check(key("fetch-models").One().enabled, "Switching a saved provider cleared the key field");
   f.Close();
 }
 
@@ -2528,6 +2578,20 @@ void ModelTest(std::string_view mode, const char* path) {
     f.ui.Pump(std::chrono::milliseconds(300));
     auto url_field = f.ui.Find(UiSelector::Key("model-url"));
     f.Wait([&] { return url_field.Exists() && url_field.One().value.value_or("") == "https://api.deepseek.com"; });
+    auto switch_protocol = [&](std::string wire) {
+      auto option = f.ui.Find(UiSelector::Key("model-wire-" + wire));
+      for (int i = 0; i < 3 && !(option.Exists() && option.One().enabled && option.One().in_viewport); ++i) {
+        protocol_select.Tap();
+        f.ui.Pump(std::chrono::milliseconds(250));
+      }
+      f.Wait([&] { return option.Exists() && option.One().enabled && option.One().in_viewport; });
+      option.Tap();
+      f.ui.Pump(std::chrono::milliseconds(250));
+    };
+    switch_protocol("messages");
+    Check(url_field.One().value == "https://api.deepseek.com/anthropic/v1", "DeepSeek Messages path");
+    switch_protocol("chat-completions");
+    Check(url_field.One().value == "https://api.deepseek.com", "DeepSeek Chat path");
     for (int i = 0; i < 3 && !url_field.One().focused; ++i) {
       url_field.Tap();
       f.ui.Pump(std::chrono::milliseconds(200));
@@ -2535,26 +2599,12 @@ void ModelTest(std::string_view mode, const char* path) {
     f.Wait([&] { return url_field.One().focused; });
     url_field.ReplaceText("https://proxy.example.test/v1");
     f.Wait([&] { return url_field.One().value.value_or("") == "https://proxy.example.test/v1"; });
-    auto messages_protocol = f.ui.Find(UiSelector::Key("model-wire-messages"));
-    for (int i = 0; i < 3 && !(messages_protocol.Exists() && messages_protocol.One().in_viewport); ++i) {
-      protocol_select.Tap();
-      f.ui.Pump(std::chrono::milliseconds(200));
-    }
-    f.Wait([&] { return messages_protocol.Exists() && messages_protocol.One().in_viewport; });
-    messages_protocol.Tap();
-    f.ui.Pump(std::chrono::milliseconds(300));
+    switch_protocol("messages");
     f.Wait([&] { return !f.ui.Find(UiSelector::Key("model-chat-dialect")).Exists(); });
     url_field = f.ui.Find(UiSelector::Key("model-url"));
     Check(url_field.One().value.value_or("") == "https://proxy.example.test/v1",
           "protocol change overwrote custom base URL");
-    auto chat = f.ui.Find(UiSelector::Key("model-wire-chat-completions"));
-    for (int i = 0; i < 3 && !(chat.Exists() && chat.One().enabled && chat.One().in_viewport); ++i) {
-      protocol_select.Tap();
-      f.ui.Pump(std::chrono::milliseconds(200));
-    }
-    f.Wait([&] { return chat.Exists() && chat.One().enabled && chat.One().in_viewport; });
-    chat.Tap();
-    f.ui.Pump(std::chrono::milliseconds(300));
+    switch_protocol("chat-completions");
     f.Wait([&] { return f.ui.Find(UiSelector::Key("model-chat-dialect")).Exists(); });
     auto name = f.ui.Find(UiSelector::Key("model-name"));
     for (int i = 0; i < 3 && !name.One().focused; ++i) {
@@ -2659,7 +2709,8 @@ void ModelTest(std::string_view mode, const char* path) {
     auto probe = f.ui.Find(UiSelector::Key("probe/model-b"));
     Check(!probe.One().enabled, "invalid output limit accepted");
     output.ReplaceText("2048");
-    f.Wait([&] { return probe.One().enabled; });
+    f.ui.Pump();
+    Check(!probe.One().enabled && state->MissingKey(), "Cannot probe with an expired in-memory key");
     const auto credential = state->Models().back().credential_ref;
     f.ui.Find(UiSelector::Key("settings-nav-general")).Tap();
     f.Wait([&] { return !reopened_effort.Exists() && !state->busy; });
@@ -2792,7 +2843,21 @@ void RewindTest(std::string_view mode, const char* path) {
     return;
   }
   if (mode == "rewind") {
-    // Leave more than AgentKit's 50-message history page in the fork.
+    f.Send("rewind 0");
+    f.Wait([&] { return ui.Find(UiSelector::Text("Echo: rewind 0")).Exists() && !key("agent-chat-stop").Exists(); });
+    auto first = key("msg-rewind-" + state->conversation.Get()->Snapshot()->messages.front().ref.message.value);
+    ui.Pump(std::chrono::milliseconds(350));
+    first.Tap();
+    f.Wait([&] { return key("rewind-confirm").Exists(); });
+    key("rewind-confirm").Tap();
+    f.Wait([&] { return !state->busy && key("composer").Exists() && key("composer").One().value == "rewind 0"; });
+    Check(state->conversation.Get()->Snapshot()->messages.empty() && state->active.Get() == original,
+          "rewinding the first message did not clear the original conversation");
+    f.Wait([&] { return !key("rewind-confirm").Exists(); });
+    f.Send("after first");
+    f.Wait([&] { return ui.Find(UiSelector::Text("Echo: after first")).Exists() && !key("agent-chat-stop").Exists(); });
+    Check(state->active.Get() == original && state->sessions->size() == 1, "first resend created a branch");
+    // Keep more than one history page after the rewind.
     for (int i = 0; i < 27; ++i) {
       const auto text = "rewind " + std::to_string(i);
       f.Send(text);
@@ -2805,11 +2870,21 @@ void RewindTest(std::string_view mode, const char* path) {
     rewind.Tap();
     f.Wait([&] { return key("rewind-confirm").Exists(); });
     key("rewind-confirm").Tap();
-    f.Wait([&] { return !state->busy && state->active.Get() != original; });
-    f.Wait([&] { return key("composer").Exists() && key("composer").One().value == "rewind 26"; });
+    f.Wait([&] { return !state->busy && key("composer").Exists() && key("composer").One().value == "rewind 26"; });
+    Check(state->active.Get() == original && state->sessions->size() == 1, "rewind created a branch");
+    f.Wait([&] { return !key("rewind-confirm").Exists(); });
+    f.Send("replacement");
   }
-  f.Wait([&] { return state->sessions->size() == 2 && ui.Find(UiSelector::Text("Echo: rewind 25")).Exists(); });
-  Check(state->conversation.Get()->Snapshot()->older_history.has_value(), "fork should have an earlier page");
+  f.Wait([&] { return ui.Find(UiSelector::Text("Echo: replacement")).Exists() && !key("agent-chat-stop").Exists(); });
+  Check(state->active.Get() == original && state->sessions->size() == 1, "resend switched conversations");
+  const auto current = state->conversation.Get()->Snapshot();
+  Check(current->older_history.has_value(), "rewind lost the earlier page");
+  Check(std::ranges::none_of(current->messages, [](const auto& m) {
+    return std::ranges::any_of(m.blocks, [](const auto& b) {
+      auto text = std::get_if<kit::TextBlock>(&b.body);
+      return text && text->text.contains("rewind 26");
+    });
+  }), "rewound messages reappeared");
   if (mode == "reopen-rewind") {
     auto earlier = key("agent-chat-history").ScrollUntil(UiSelector::Key("earlier-messages"),
         {.step = {0, -280}, .maximum_steps = 60});
@@ -2820,6 +2895,89 @@ void RewindTest(std::string_view mode, const char* path) {
 #endif
   }
   std::cout << state->active->value << '\n';
+  f.Close();
+}
+
+void SidePromptTest(const char* path) {
+  auto script = std::make_shared<test::Script>();
+  script->echo = ariamist::EchoModel().provider;
+  script->main_prompt = true;
+  Fixture f(false, script, path);
+  auto host = f.state;
+  f.Wait([&] { return !host->busy && host->conversation.Get() && host->next->model; });
+  const auto main = host->conversation.Get();
+  const auto owner = host->active.Get();
+  host->SetApprovalMode(ariamist::SessionApproval::AllowAll);
+  std::shared_ptr<kit::Conversation> side;
+  f.tasks.Launch([&]() -> Task<void> {
+    auto opened = co_await host->CreateSideChatAsync("Send to main chat");
+    if (opened.Succeeded()) side = opened.Value();
+  });
+  f.Wait([&] { return side != nullptr; });
+  auto propose = [&](bool approve, bool switch_chat) {
+    script->tool_request = R"({"prompt":"Please review the tests."})";
+    bool started = false;
+    f.tasks.Launch([&]() -> Task<void> {
+      kit::SendInput input{.text = "private side conversation"};
+      started = (co_await side->SendAsync(kit::NewCommandId(), std::move(input), host->next.Get())).Succeeded();
+    });
+    std::optional<kit::InteractionSnapshot> pending;
+    f.Wait([&] {
+      if (!started) return false;
+      const auto snapshot = side->Snapshot();
+      for (const auto& item : snapshot->interactions)
+        if (item.state == kit::InteractionState::Pending && std::holds_alternative<kit::ToolApproval>(item.body))
+          pending = item;
+      return pending.has_value();
+    });
+    const auto& offered = script->observed.back().tools;
+    Check(offered.size() == 1 && offered.front().name == "send_to_main", "Side chat tool scope");
+    const auto& preview = std::get<kit::ToolApproval>(pending->body).preview;
+    Check(preview.summary == "Please review the tests." && preview.title == "Send to main chat · " + main->Snapshot()->summary.title,
+          "Approval did not disclose the target and full prompt");
+    Check(main->Snapshot()->runs.empty(), "Sent before approval");
+    if (switch_chat) {
+      host->NewChat();
+      f.Wait([&] { return !host->busy && host->active.Get() != owner; });
+    }
+    bool submitted = false;
+    f.tasks.Launch([&, approve]() -> Task<void> {
+      kit::InteractionReply answer{pending->id, pending->version,
+          approve ? kit::ApprovalDecision::Approve : kit::ApprovalDecision::Deny};
+      submitted = (co_await side->SubmitAsync(kit::NewCommandId(), answer)).Succeeded();
+    });
+    f.Wait([&] { return submitted && !side->Snapshot()->summary.active_run && !main->Snapshot()->summary.active_run; });
+    if (switch_chat) {
+      Check(host->conversation.Get()->Snapshot()->runs.empty(), "Prompt reached another chat");
+      host->Open(owner);
+      f.Wait([&] { return !host->busy && host->active.Get() == owner; });
+    }
+    if (!approve || switch_chat) Check(main->Snapshot()->runs.empty(), "Denied or stale prompt sent");
+  };
+  propose(false, false);
+  propose(true, true);
+  propose(true, false);
+  f.Wait([&] { return f.ui.Find(UiSelector::Text("Echo: Please review the tests.")).Exists(); });
+  Check(host->conversation.Get()->Snapshot()->runs.size() == 1, "Duplicate prompt");
+
+  auto key = [&](const char* name) { return f.ui.Find(UiSelector::Key(name)); };
+  key("composer").Tap();
+  key("composer").ReplaceText("unsent main draft");
+  key("toggle-right-sidebar").Tap();
+  f.WaitForTools();
+  auto panel = key("right-tab-page-1");
+  auto editor = panel.Find(UiSelector::Key("composer"));
+  f.Wait([&] { return editor.Exists() && editor.One().enabled; });
+  script->tool_request = R"({"prompt":"请再检查一次。"})";
+  editor.Tap();
+  editor.ReplaceText("send the follow-up");
+  f.ui.PressKey(Key::Enter);
+  auto approve = panel.Find(UiSelector::AllOf(UiSelector::Type<Button>(), UiSelector::Text("Approve")));
+  f.Wait([&] { return approve.Exists() && approve.One().in_viewport; });
+  Check(panel.Find(UiSelector::Text("请再检查一次。")).Exists(), "Prompt preview absent from sidebar");
+  approve.Tap();
+  f.Wait([&] { return f.ui.Find(UiSelector::Text("Echo: 请再检查一次。")).Exists(); });
+  Check(key("composer").All().front().value == "unsent main draft", "Sending overwrote the main draft");
   f.Close();
 }
 
@@ -3156,6 +3314,7 @@ int main(int argc, char** argv) {
     else if (name == "pagination") PaginationTest();
     else if (name == "sidebar-swipe") SidebarSwipeTest();
     else if (argc == 3 && (name == "configure" || name == "configured" || name == "remembered")) ModelTest(name, argv[2]);
+    else if (argc == 3 && name == "side-prompt") SidePromptTest(argv[2]);
     else if (argc == 3 && (name == "side-chat" || name == "after-side-chat")) SideChatTest(name, argv[2]);
 #if ARIAMIST_DESKTOP
     else if (argc == 3 && name == "failure-details") FailureTest(argv[2]);

@@ -39,7 +39,8 @@ struct Destination {
   bool Available() const {
     if (!host->CanUseImages() || session.value.empty()) return false;
     if (!side) return session == host->active.Get();
-    return side->value == "ariamist.selection." + host->next->model->id.value &&
+    return (side->value == "ariamist.selection." + host->next->model->id.value ||
+            side->value == "ariamist.panel." + host->next->model->id.value) &&
            session != host->active.Get();
   }
 };

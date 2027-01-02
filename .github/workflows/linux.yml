@@ -53,3 +53,36 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+  checksums:
+    name: Publish SHA256SUMS
+    needs: build
+    # Keep partial releases usable even if a different platform failed.
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'push' && github.ref_type == 'tag') ||
+       (github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.platform != 'ios'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-checksums-${{ inputs.release_tag || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Refresh checksums for all published platforms
+        env:
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^project\(ariamist VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
+          [[ -n "$version" && "$TAG" == "v$version" ]]
+          remote=$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)
+          [[ "$remote" == "$(git rev-parse HEAD)" ]]
+          gh api "repos/$GH_REPO/releases/tags/$TAG" |
+            python3 .github/scripts/release-checksums.py "$TAG" > SHA256SUMS
+          gh release upload "$TAG" --clobber SHA256SUMS

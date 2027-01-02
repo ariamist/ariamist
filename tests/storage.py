@@ -94,15 +94,16 @@ with tempfile.TemporaryDirectory() as directory:
             stream.truncate(5 * 1024 * 1024)
         run("failure-details", db)
         assert (logs / "ariamist.log.1").stat().st_size == 5 * 1024 * 1024
-        fork = run("rewind", db)
-        assert fork and run("reopen-rewind", db) == fork
-        assert run("skip-rewind", db) != fork and not (logs / "skip-once").exists()
+        session = run("rewind", db)
+        assert session and run("reopen-rewind", db) == session
+        assert run("skip-rewind", db) != session and not (logs / "skip-once").exists()
         text = log.read_text()
         for expected in ("virtual item 0", "[redacted]", "schema_version=", "revision=", "commit_id=",
-                         "events=", "rewind session_id=", "skip session_id=" + fork):
+                         "events=", "rewind session_id=", "skip session_id=" + session):
             assert expected in text, expected
         assert "private-sentinel" not in text and "Echo: rewind" not in text
     elif scenario == "side-chat":
+        run("side-prompt", root / "side-prompt.sqlite3")
         archived = run("side-chat", db)
         with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("UPDATE ariamist_settings SET value=? WHERE key='last_session'", (archived,))

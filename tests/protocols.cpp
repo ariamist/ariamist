@@ -67,9 +67,11 @@ Task<void> TestUpdates(std::string base) {
   auto updates = UseService<ariamist::Updates>();
   if (updates->step.Get() != Idle || !base.starts_with("http://127.0.0.1:"))
     throw std::runtime_error("Unexpected test updater setup");
+  auto source = ariamist::ReleaseSource();
+  source.api_base_url = base;
   du::UpdaterConfig config{
       .current_version = du::SemVer::Parse(ARIAMIST_VERSION).value(),
-      .source = du::GitHubReleasesSource{.owner = "ariamist", .repo = "ariamist", .api_base_url = base},
+      .source = source,
       .verification = {.require_https = false, .allowed_hosts = {"127.0.0.1"}, .require_ed25519_signature = false},
   };
   if (!service->Configure(config).Succeeded()) throw std::runtime_error("Cannot configure test feed");
@@ -107,9 +109,11 @@ Task<void> TestSignedUpdate(std::string mode, std::string base, std::string key)
       throw std::runtime_error("Missing post-update report");
     co_return;
   }
+  auto source = ariamist::ReleaseSource();
+  source.api_base_url = base;
   du::UpdaterConfig config{
       .current_version = du::SemVer::Parse("0.0.1").value(),
-      .source = du::GitHubReleasesSource{.owner = "ariamist", .repo = "ariamist", .api_base_url = base},
+      .source = source,
       .verification = {.require_https = false, .allowed_hosts = {"127.0.0.1"}, .public_keys = {*parsed}},
   };
   const bool relaunch = mode == "update-relaunch";
@@ -268,6 +272,16 @@ Task<void> TestDiscovery(const std::string& base, const std::string& token) {
       !restored.EffortEnabled("beta", "xhigh") ||
       restored.EffortLevels("alpha", "turbo") != std::vector<std::string>{"low", "xhigh", "turbo"})
     throw std::runtime_error("Model efforts lost in provider settings");
+  for (const auto* tail : {"", "/v1", "/anthropic", "/anthropic/v1", "/anthropic/v1/messages/"}) {
+    const auto base_url = ariamist::ProviderBase(std::string("https://api.deepseek.com") + tail, "messages");
+    if (base_url != "https://api.deepseek.com/anthropic/v1" ||
+        ariamist::ProviderBase(base_url, "chat-completions") != "https://api.deepseek.com" ||
+        ariamist::ProviderUrls({base_url, "messages"}).at(0) != "https://api.deepseek.com/models")
+      throw std::runtime_error("DeepSeek endpoint normalization");
+  }
+  if (ariamist::ProviderBase("https://proxy.invalid/tenant/v1/messages", "messages") != "https://proxy.invalid/tenant/v1" ||
+      ariamist::ProviderKeyScope("https://api.deepseek.com/other") == "https://api.deepseek.com")
+    throw std::runtime_error("Unexpected provider key scope");
   query.info.models_url = "https://other.invalid/models";
   if (!ariamist::ProviderUrls(query).empty()) throw std::runtime_error("Cross-origin discovery allowed");
   query.info.models_url = "/redirect";

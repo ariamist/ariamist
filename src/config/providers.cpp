@@ -41,7 +41,7 @@ Credentials SystemCredentials() {
 static kit::AgentResult<kit::ModelRegistration> MakeProvider(const ModelVersion& model, TokenSource token) {
   using Result = kit::AgentResult<kit::ModelRegistration>;
   const auto& endpoint = model.endpoint;
-  const auto url = endpoint.base_url.value_or("");
+  const auto url = ProviderBase(endpoint.base_url.value_or(""), endpoint.protocol);
   if (url.find_first_of("@?#") != std::string::npos || url.empty() || endpoint.model.empty())
     return Result::Failure({kit::ErrorCode::InvalidArgument, "Enter a model and a base URL without credentials or parameters."});
   if (model.image_input && endpoint.protocol != "chat-completions" && endpoint.protocol != "generate-content" &&

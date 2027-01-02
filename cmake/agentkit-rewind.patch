@@ -1,0 +1,47 @@
+--- a/include/huxerui/agentkit/session.h
++++ b/include/huxerui/agentkit/session.h
+@@ -1713,4 +1713,8 @@
+   Async<Receipt<RunAccepted>> RegenerateAsync(CommandId command, RunId source);
+
++  /// Remove a user message and the subsequent transcript from an idle session.
++  /// Retains the session identity and durable run and tool receipts.
++  Async<void> RewindAsync(MessageRef first, Sequence expected);
++
+   /// @brief Rebinds an idle session to a different agent after checking the expected binding version.
+   /// @param command Stable ID for this transfer request.
+--- a/src/session_commands.cpp
++++ b/src/session_commands.cpp
+@@ -1219,4 +1219,33 @@
+ }
+
++Async<void> Conversation::RewindAsync(MessageRef first, Sequence expected) {
++  return [](std::shared_ptr<RuntimeState> self, SessionId id, PrincipalId user,
++            MessageRef first, Sequence expected) -> Async<void> {
++    auto access = co_await self->WithSession(id, user, Capability::UpdateSession);
++    if (!access.Succeeded()) co_return access;
++    auto& session = self->sessions.at(id);
++    auto& summary = session.summary;
++    if (summary.lifecycle != SessionLifecycle::Open || summary.active_run || summary.pending_interactions ||
++        summary.queued_inputs || session.consuming || session.fork_branch || session.sequence != expected)
++      co_return detail::Fail<void>(ErrorCode::Conflict, "Conversation changed or has pending work.");
++    const auto cut = std::ranges::find(session.messages, first, &Message::ref);
++    if (cut == session.messages.end() || cut->author != MessageAuthor::User || cut->state != MessageState::Complete)
++      co_return detail::Fail<void>(ErrorCode::InvalidArgument, "Expected a completed user message.");
++
++    // Keep the audit trail, but never reuse a summary containing discarded messages.
++    // Advance the sequence so outstanding history cursors cannot replay the old tail.
++    session.messages.erase(cut, session.messages.end());
++    session.compaction = {};
++    summary.run_state.reset();
++    for (auto it = session.messages.rbegin(); it != session.messages.rend(); ++it) {
++      if (!it->run || !self->runs.contains(*it->run)) continue;
++      summary.run_state = self->runs.at(*it->run).view.state;
++      break;
++    }
++    ++session.sequence;
++    co_return co_await self->WhenSaved(self->Persist(session));
++  }(state_, id_, principal_, std::move(first), expected);
++}
++
+ Async<CommandReceipt> Conversation::TransferAsync(CommandId command, TransferRequest request) {
+   return RuntimeState::Transfer(state_, id_, principal_, std::move(command), std::move(request));

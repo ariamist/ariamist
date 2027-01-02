@@ -5,12 +5,6 @@
 #include "ui/design.h"
 #include "ui/provider.h"
 
-#if ARIAMIST_USE_MODULES
-import ariamist.agent;
-#else
-#include "agent/runtime.h"
-#endif
-
 namespace ariamist {
 using namespace huxerui;
 
@@ -30,53 +24,20 @@ std::vector<std::string> SplitModels(std::string_view value) {
 }
 
 [[huxerui::composable]]
-View ProviderSecret(ProviderText token, std::string credential, std::string base, std::string key,
-                    std::function<void()> submit) {
-  auto host = UseService<AgentAppState>();
+View ProviderSecret(ProviderText token, State<bool> changed, std::string key, std::function<void()> submit) {
   auto tasks = UseTaskScope();
   auto visible = UseState(false);
-  auto stored = UseState(TextEditingValue{});
-  auto failed = UseState(false);
-  auto editing = UseState(false);
-  auto loaded = UseState(std::string{});
-  Lifecycle([=] {
-    editing = false;
-    failed = false;
-    visible = false;
-    stored = TextEditingValue{};
-    loaded = credential;
-    if (credential.empty()) return std::function<void()>{[] {}};
-    auto worker = tasks.Launch([=]() -> Task<void> {
-      auto result = co_await host->ProviderKeyAsync(credential, base);
-      if (loaded.Get() != credential || editing.Get()) co_return;
-      if (result.Succeeded()) stored = TextEditingValue::FromText(std::move(result).Value());
-      else failed = true;
-    });
-    return std::function<void()>{[worker] { worker.Cancel(); }};
-  }, credential, base);
-  const bool show_saved = !editing.Get() && token->text.empty() && loaded.Get() == credential &&
-                          !credential.empty();
-  auto field = TextField(show_saved ? stored : token).Variant(TextFieldVariant::Outlined)
+  auto field = TextField(token).Variant(TextFieldVariant::Outlined)
       .Label(app::strings::api_key).Secure(!visible.Get())
       .TrailingIcon(visible.Get() ? app::images::ic_eye_off : app::images::ic_eye,
                     visible.Get() ? app::strings::provider_hide : app::strings::provider_show)
       .OnTrailingIconClick([visible] { visible = !visible.Get(); })
-      .OnChanged([=](const TextEditingValue& value) {
-        failed = false;
-        if (show_saved && value.text == stored->text) stored = value;
-        else {
-          editing = true;
-          token = value;
-        }
+      .OnChanged([token, changed](const TextEditingValue& value) {
+        if (value.text != token->text) changed = true;
+        token = value;
       });
-  if (show_saved && stored->text.empty() && !failed.Get())
-    field = std::move(field).Placeholder(StringVariant("••••••••"));
   if (submit) field = std::move(field).OnSubmitted([tasks, submit] { tasks.Post(submit); });
-  return Column {
-    std::move(field).Key(std::move(key)),
-    failed.Get() ? Text(app::strings::provider_key_needed, TextRole::Label)
-        .With(Foreground(UseTheme().colors.error)) : View{},
-  }.With(CrossAlign(CrossAxisAlignment::Stretch));
+  return std::move(field).Key(std::move(key));
 }
 
 namespace {
@@ -150,20 +111,15 @@ View LookupMessage(Lookup status, const ProviderResponse& result) {
   return Text(label, TextRole::Label).With(Foreground(UseTheme().colors.on_surface_variant));
 }
 
-Task<ProviderResponse> Request(std::shared_ptr<AgentAppState> state, ProviderQuery query, std::string credential,
-                               std::string key, State<Lookup> status) {
+Task<ProviderResponse> Request(ProviderQuery query, std::string key, State<Lookup> status) {
   if (ProviderUrls(query).empty() || (query.balance && query.info.post && query.info.balance_url.empty())) {
     status = Lookup::Invalid;
     co_return ProviderResponse{};
   }
   status = Lookup::Loading;
   if (key.empty()) {
-    auto result = co_await state->ProviderKeyAsync(credential, query.base_url);
-    if (!result.Succeeded()) {
-      status = Lookup::NoKey;
-      co_return ProviderResponse{};
-    }
-    key = std::move(result).Value();
+    status = Lookup::NoKey;
+    co_return ProviderResponse{};
   }
   auto response = co_await UseService<ProviderClient>()->inspect(query, std::move(key));
   if (response.status == 401 || response.status == 403) status = Lookup::Unauthorized;
@@ -175,19 +131,18 @@ Task<ProviderResponse> Request(std::shared_ptr<AgentAppState> state, ProviderQue
 } // namespace
 
 [[huxerui::composable]]
-View ProviderLookup(ProviderQuery query, std::string credential, ProviderText token, ProviderModels names,
+View ProviderLookup(ProviderQuery query, bool has_key, ProviderText token, ProviderModels names,
                     State<EffortCatalog> efforts) {
   auto tasks = UseTaskScope();
   auto dialogs = UseDialog();
-  auto host = UseService<AgentAppState>();
   auto status = UseState(Lookup::Idle);
   auto amount = UseState(ProviderResponse{});
-  const bool enabled = status.Get() != Lookup::Loading && (!token->text.empty() || !credential.empty());
+  const bool enabled = status.Get() != Lookup::Loading && has_key && !token->text.empty();
   auto request = [=](bool balance) {
     tasks.Launch([=]() mutable -> Task<void> {
       auto options = query;
       options.balance = balance;
-      auto response = co_await Request(host, options, credential, token->text, status);
+      auto response = co_await Request(options, token->text, status);
       if (balance) amount = std::move(response);
       else if (!response.models.empty()) {
         auto items = std::make_shared<const std::vector<std::string>>(std::move(response.models));

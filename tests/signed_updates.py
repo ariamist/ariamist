@@ -64,9 +64,18 @@ class Feed(BaseHTTPRequestHandler):
             return
         if self.path == latest:
             version = versions.pop(0)
-            body = json.dumps(dict(tag_name="v" + version, prerelease=False, draft=False, assets=[
-                dict(name="update-manifest.json", browser_download_url=base + "/manifest/" + version)
-            ])).encode()
+            assets = [dict(name="update-manifest.json", browser_download_url=base + "/manifest/" + version)]
+            if version == "99.0.2":
+                assets = [dict(name="ariamist-99.0.2-web-wasm32.tar.gz", browser_download_url=base + "/wrong"),
+                          dict(name="SHA256SUMS", browser_download_url=base + "/SHA256SUMS")]
+                for name, item in sidecars.items():
+                    assets.append(dict(name=name, size=item["size"], browser_download_url=item["url"]))
+                    assets.append(dict(name=name + ".sig", browser_download_url=base + "/" + name + ".sig"))
+            body = json.dumps(dict(tag_name="v" + version, prerelease=False, draft=False, assets=assets)).encode()
+        elif self.path == "/SHA256SUMS":
+            body = "".join(f"{item['sha256']}  {name}\n" for name, item in sorted(sidecars.items())).encode()
+        elif self.path.endswith(".sig"):
+            body = (sidecars[self.path[1:-4]]["ed25519_sig"] + "\n").encode()
         elif self.path.startswith("/manifest/"):
             body = json.dumps(manifests[self.path.split("/")[-1]]).encode()
         elif self.path.startswith("/package/"):
@@ -100,6 +109,8 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Feed) a
     base = f"http://127.0.0.1:{server.server_port}"
     versions = ["0.0.0", "99.0.0", "99.0.1", "99.0.2", release, release]
     manifests = {v: manifest(v, wrong if v == "99.0.0" else key) for v in set(versions)}
+    sidecars = {"ariamist-99.0.2-linux-" + ("x86_64" if a["arch"] == "x64" else a["arch"]) + ".AppImage": a
+                for a in manifests["99.0.2"]["assets"]}
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     env = {k: v for k, v in os.environ.items()
@@ -126,6 +137,7 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Feed) a
 
     run("update-rejections")
     assert [p for p in requests if p.startswith("/package/")] == ["/package/99.0.1", "/package/99.0.2"]
+    assert "/SHA256SUMS" in requests and sum(p.endswith(".AppImage.sig") for p in requests) == 1
     assert target.read_bytes() == b"previous" and not backup.exists() and not staged.exists()
     for rollback in (True, False):
         relaunch = args.relaunch and not rollback

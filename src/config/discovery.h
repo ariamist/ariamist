@@ -4,6 +4,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ariamist {
@@ -50,7 +51,8 @@ struct ProviderResponse {
 };
 
 std::string CheckedOrigin(const std::string& url);
-std::string ProviderBase(std::string url);
+std::string ProviderBase(std::string url, std::string_view protocol = {});
+std::string ProviderKeyScope(const std::string& base);
 std::vector<std::string> ProviderUrls(const ProviderQuery& query);
 huxerui::Task<ProviderResponse> InspectProvider(ProviderQuery query, std::string key);
 

@@ -73,6 +73,7 @@ struct ShellLog {
 struct ShellOption {
   std::string id;
   std::string label;
+  std::vector<std::string> aliases;
   bool operator==(const ShellOption&) const = default;
 };
 

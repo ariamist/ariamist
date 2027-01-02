@@ -131,7 +131,7 @@ public:
   void SaveSchedule(ScheduledPrompt item);
   void RemoveSchedule(const std::string& id);
   void StartGoal(std::string objective);
-  huxerui::agentkit::Async<std::shared_ptr<huxerui::agentkit::Conversation>> CreateSideChatAsync();
+  huxerui::agentkit::Async<std::shared_ptr<huxerui::agentkit::Conversation>> CreateSideChatAsync(std::string approval_title);
   huxerui::Task<bool> CanRestartAsync() const;
   std::vector<Preset> Presets() const;
   std::string AgentLabel(const huxerui::agentkit::AgentRef& ref) const;
@@ -298,6 +298,16 @@ private:
   void StartScheduleTimer();
   huxerui::Task<void> DeliverScheduled(std::vector<ScheduledPrompt> items);
   huxerui::Task<bool> PersistSchedules(const std::vector<ScheduledPrompt>& items);
+  struct SideTarget {
+    huxerui::agentkit::SessionId parent;
+    huxerui::agentkit::ModelProviderRef model;
+    std::weak_ptr<huxerui::agentkit::Conversation> side;
+    std::string approval_title;
+  };
+  std::map<huxerui::agentkit::SessionId, SideTarget> side_targets_;
+  std::set<huxerui::agentkit::ModelId> panel_models_;
+  Chat MainTarget(const huxerui::agentkit::SessionId& side) const;
+  huxerui::agentkit::ToolDefinition MainPromptTool();
   void BindSideChat(const huxerui::agentkit::ModelProviderRef& ref);
   void StoreSetting(std::string key, std::string value);
   void Switch(std::optional<huxerui::agentkit::SessionId> session);

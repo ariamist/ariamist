@@ -8,6 +8,7 @@ namespace kit = huxerui::agentkit;
 struct Script {
   bool questions = false;
   bool browser = false;
+  bool main_prompt = false;
   bool computer = false;
   std::string tool_request;
   bool fail = false;
@@ -23,12 +24,12 @@ struct Script {
 
 class ToolStream final : public kit::ModelTurnStream {
 public:
-  explicit ToolStream(std::string args = {}, bool computer = false) : args_(std::move(args)), computer_(computer) {}
+  explicit ToolStream(std::string args = {}, std::string name = "browser_control") : args_(std::move(args)), name_(std::move(name)) {}
   kit::Async<std::optional<kit::ModelEvent>> ReadAsync() override {
     using Result = kit::AgentResult<std::optional<kit::ModelEvent>>;
     switch (step_++) {
       case 0: co_return Result::Success(kit::ModelToolStarted{
-          "choices", args_.empty() ? "ask_user" : computer_ ? "computer_use" : "browser_control"});
+          "choices", args_.empty() ? "ask_user" : name_});
       case 1: co_return Result::Success(kit::ModelToolArguments{"choices", !args_.empty() ? args_ : R"({"questions":[
         {"question":"Choose one","options":["A","B"],"recommended":"A"},
         {"question":"Choose several","options":["X","Y","Z"],"multi_select":true},
@@ -46,7 +47,7 @@ public:
   }
 private:
   std::string args_;
-  bool computer_;
+  std::string name_;
   int step_ = 0;
 };
 
@@ -95,7 +96,7 @@ public:
   explicit Model(std::shared_ptr<Script> script) : script_(std::move(script)) {}
 
   kit::ModelCapabilities Capabilities() const override {
-    return {.text_stream = true, .tool_calls = script_->questions || script_->browser || script_->computer,
+    return {.text_stream = true, .tool_calls = script_->questions || script_->browser || script_->computer || script_->main_prompt,
             .image_input = script_->computer};
   }
 
@@ -104,7 +105,8 @@ public:
       script_->observed.push_back(request);
       if ((script_->questions && script_->observed.size() == 1) || !script_->tool_request.empty())
         co_return kit::AgentResult<std::unique_ptr<kit::ModelTurnStream>>::Success(
-            std::make_unique<ToolStream>(std::exchange(script_->tool_request, {}), script_->computer));
+            std::make_unique<ToolStream>(std::exchange(script_->tool_request, {}),
+                script_->main_prompt ? "send_to_main" : script_->computer ? "computer_use" : "browser_control"));
       co_return co_await script_->echo->StartTurnAsync(std::move(request));
     }
     ++script_->turns;

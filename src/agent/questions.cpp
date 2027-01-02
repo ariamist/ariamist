@@ -1,4 +1,5 @@
 #include "agent/questions.h"
+#include "agent/runtime.h"
 
 #include <algorithm>
 
@@ -35,6 +36,17 @@ Json Type(std::string name) {
 bool Label(const std::string& text, std::size_t limit) {
   return text.size() <= limit && text.find_first_not_of(" \t\r\n") != std::string::npos &&
          std::ranges::none_of(text, [](unsigned char c) { return c < 32 || c == 127; });
+}
+
+// The JSON decoder supplies UTF-8. Keep ordinary Unicode text and newlines
+// on every platform, but reject control bytes and directional overrides.
+bool PromptText(const std::string& text) {
+  if (text.size() > 8192 || text.find_first_not_of(" \t\r\n") == std::string::npos) return false;
+  for (unsigned char c : text)
+    if ((c < 32 && c != '\t' && c != '\r' && c != '\n') || c == 127) return false;
+  for (auto marker : {"\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"})
+    if (text.contains(marker)) return false;
+  return true;
 }
 
 std::vector<AgentQuestion> Decode(const Json& data) {
@@ -97,6 +109,58 @@ kit::Async<kit::ToolExecutionResult> Ask(kit::ToolContext context, kit::Prepared
                              .model_value = Json{Object{{"answers", Json{std::move(replies)}}}}});
 }
 } // namespace
+
+AgentAppState::Chat AgentAppState::MainTarget(const kit::SessionId& side) const {
+  const auto link = side_targets_.find(side);
+  if (link == side_targets_.end() || link->second.side.expired() || link->second.parent != active.Get() ||
+      phase.Get() != Phase::Ready || busy || next->model != link->second.model || MissingSelection() || MissingKey())
+    return {};
+  auto chat = conversation.Get();
+  auto snapshot = chat ? chat->Snapshot() : nullptr;
+  if (!snapshot || snapshot->summary.id != link->second.parent ||
+      snapshot->summary.lifecycle != kit::SessionLifecycle::Open || snapshot->summary.active_run ||
+      snapshot->summary.queued_inputs || snapshot->summary.pending_interactions) return {};
+  return chat;
+}
+
+kit::ToolDefinition AgentAppState::MainPromptTool() {
+  return {
+      .id = {"send_to_main"}, .version = 1,
+      .description = "Propose one text prompt to this tab's main conversation. Requires approval for each send. "
+                     "Does not read the main chat or return its response.",
+      .input_schema = {Record({{"prompt", Type("string")}}, {Json{"prompt"}})},
+      .effect = kit::ToolEffect::ExternalSubmit, .concurrency = kit::ToolConcurrency::Serial,
+      .prepare = [weak = weak_from_this()](kit::ToolPrepareContext context, kit::ToolRequest request)
+          -> kit::Async<kit::PreparedChange> {
+        using Result = kit::AgentResult<kit::PreparedChange>;
+        const auto* prompt = Field<std::string>(request.arguments, "prompt");
+        if (!prompt || !PromptText(*prompt))
+          co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Invalid prompt or over 8192 bytes."});
+        auto host = weak.lock();
+        auto chat = host && context.actor.session ? host->MainTarget(*context.actor.session) : nullptr;
+        if (!chat) co_return Result::Failure({kit::ErrorCode::InvalidState, "Main chat unavailable or busy."});
+        const auto target = chat->Snapshot();
+        const auto& title = host->side_targets_.at(*context.actor.session).approval_title;
+        co_return Result::Success({.preview = {.title = title + " · " + target->summary.title, .summary = *prompt},
+            .execution_data = Json{context.actor.session->value}, .undo_support = kit::UndoSupport::None});
+      },
+      .execute = [weak = weak_from_this()](kit::ToolContext context, kit::PreparedToolCall call)
+          -> kit::Async<kit::ToolExecutionResult> {
+        using Result = kit::AgentResult<kit::ToolExecutionResult>;
+        auto host = weak.lock();
+        auto source = std::get_if<std::string>(&call.change.execution_data.value);
+        auto chat = host && source ? host->MainTarget({*source}) : nullptr;
+        if (!chat || context.StopToken().stop_requested())
+          co_return Result::Failure({kit::ErrorCode::Conflict, "Main chat changed or unavailable."});
+        kit::SendInput input{.text = call.change.preview.summary};
+        auto sent = co_await chat->SendAsync(kit::NewCommandId(), std::move(input), host->next.Get());
+        if (!sent.Succeeded() || !std::holds_alternative<kit::RunAccepted>(sent->outcome))
+          co_return Result::Success({.outcome = kit::ToolOutcome::Failed,
+              .reason = kit::AgentError{kit::ErrorCode::InvalidState, "Main chat did not accept the prompt."}});
+        co_return Result::Success({.outcome = kit::ToolOutcome::Succeeded, .model_value = Json{"sent"}});
+      },
+  };
+}
 
 kit::ToolDefinition AskUserTool() {
   auto question = Record({{"question", Type("string")}, {"options", List(Type("string"), 0, 8)},

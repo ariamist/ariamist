@@ -240,6 +240,20 @@ huxerui::Task<bool> WorkspaceAccess::Inject(kit::ModelTurnRequest& request) {
 #endif
     request.instructions += "\nUse the folder parameter for local tools. Authorized aliases:";
     for (const auto& [alias, _] : grant.roots) request.instructions += " " + alias;
+  } else if (Supports(request.provider)) {
+    const auto local = Tools();
+    bool locked = false;
+    for (auto& spec : request.tools) {
+      if (spec.tool.catalog || std::ranges::find(local, spec.tool.id) == local.end()) continue;
+      spec.description.insert(0, "Locked until the user authorizes a working folder. ");
+      locked = true;
+    }
+    if (locked) {
+      request.instructions += "\nLocal workspace tools are installed but locked. No working folder is authorized. "
+          "Do not call locked tools or assume a current directory. For local work, ask the user to click "
+          "Add workspace folder (添加工作目录) above the composer, select a folder and authorize access in this chat. "
+          "A chat reply alone cannot grant access.";
+    }
   }
   auto rules = co_await Rules(session, request.provider, std::move(paths));
   if (!rules.valid || (reading_.contains(request.run) && !Permitted(session, request.run, reading_.at(request.run))))

@@ -68,9 +68,10 @@ function(ariamist_adapt_richeditor)
 endfunction()
 
 function(ariamist_use_library name)
-    if (name STREQUAL "Office" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        # With Homebrew LLVM, changing AR/RANLIB alone still produced a GNU
-        # '/' index for libeverest.a. Build Office's C archives in Darwin format.
+    if ((name STREQUAL "Office" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            OR (name STREQUAL "LocalNetwork" AND IOS))
+        # Mbed TLS can produce a GNU '/' index for libeverest.a even after
+        # changing AR/RANLIB. Apple's linker and iOS archive merger need Darwin archives.
         set(CMAKE_C_CREATE_STATIC_LIBRARY
                 "/usr/bin/libtool -static -o <TARGET> <LINK_FLAGS> <OBJECTS>")
     endif ()
@@ -123,7 +124,7 @@ function(ariamist_adapt_agentkit)
                            agentkit-no-regenerate.patch agentkit-context-visibility.patch agentkit-chat-media.patch
                            agentkit-output-tokens.patch agentkit-queue-reorder.patch agentkit-timeline.patch
                            agentkit-empty-history.patch agentkit-editor-decoration.patch agentkit-local-compaction.patch
-                           agentkit-follow-latest.patch)
+                           agentkit-follow-latest.patch agentkit-rewind.patch)
         # These follow-up patches change lines produced by the base patch. Check the final state first.
         if (NOT needs_local_compaction AND name STREQUAL "agentkit-context-compaction.patch")
             file(APPEND "${ARIAMIST_REPORT}" "AgentKit patch ${name} (included in local compaction)\n")

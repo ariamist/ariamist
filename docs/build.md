@@ -10,6 +10,7 @@
 - Desktop computer control uses AT-SPI over GIO on Linux. Install X11 and XTest development files (`libX11-devel libXtst-devel` on Fedora or `libx11-dev libxtst-dev` on Ubuntu). Wayland screen control requires the RemoteDesktop and ScreenCast portals, PipeWire and its GStreamer plugin (`pipewire-gstreamer` or `gstreamer1.0-pipewire`). Windows and macOS use HuxerUI Lib-ScreenCapture with native accessibility APIs. The offline `ariamist.computer-control` test uses a simulated device, with no real desktop input or capture.
 - Linux packaging requires binutils. Install `file` and `dpkg-dev` for deb, or `rpm-build` on Fedora / `rpm`, `rpm2cpio` and `cpio` on Ubuntu for RPM. AppImage bundling additionally requires patchelf 0.19.0+. System DEB and RPM packages only bundle the app binary, its resources and HuxerUI's own `libhuxerui.so`; system libraries (GTK 4, WebKitGTK, GStreamer, soup, libc++/libstdc++, etc.) are left to the package manager via `dpkg-shlibdeps` (`Depends`) and RPM auto `Requires`, with GStreamer/RSVG plugin packages declared for loaded plugins.
 - Linux builds link system FreeType before PDFium for both the app and the tests. PDFium also exports FreeType symbols. Loading its copy first can make GTK render variable CJK fonts at the thinnest weight. In `readelf -d <executable>`, check that `libfreetype.so.6` precedes `libpdfium.so` in the list of needed libraries.
+  - Track [HuxerUI/Lib-PDF#2](https://github.com/HuxerUI/Lib-PDF/pull/2) for the upstream fix. Once the resolved dependency includes it, test without the link-order workaround. Remove it only after confirming that regular and bold Noto Sans CJK SC render at distinct weights on Fedora and PDF previews still work.
 - Check host readiness with `huxerui doctor <platform>`.
 
 Supported toolchains enable named modules by default. GCC 14.2 rejects shared declarations across the module interfaces, so GCC 14 defaults to the C++23 header path. Fedora uses GCC 16.2 for local module tests. The UI stays in a regular `.cpp` file and imports `ariamist.agent`. Configure CMake with `-DARIAMIST_USE_MODULES=OFF` to use the same API through its header when module scanning is unavailable. Both paths require C++23.
@@ -56,7 +57,7 @@ HuxerUI's tested Web transport rejects manual redirects before sending a request
 
 ### Desktop diagnostics and paginated chats
 
-On macOS with Homebrew LLVM, Office's C dependencies use Apple's `/usr/bin/libtool -static` to create Darwin archives. This keeps the archive index readable by the Apple linker even when the optional Everest objects export no symbols.
+Office on macOS with Homebrew LLVM and LocalNetwork on iOS use Apple's `/usr/bin/libtool -static` to create Darwin archives for their C dependencies. This keeps the archive index readable by the Apple linker and the iOS archive merger even when the optional Everest objects export no symbols.
 
 The Linux [Wayland picker patch](../cmake/huxerui-wayland-picker.patch) exports the GTK toplevel on map and releases it on unmap. The portal uses the exported parent handle, falling back to an unparented dialog if unsupported. X11 keeps its window ID. After building tests, run `python3 tests/wayland_picker.py <build-dir>/ariamist_tests` for the optional isolated KWin and mock FileChooser test. It requires KWin, PyGObject and dbus-run-session.
 
@@ -66,7 +67,7 @@ The Linux notification test uses a private session bus and a mock desktop notifi
 
 The [composer patch](../cmake/agentkit-composer-line-height.patch) uses a shared line height for placeholder and draft text and a common CJK and Latin font on Windows. The [composer layout patch](../cmake/agentkit-composer-layout.patch) extends the native editor scrollbar to the right edge above the toolbar and aligns the send, stop and context controls with the app’s 32 DIP buttons. The [editor decoration patch](../cmake/agentkit-editor-decoration.patch) lets the app paint inline suggestions using the editor’s text style, gutter and focus state.
 
-The [earlier history patch](../cmake/agentkit-earlier-history.patch) keeps row padding on a layout node when the first virtual item loads older messages. To exercise the regression, run `ctest --test-dir build -R ariamist.rewind --output-on-failure`. The test creates a long Echo session, confirms a rewind, reopens the fork, requests earlier history, and verifies one-time recovery and local reports. A fork can start at a high event sequence because it inherits prior history.
+The [earlier history patch](../cmake/agentkit-earlier-history.patch) keeps row padding on a layout node when the first virtual item loads older messages. To exercise the regression, run `ctest --test-dir build -R ariamist.rewind --output-on-failure`. The [in-place rewind patch](../cmake/agentkit-rewind.patch) trims the transcript of an idle session and clears its compaction summary without changing the session ID or deleting execution receipts. When using `ARIAMIST_AGENTKIT_PATH`, the local checkout must also provide `Conversation::RewindAsync`. The test rewinds both the first and a later message, resends, reopens the same session, requests earlier history, and verifies one-time recovery and local reports. A fork can start at a high event sequence because it inherits prior history.
 
 ## Offline tests
 
@@ -112,6 +113,8 @@ Starting with 0.1.18, public packages use `ariamist-<version>-<platform>-<archit
 | Linux | `x86_64` | `.deb`, `.rpm` |
 | Android | `arm64`, `x86_64` | `.apk` |
 | Web | `wasm32` | `.tar.gz` |
+
+After the platform jobs finish, a separate job reads the SHA-256 digests of the uploaded packages on the matching GitHub release and publishes one `SHA256SUMS` file. It includes successful platforms even if another build fails. Retrying one platform refreshes the list for the whole release. Download the list alongside the packages and run `sha256sum --check --ignore-missing SHA256SUMS` in that directory. For packages installed via APT or DNF, use the package manager's repository verification.
 
 The iOS simulator archive stays in Actions. To retry just one platform, select it in **Run workflow** and specify `release_tag` with a ref that points at that tag's commit. For example, run `gh workflow run linux.yml --ref v0.1.12 -f platform=macos -f release_tag=v0.1.12`. Run `python3 tests/stage_release.py` to check package selection locally.
 

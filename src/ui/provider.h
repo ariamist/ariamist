@@ -18,9 +18,9 @@ struct EffortCatalog {
 using ProviderModels = huxerui::State<std::vector<std::string>>;
 using ProviderText = huxerui::State<huxerui::TextEditingValue>;
 std::vector<std::string> SplitModels(std::string_view value);
-huxerui::View ProviderSecret(ProviderText token, std::string credential, std::string base,
+huxerui::View ProviderSecret(ProviderText token, huxerui::State<bool> changed,
                              std::string key, std::function<void()> submit = {});
-huxerui::View ProviderLookup(ProviderQuery query, std::string credential, ProviderText token,
+huxerui::View ProviderLookup(ProviderQuery query, bool has_key, ProviderText token,
                              ProviderModels names, huxerui::State<EffortCatalog> catalog);
 
 } // namespace ariamist

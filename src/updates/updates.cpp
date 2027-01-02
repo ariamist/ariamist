@@ -7,6 +7,19 @@ namespace ariamist {
 namespace du = huxerui::desktopupdater;
 using huxerui::Task;
 
+du::GitHubReleasesSource ReleaseSource() {
+  // A Web .tar.gz also looks like a portable desktop archive to the default matcher.
+  return {.owner = "ariamist", .repo = "ariamist",
+          .asset_filter = [](std::string_view name, du::PlatformKind platform, du::Architecture arch,
+                             du::PackageFormat format) {
+            using enum du::PackageFormat;
+            if (format != WindowsSetupExe && format != MacOsDmg && format != LinuxAppImage) return false;
+            const auto cpu = arch == du::Architecture::X64 ? "x86_64" : du::ToString(arch);
+            const auto suffix = "-" + std::string(du::ToString(platform)) + "-" + std::string(cpu);
+            return name.starts_with("ariamist-") && name.substr(0, name.rfind('.')).ends_with(suffix);
+          }};
+}
+
 void InstallUpdates(huxerui::ApplicationContext& context) {
   du::Install(context);
   context.Provide(std::make_shared<Updates>(huxerui::UseService<du::DesktopUpdater>(), ARIAMIST_UPDATE_PUBLIC_KEY));
@@ -16,7 +29,7 @@ Updates::Updates(std::shared_ptr<du::DesktopUpdater> updater, std::string_view k
     : updater_(std::move(updater)) {
   du::UpdaterConfig config{
       .current_version = du::SemVer::Parse(ARIAMIST_VERSION).value(),
-      .source = du::GitHubReleasesSource{.owner = "ariamist", .repo = "ariamist"},
+      .source = ReleaseSource(),
   };
   config.verification.allowed_hosts = {"api.github.com", "github.com", "objects.githubusercontent.com",
                                        "release-assets.githubusercontent.com"};

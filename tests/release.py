@@ -83,15 +83,18 @@ with TemporaryDirectory() as temp:
     run("finalize", work, public, success=False)
     signed.write_bytes(signature)
     assert not manifest.exists()
+    assert not (output / "SHA256SUMS").exists() and not list(output.glob("*.sig"))
     run("finalize", work, public)
     run("finalize", work, public, success=False)
     result = json.loads(manifest.read_bytes())
     assert result["schema_version"] == 1 and result["version"] == "1.2.3" and result["channel"] == "stable"
     assert len(result["assets"]) == len(assets)
-    assert {p.name for p in output.iterdir()} == {
-        "update-manifest.json", "ariamist-1.2.3-linux-x86_64.AppImage",
-        "ariamist-1.2.3-windows-x86_64.exe", "ariamist-1.2.3-macos-arm64.dmg",
-    }
+    packages = {"ariamist-1.2.3-linux-x86_64.AppImage", "ariamist-1.2.3-windows-x86_64.exe",
+                "ariamist-1.2.3-macos-arm64.dmg"}
+    assert {p.name for p in output.iterdir()} == (
+        packages | {name + ".sig" for name in packages} | {"update-manifest.json", "SHA256SUMS"})
+    sums = "".join(f"{sha256((output / name).read_bytes()).hexdigest()}  {name}\n" for name in sorted(packages))
+    assert (output / "SHA256SUMS").read_bytes() == sums.encode()
     for item in result["assets"]:
         package, = [file for file in output.iterdir() if file.name == item["url"].split("/")[-1]]
         assert item["url"] == "https://github.com/ariamist/ariamist/releases/download/v1.2.3/" + package.name
@@ -99,4 +102,5 @@ with TemporaryDirectory() as temp:
         assert item["size"] == package.stat().st_size
         message = work / (item["platform"] + "-" + item["arch"] + ".sig")
         assert item["ed25519_sig"] == message.read_text().strip()
+        assert (output / (package.name + ".sig")).read_bytes() == (item["ed25519_sig"] + "\n").encode()
     print("Verified release metadata, target separation, package integrity and detached signatures")

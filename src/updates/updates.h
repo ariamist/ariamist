@@ -5,6 +5,8 @@
 
 namespace ariamist {
 
+huxerui::desktopupdater::GitHubReleasesSource ReleaseSource();
+
 enum class UpdateStep {
   Idle, Unsupported, InvalidKey, Checking, Current, Available, CheckOnly, Managed, Downloading,
   Ready, Installing, RateLimited, NetworkError, VerificationError, InstallError, Updated, RolledBack

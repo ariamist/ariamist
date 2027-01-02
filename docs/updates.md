@@ -14,7 +14,15 @@ With a verification key and a supported self-managed installation, select **Down
 
 The publisher uses the existing tag and checks its commit before uploading. On Windows, host tests copy built DLLs next to `ariamist_tests.exe` before running CTest.
 
-Android CI uses `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and optionally `ANDROID_KEY_PASSWORD` to sign and verify both APKs. Keep the release keystore outside the repository and use the same signing certificate for upgrades. Without signing secrets, the APKs keep the `-unsigned` suffix for external signing. iOS simulator builds stay in Actions. Automated releases omit the offline `update-manifest.json` described below.
+Android CI uses `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and optionally `ANDROID_KEY_PASSWORD` to sign and verify both APKs. Keep the release keystore outside the repository and use the same signing certificate for upgrades. Without signing secrets, the APKs keep the `-unsigned` suffix for external signing. iOS simulator builds stay in Actions. Automated releases publish `SHA256SUMS` for all uploaded packages. The [checksum job](../.github/workflows/linux.yml) runs after the platform jobs, including on a single-platform retry. It checks the tag and commit and uses the GitHub asset digests for the final filenames. A missing or invalid digest stops publication of the new list.
+
+## Checksums and signatures
+
+The [GitHub Releases adapter](https://github.com/HuxerUI/Lib-DesktopUpdater#github-releases-adapter) prefers `update-manifest.json`. Without that manifest, Ariamist matches the desktop OS and CPU in the public filename and accepts Windows Setup EXE, macOS DMG or Linux AppImage. Web archives and package-manager files are excluded. DesktopUpdater reads `SHA256SUMS` or a matching `<filename>.sha256` and looks for `<filename>.sig`. Each checksum line contains 64 lowercase hex digits, two spaces and the exact package basename, followed by LF.
+
+For manual downloads, put the packages and `SHA256SUMS` in the same directory and run `sha256sum --check --ignore-missing SHA256SUMS` on Linux. These hashes cover the files on GitHub Releases. The RPM signed for the DNF repository has different bytes. Use the package manager to verify repository packages.
+
+Automated builds remain check-only. Checksums alone cannot authenticate a publisher. The offline signing workflow below produces the signed desktop manifest and the verified Base64 Ed25519 signature for each package.
 
 ## Preparing a desktop release
 
@@ -37,4 +45,13 @@ Choose a new output directory. The tool creates it and refuses to reuse an exist
 build/ariamist_release finalize candidate "$ARIAMIST_UPDATE_PUBLIC_KEY"
 ```
 
-The tool recomputes package hashes, checks the build reports and verifies each detached signature through Lib-DesktopUpdater. It writes `candidate/packages/update-manifest.json` only after every target passes. Upload just the contents of `candidate/packages/` to the matching `v<version>` stable release without changing filenames. The tool trusts the supplied build reports for version and CPU architecture. Run native installation and signature checks separately. Nothing is uploaded by either command.
+The tool recomputes package hashes, checks the build reports and verifies each detached signature through Lib-DesktopUpdater. After every target passes, it writes `update-manifest.json`, `SHA256SUMS` and `<filename>.sig` in `candidate/packages/`. The signature covers the same canonical payload as the manifest. Upload the contents to the matching `v<version>` stable release without changing package names. For a release that already contains other platforms, upload the packages and signatures, regenerate the combined list with the commands below and upload the manifest last.
+
+```bash
+tag=v0.1.0
+gh api "repos/ariamist/ariamist/releases/tags/$tag" |
+  python3 .github/scripts/release-checksums.py "$tag" > SHA256SUMS &&
+  gh release upload "$tag" --repo ariamist/ariamist --clobber SHA256SUMS
+```
+
+The tool trusts the supplied build reports for version and CPU architecture. Run native installation and signature checks separately. The prepare and finalize commands run offline.

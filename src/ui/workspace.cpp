@@ -1251,7 +1251,8 @@ View SideChatPanel(std::uint64_t id) {
   const auto model = state->next->model;
   const auto restart_needed = state->side_chat_needs_restart.Get();
 
-  Lifecycle([state, tasks, chat, failed, draft, restart_needed, side_options, model] {
+  const auto approval_title = UseString(app::strings::side_chat_send_main);
+  Lifecycle([state, tasks, chat, failed, draft, restart_needed, side_options, model, approval_title] {
     if (!restart_needed && model && chat.Get() && side_options->model == model)
       return std::function<void()>{[] {}};
     chat = nullptr;
@@ -1262,8 +1263,8 @@ View SideChatPanel(std::uint64_t id) {
       return std::function<void()>{[] {}};
     }
     side_options = kit::UserRunOptions{.model = state->next->model};
-    auto worker = tasks.Launch([state, chat, failed]() -> Task<void> {
-      auto created = co_await state->CreateSideChatAsync();
+    auto worker = tasks.Launch([state, chat, failed, approval_title]() -> Task<void> {
+      auto created = co_await state->CreateSideChatAsync(approval_title);
       if (created.Succeeded()) chat = std::move(created).Value();
       else failed = true;
     });
@@ -1641,6 +1642,7 @@ View RewindConfirmDialog(DialogContext dialog, kit::Message message, std::size_t
       dialog.Dismiss();
       state->RewindTo(message, should_revert, [state, workspace](std::string text) {
         workspace->drafts[state->active->value].text = TextEditingValue::FromText(std::move(text));
+        if (workspace->composer_focus) workspace->composer_focus->RequestFocus(true);
       });
     }).Key("rewind-confirm"),
   }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));

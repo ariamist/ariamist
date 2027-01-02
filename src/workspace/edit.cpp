@@ -112,7 +112,8 @@ kit::ToolResourceResolver WorkspaceAccess::Resources() {
   return [self = shared_from_this()](kit::ToolInvocation invocation) -> kit::Async<std::vector<kit::ResourceAccess>> {
     using Result = kit::AgentResult<std::vector<kit::ResourceAccess>>;
     if (invocation.effect == kit::ToolEffect::Read ||
-        (!invocation.tool.catalog && (invocation.tool.id.value == "browser_control" || invocation.tool.id.value == "computer_use"))) co_return Result::Success({});
+        (!invocation.tool.catalog && (invocation.tool.id.value == "browser_control" || invocation.tool.id.value == "computer_use" ||
+                                      invocation.tool.id.value == "send_to_main"))) co_return Result::Success({});
     auto path = Field(invocation.arguments, "path");
     const bool shell = invocation.tool.id.value == "shell";
     const bool office = invocation.tool.id.value == "write_office";

@@ -90,10 +90,16 @@ Choose a model in the composer. A manual model or reasoning selection updates th
 
 - Existing chats restore their own selections. When a model is removed or disabled, select a replacement before continuing.
 - New project chats try the project's last choice, then the global choice. Chats outside projects start with the global choice. If neither is available, Ariamist tries a configured model and falls back to local Echo when no AI connection is available. Use **Add provider** to configure one.
-- Forks, rewinds and new side chats inherit the source selection. A new agent preset conversation starts with its configured model.
+- Forks and new side chats inherit the source selection. Rewinding keeps the current selection. A new agent preset conversation starts with its configured model.
 - On upgrade the previous default becomes the initial global choice. Existing session preferences remain in place.
 
-Open the combined model and reasoning control at the bottom of the composer. Select a model directly or click a provider name to expand or collapse its group. **Show flat list** puts all models in a single list and adds provider labels for duplicate IDs. **Group by provider** restores the collapsible groups. The app remembers the layout across restarts.
+Open the combined model and reasoning control at the bottom of the composer. Hover over a provider or tap its name to open a submenu of its enabled models. Choosing a model closes the submenu and keeps the reasoning controls open. **Show flat list** puts all models in a single list and adds provider labels for duplicate IDs. **Group by provider** restores the provider submenus. The app remembers the layout across restarts.
+
+### Sending a prompt from a side chat
+
+In the right sidebar, ask a side chat with a tool-capable model to send a specific prompt to its main chat. The `send_to_main` tool shows the target and exact text for approval every time, even with automatic approvals enabled. Approval starts a new turn using the main chat’s model and permissions and can incur provider charges. The main draft stays intact. The side chat receives delivery status only.
+
+The main chat must be active and idle, and its model binding must still match the side chat. Denying the request or switching to another chat before approval prevents delivery. The tool cannot choose another destination, read the main history or transfer attachments. Temporary questions opened from a text selection still use the separate selection assistant.
 
 ### Sidebar preferences and usage
 
@@ -158,7 +164,7 @@ A missed schedule runs once when the app resumes. Repeating tasks then return to
 
 In **Settings → Model providers**, select an account in the second sidebar to edit it directly. Choose **Add provider** to start a new account. Narrow screens use a picker above the form. Valid changes save after a 750 ms pause. Navigating away also saves pending changes. Incomplete drafts prompt you to keep editing or discard changes. If saving fails, the editor stays open.
 
-Search the cards by provider name or endpoint. Pick a preset or choose **Custom**, check the protocol, base URL and Chat dialect, then enter one API key for the account. The password field masks the saved key. The eye button toggles visibility without changing the key. If the key is unavailable on this device, enter it again. Give the account a name to identify it in model menus. Accounts with the same address stay separate. Each existing credential becomes a separate provider on upgrade.
+Search the cards by provider name or endpoint. Pick a preset or choose **Custom**, check the protocol, base URL and Chat dialect, then enter one API key for the account. The password field masks the saved key. The eye button toggles visibility without changing the key. If the key is unavailable on this device, enter it again. Edit the provider name at the top of the form. Each saved account displays a permanent, copyable provider ID. Renaming it leaves model revisions and workspace permissions intact. Accounts with the same name or address stay separate. Each existing credential becomes a separate provider on upgrade.
 
 Each model has its own row. Enter an ID and press Enter or **+**, add a suggested ID, or use **Fetch models** to filter and select multiple IDs. Suggestions are examples and may require a different plan. Pasting comma-separated IDs also works. Leaving the editor saves the complete list, including pending IDs.
 
@@ -188,7 +194,11 @@ The [provider catalog notes](provider-catalog.md) cover the source versions, sup
 
 The preset copies the name, protocol, Chat dialect and base URL once. Reopening a provider shows your saved settings directly. Changing the wire protocol resets the image-input toggles for all models on this provider.
 
-Rotating a key keeps the provider ID and publishes new model revisions. Changing the connection requires re-entering the key. Before removing IDs or deleting a provider, check agent presets and resolve outstanding work. Removing saved models requires confirmation. Removal deletes all revisions for the removed IDs, including those needed to retry old requests. Credentials shared by remaining revisions stay available.
+The editor reads the stored key once on opening. Changing protocols and saving edits keep the current key in the field. Rotating a key keeps the provider ID and publishes new model revisions. Changing to a different server or proxy path requires re-entering the key.
+
+For the official DeepSeek preset, switching to Anthropic Messages sets the base to `https://api.deepseek.com/anthropic/v1`. A pasted full `/anthropic/v1/messages` URL works too. Switching back to Chat Completions restores the official root. Custom proxy bases keep their own paths.
+
+Before removing IDs or deleting a provider, check agent presets and resolve outstanding work. Removing saved models requires confirmation. Removal deletes all revisions for the removed IDs, including those needed to retry old requests. Credentials shared by remaining revisions stay available.
 
 ### Token limits
 
@@ -254,9 +264,13 @@ Create a recipient agent with **Allow text requests between chats** enabled. Cre
 
 In the receiving chat, open **Collaboration** to check the source and deadline. **Accept** runs the recipient agent’s configured model with the shared text and the recipient chat’s own history. Use **Review reply** to edit and confirm the response or decline. Only confirmed text returns to the original request. The sender can check the status and request ID under **Collaboration**. Both conversations and held requests use the local profile. Stopping the sender’s wait does not cancel independent work that the recipient already accepted.
 
+## Rewinding a conversation
+
+Choose **Rewind to here** on a sent message when the chat is idle. After confirmation, that message and all later messages leave the current transcript. Edit the restored text and send it again in the same chat. The project, selected model, current grants and execution receipts stay with the chat. File edits are only reverted when you select that option. To keep both transcripts, use the fork action on an assistant reply.
+
 ## Projects and folders
 
-If the assistant can only delegate tasks or ask questions, check the folder and tools available to this chat. On desktop, choose **Add workspace folder** above the composer. Choose a directory you trust, or leave it untrusted and use **Allow access** to review the model and endpoint before granting access. An unassigned chat moves into a new project named after the folder. A chat in an empty project stays there. Both keep their history.
+In a desktop chat with no folder, a tool-capable model can see the available local tools marked as locked. A project name alone grants no access to files or commands. Click **Add workspace folder** above the composer and choose a directory you trust, or leave it untrusted and use **Allow access** to review the model and endpoint before granting access. An unassigned chat moves into a new project named after the folder. A chat in an empty project stays there. Both keep their history.
 
 Folder access enables local file tools and supported command tools. Edits and commands follow the chat’s approval policy. For web search, connect an **MCP server** that provides search and approve its use in this chat. Opening the Browser tab alone does not give the model web access.
 
@@ -348,7 +362,7 @@ The model and the chat activity list use `read`, `search`, `create` and `edit`. 
 
 By default, dotfiles are excluded. For a specific project file, the model can pass `include_hidden: true` to `read`, `create`, `edit` or `revert_edit`. Supported paths include `.gitignore`, `.editorconfig`, `.env.example`, and files under `.github/` and `.devcontainer/`. The [project dotfile list](../src/workspace/path.cpp) restricts this option. Private files such as `.env` and `.ssh/id_rsa`, Git internals, links and files with native hidden flags stay excluded. Search still skips hidden paths. Existing folder grants, project guidance and approval requirements apply.
 
-For authorized desktop work the model receives the OS and, when available, the shell interpreter in its instructions. Windows uses the system command processor by default and can run PowerShell, Bash or WSL according to the terminal selection. Linux and macOS default to `/bin/sh`. Use `create` and `edit` to write file contents. A change of shell invalidates a pending shell command.
+For authorized desktop work the model receives the OS and, when available, the shell interpreter in its instructions. Windows uses the system command processor by default and can run PowerShell, Bash or WSL according to the terminal selection. Linux and macOS default to `/bin/sh`. The terminal list combines duplicate paths such as `/bin/bash` and `/usr/bin/bash` when they identify the same shell. Distinct shells with the same name show their full paths. Use `create` and `edit` to write file contents. A change of shell invalidates a pending shell command.
 
 A Chat Completions response can request several tools. Ariamist matches streamed argument fragments by index, processes calls in order and returns a result for each call ID. Approving one command does not approve subsequent commands. If a stream fails after a command ran, inspect its output and the working tree before sending a follow-up. Automatic replay could repeat side effects.
 

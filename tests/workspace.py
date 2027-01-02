@@ -84,6 +84,7 @@ for action, alias in [("approve", "app"), ("deny", "kit"), ("undo", "app")]:
 calls["rule-change @app/docs/edit.txt"] = calls["approve @app/docs/edit.txt"]
 external_methods = []
 calls["use-skill"] = ("agentkit_read_skill", {})
+calls["locked-tools"] = ("read", {"path": "docs/example.txt"})
 calls["personal-skill"] = ("agentkit_read_skill", {})
 prompts = set(calls) | {"ordinary", "revoked", "unsupported", "stale-skill", "revoked-skill"}
 turns = []
@@ -126,6 +127,8 @@ class Handler(BaseHTTPRequestHandler):
             tools = [item["function"]["name"] for item in body.get("tools", [])]
             turns.append((prompt, result, tools))
             assert b"workspace-outside" not in data
+            if prompt.startswith("both "):
+                assert all(m.get("content") != "only-app @app/docs/edit.txt" for m in messages)
             if "@" in prompt or prompt == "ambiguous":
                 system = "\n".join(m["content"] for m in messages if m["role"] == "system")
                 assert system.index("user-guidance") < system.index("project-guidance")
@@ -150,8 +153,14 @@ class Handler(BaseHTTPRequestHandler):
                 assert b"workspace-alpha" not in data
             assert b"unselected-guidance" not in data
             expected = ["read", "search", "shell", "edit", "revert_edit", "create", "run_command", "write_office"] if prompt in calls else []
+            if prompt in ("personal-skill", "locked-tools"):
+                assert "添加工作目录" in str(messages)
+                for item in body["tools"]:
+                    if item["function"]["name"] in expected:
+                        assert item["function"]["description"].startswith("Locked until")
+                assert b"workspace-alpha" not in data
             if prompt == "personal-skill":
-                expected = ["agentkit_read_skill"]
+                expected.append("agentkit_read_skill")
                 assert b"selected-markdown" not in data
                 line = next(line for m in messages if m["role"] == "system"
                             for line in m["content"].splitlines() if "personal-instructions" in line)

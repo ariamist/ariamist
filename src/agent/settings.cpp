@@ -1,6 +1,7 @@
 #include "agent/runtime.h"
 
 #include <algorithm>
+#include <ranges>
 
 #if ARIAMIST_USE_MODULES
 import ariamist.storage;
@@ -402,7 +403,7 @@ kit::Async<std::string> AgentAppState::ProviderKeyAsync(std::string credential, 
   using Result = kit::AgentResult<std::string>;
   for (const auto& saved : Models(true)) {
     if (!saved.ref.id.value.starts_with("user-") || saved.credential_ref != credential ||
-        saved.endpoint.base_url != base_url) continue;
+        !saved.endpoint.base_url || ProviderKeyScope(*saved.endpoint.base_url) != ProviderKeyScope(base_url)) continue;
     if (auto it = temporary_keys_.find(credential); it != temporary_keys_.end()) co_return Result::Success(it->second);
     if (!credential.starts_with("memory-") && options_.credentials.read && options_.available(HostCapability::Credentials))
       co_return co_await options_.credentials.read(credential);
@@ -478,7 +479,8 @@ kit::Async<void> AgentAppState::PublishAsync(std::vector<ModelVersion> models, s
       return m.ref.id.value.starts_with("user-") && m.credential_ref == source;
     });
     if (found == current.end()) co_return Result::Failure({kit::ErrorCode::Conflict, "Reload this provider."});
-    if (key.empty() && !same(found->endpoint))
+    if (key.empty() && (!endpoint.base_url || !found->endpoint.base_url ||
+                        ProviderKeyScope(*endpoint.base_url) != ProviderKeyScope(*found->endpoint.base_url)))
       co_return Result::Failure({kit::ErrorCode::InvalidArgument, "Re-enter the key to change the provider connection."});
     if (options.empty() && !key.empty()) options = Preference("provider/" + source);
   }
@@ -490,6 +492,29 @@ kit::Async<void> AgentAppState::PublishAsync(std::vector<ModelVersion> models, s
         ProviderInfo::Decode(Preference("provider/" + source)).id;
     if (info.id.empty()) info.id = source;
     options = info.Encode();
+
+    // Renaming an account must not republish its models or revoke workspace grants.
+    if (!source.empty() && key.empty() && initially_disabled.empty()) {
+      const auto setting = "provider/" + source;
+      auto renamed = ProviderInfo::Decode(Preference(setting));
+      renamed.id = info.id;
+      renamed.name = info.name;
+      auto previous = current | std::views::filter([&](const auto& row) { return row.credential_ref == source; });
+      const auto unchanged = [&](const ModelVersion& old, const ModelVersion& model) {
+        return old.ref == model.ref && model.credential_ref == source && same(old.endpoint) && same(model.endpoint) &&
+               old.endpoint.model == model.endpoint.model && old.image_input == model.image_input &&
+               old.reasoning_effort == model.reasoning_effort && old.context_window == model.context_window &&
+               old.max_output_tokens == model.max_output_tokens;
+      };
+      if (renamed.Encode() == options && std::ranges::equal(previous, models, unchanged)) {
+        auto stored = co_await profile_->set(setting, options, false);
+        if (!stored.Succeeded()) co_return stored;
+        profile_->settings[setting] = options;
+        ++settings_revision;
+        if (next->model && !MissingSelection()) model_label = Describe(*next->model, false);
+        co_return Result::Success();
+      }
+    }
   }
 
   // A replacement credential creates new revisions for the entire account. Existing runs keep their bindings.

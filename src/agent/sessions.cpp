@@ -114,7 +114,8 @@ huxerui::Task<UsageReport> AgentAppState::ReadUsage() const {
       }
       // Mounting the tools panel creates a temporary selection chat, even if
       // the user only opens a file. Count that chat once it has actually run.
-      if (snapshot->runs.empty() && row.agent.id.value.starts_with("ariamist.selection.")) continue;
+      if (snapshot->runs.empty() && (row.agent.id.value.starts_with("ariamist.selection.") ||
+                                     row.agent.id.value.starts_with("ariamist.panel."))) continue;
       ++report.sessions;
       for (const auto& run : snapshot->runs) {
         if (!counted.insert(run.id).second) continue;

@@ -50,7 +50,9 @@ class Handler(BaseHTTPRequestHandler):
                 assert not functions and "independent tasks" not in str(messages)
                 reply = prompt + " complete"
             elif prompt == "independent tasks":
-                assert set(functions) == {"ask_user", "agentkit_delegate"}
+                assert set(functions) == {"ask_user", "agentkit_delegate", "read", "search", "create",
+                                          "edit", "revert_edit", "write_office"}
+                assert functions["read"]["description"].startswith("Locked until")
                 if result:
                     children = json.loads(messages[-1]["content"])
                     assert [c["summary"] for c in children] == ["Analyze sample complete", "Review sample complete"]

@@ -215,9 +215,11 @@ kit::Async<void> AgentAppState::StartAsync() {
     auto presets = RegisterPresets();
     if (!presets.Succeeded()) co_return presets;
   }
-  // Agent registrations close at StartAsync. Use a tool-free assistant per
-  // configured model so a side chat can never inherit the main agent's tools.
+  // AgentKit requires selection dialogs to be tool-free. Only independent
+  // panel sessions can propose a prompt to their owner.
   if (options_.bind_selection) {
+    auto prompt = runtime_->RegisterTool(MainPromptTool());
+    if (!prompt.Succeeded()) co_return prompt;
     for (const auto& saved : Models(true)) {
       auto side = runtime_->RegisterAgent({.definition = {
           .ref = {{"ariamist.selection." + saved.ref.id.value}, 1},
@@ -227,6 +229,16 @@ kit::Async<void> AgentAppState::StartAsync() {
       }});
       if (!side.Succeeded()) co_return side;
       side_chat_models_.insert(saved.ref.id);
+      if (!folders_->ToolCapable(saved.ref)) continue;
+      auto panel = runtime_->RegisterAgent({.definition = {
+          .ref = {{"ariamist.panel." + saved.ref.id.value}, 1},
+          .display_name = "Ariamist",
+          .instructions = "You are in a private side chat. Only when asked to send a prompt to the main chat, "
+                          "use send_to_main. Send only the requested text. Never assume approval or delivery.",
+          .model = saved.ref.id, .tools = {{"send_to_main"}},
+      }});
+      if (!panel.Succeeded()) co_return panel;
+      panel_models_.insert(saved.ref.id);
     }
   }
   if (mcp_) co_await mcp_->Restore();
@@ -357,20 +369,28 @@ void AgentAppState::NewChat() {
   Switch(std::nullopt);
 }
 
-kit::Async<std::shared_ptr<kit::Conversation>> AgentAppState::CreateSideChatAsync() {
+kit::Async<std::shared_ptr<kit::Conversation>> AgentAppState::CreateSideChatAsync(std::string approval_title) {
   using Result = kit::AgentResult<std::shared_ptr<kit::Conversation>>;
   if (phase.Get() != Phase::Ready || !runtime_ || MissingSelection() || !next->model || !side_chat_models_.contains(next->model->id)) {
     co_return Result::Failure({kit::ErrorCode::Unsupported, "Side chat is unavailable for this model."});
   }
+  const auto parent = active.Get();
+  const auto model = *next->model;
+  const bool panel = panel_models_.contains(model.id) && folders_->ToolCapable(model);
   kit::CreateSessionRequest request{
-      .options = {.agent = {"ariamist.selection." + next->model->id.value},
+      .options = {.agent = {(panel ? "ariamist.panel." : "ariamist.selection.") + model.id.value},
                   .retention = kit::SessionRetention::Ephemeral},
   };
   auto created = co_await runtime_->Sessions().CreateAsync(kit::NewCommandId(), std::move(request));
   if (!created.Succeeded()) co_return Result::Failure(created.Error());
   const auto* session = std::get_if<kit::SessionCreated>(&created.Value().outcome);
   if (!session) co_return Result::Failure({kit::ErrorCode::InvalidState, "Side chat creation failed."});
-  co_return co_await runtime_->Sessions().OpenAsync(session->session);
+  auto opened = co_await runtime_->Sessions().OpenAsync(session->session);
+  if (panel && opened.Succeeded()) {
+    std::erase_if(side_targets_, [](const auto& entry) { return entry.second.side.expired(); });
+    side_targets_[session->session] = {parent, model, opened.Value(), std::move(approval_title)};
+  }
+  co_return opened;
 }
 
 void AgentAppState::Open(kit::SessionId session) {
@@ -430,6 +450,8 @@ huxerui::Task<void> AgentAppState::ReleaseAsync() {
   directory_.reset();
   if (options_.bind_selection) options_.bind_selection({}, {}, {});
   side_chat_models_.clear();
+  panel_models_.clear();
+  side_targets_.clear();
   current_preset_.reset();
   presets_.clear();
   registered_presets_.clear();
