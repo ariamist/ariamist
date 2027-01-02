@@ -10,6 +10,7 @@ void InstallShell(huxerui::ApplicationContext& context);
 inline constexpr int kWindowCornerRadius = 22;
 #if defined(_WIN32)
 void ConfigureWindowFrame(const huxerui::WindowHandle& window);
+bool IsExternalCloseRequest(const huxerui::WindowHandle& window);
 #endif
 void SetWindowCorners(const huxerui::WindowHandle& window, bool rounded);
 huxerui::View WorkspaceTitleBar();

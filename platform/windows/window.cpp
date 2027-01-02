@@ -1,14 +1,44 @@
 #include "ui/shell.h"
 
 #include <huxerui/windows/platform_registry.h>
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <cmath>
+#include <utility>
 
 namespace ariamist {
+namespace {
+
+// The installer posts WM_CLOSE directly. The HuxerUI caption requests close
+// before sending a native message, and Alt+F4 goes through SC_CLOSE.
+thread_local HWND system_close = nullptr;
+thread_local HWND external_close = nullptr;
+
+LRESULT CALLBACK TrackClose(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR) {
+  if (message == WM_NCDESTROY) RemoveWindowSubclass(hwnd, TrackClose, id);
+  const bool system_command = message == WM_SYSCOMMAND && (wparam & 0xfff0U) == SC_CLOSE;
+  if (!system_command && (message != WM_CLOSE || system_close == hwnd))
+    return DefSubclassProc(hwnd, message, wparam, lparam);
+
+  // OnCloseRequest runs synchronously. Restore the previous context even
+  // when another window receives a nested close during dispatch.
+  auto& current = system_command ? system_close : external_close;
+  const auto previous = std::exchange(current, hwnd);
+  const auto result = DefSubclassProc(hwnd, message, wparam, lparam);
+  current = previous;
+  return result;
+}
+
+} // namespace
+
+bool IsExternalCloseRequest(const huxerui::WindowHandle& window) {
+  return external_close && external_close == huxerui::windows::GetPlatformWindow(window);
+}
 
 void ConfigureWindowFrame(const huxerui::WindowHandle& window) {
   HWND hwnd = huxerui::windows::GetPlatformWindow(window);
   if (!hwnd) return;
+  SetWindowSubclass(hwnd, TrackClose, 1, 0);
 
   // HuxerUI requests the system frame's smaller rounded outline. The window
   // region below must own all four corners, including the shadow boundary.

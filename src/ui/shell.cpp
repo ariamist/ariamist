@@ -8,6 +8,7 @@
 #include <huxerui/alphavideo.h>
 #endif
 #include <huxerui/huxerui.h>
+#include <utility>
 
 #if ARIAMIST_USE_MODULES
 import ariamist.agent;
@@ -131,13 +132,16 @@ View WorkspaceTitleBar() {
   const bool tray_active = tray_pref && available;
   // Leave minimize to the OS. Only consume a close when the tray can restore this window.
   window.OnCloseRequest([state, shell, window, tray, updates, tray_pref, close_to_tray] {
-    if (!shell->force_quit && state->phase.Get() == Phase::Ready && updates->step.Get() != UpdateStep::Installing &&
+    bool quit = std::exchange(shell->force_quit, false);
+#if defined(_WIN32)
+    quit = quit || IsExternalCloseRequest(window);
+#endif
+    if (!quit && state->phase.Get() == Phase::Ready && updates->step.Get() != UpdateStep::Installing &&
         tray_pref && close_to_tray && tray.IsAvailable()) {
       shell->hidden = true;
       window.Hide();
       return true;
     }
-    shell->force_quit = false;
     return state->RequestClose([window] { window.Close(); });
   }, tray_pref, close_to_tray);
   Lifecycle([updates, ready] {
