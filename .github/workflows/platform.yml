@@ -399,3 +399,11 @@ jobs:
               || gh release view "$TAG" >/dev/null
           fi
           gh release upload "$TAG" --clobber release-assets/*
+      # The Linux staging step requires both the DEB and RPM. Dispatch only
+      # after their upload succeeds, independently of the other matrix jobs.
+      - name: Refresh Pages and Linux repositories
+        if: inputs.target == 'linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh api --method POST "repos/$GH_REPO/dispatches" -f event_type=ariamist-linux-published

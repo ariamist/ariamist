@@ -1,6 +1,14 @@
 #!/bin/sh
-# Add the official Ariamist repository only. No application is installed.
+# Install Ariamist from its official repository. Package hooks only configure it.
 set -eu
+
+keep_source() {
+  echo "Keeping existing Ariamist repository in $1." >&2
+  if [ -z "$bundled" ]; then
+    echo 'Automatic installation skipped. Check your custom repository configuration.' >&2
+    return 1
+  fi
+}
 
 main() {
   base=https://ariamist.github.io/ariamist
@@ -53,14 +61,14 @@ REPO
   for file do
     if [ "$file" != "$source" ] && [ -f "$file" ] &&
        grep -Fq -e "$base/apt" -e "$base/rpm" -e '[ariamist]' "$file"; then
-      echo "Keeping existing Ariamist repository in $file." >&2
-      return 0
+      keep_source "$file"
+      return
     fi
   done
   if [ -e "$source" ] || [ -L "$source" ]; then
     if [ -L "$source" ] || [ ! -f "$source" ] || ! cmp -s "$source" "$tmp/source"; then
-      echo "Keeping custom Ariamist repository in $source." >&2
-      return 0
+      keep_source "$source"
+      return
     fi
   fi
   if [ -L "$key" ] || { [ -e "$key" ] && [ ! -f "$key" ]; }; then
@@ -85,11 +93,14 @@ REPO
   if [ "$manager" = apt ]; then
     apt-get update -o "Dir::Etc::sourcelist=$source" -o Dir::Etc::sourceparts=- \
       -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any
+    apt-get install -y --no-remove ariamist
   else
     # The repository publishes one version at a time. A cached index can point to a removed RPM.
     dnf -y --refresh --repo=ariamist --setopt=ariamist.skip_if_unavailable=False makecache
+    # Keep distribution repositories enabled for runtime dependencies.
+    dnf -y install ariamist
   fi
-  echo "Ariamist repository configured. To install, run: sudo $manager install ariamist"
+  echo 'Ariamist installed. Run ariamist to launch it.'
 }
 
 main "$@"

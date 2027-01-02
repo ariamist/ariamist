@@ -19,13 +19,13 @@ Ariamist 是一款跨平台 AI 助手，使用 C++23、[HuxerUI](https://github.
 
 ### 快速开始
 
-Linux x86_64 可以通过 [APT 或 DNF](https://ariamist.github.io/ariamist/#start) 安装。先[查看脚本](site/public/install.sh)，再运行以下命令添加软件源。
+Linux x86_64 可以通过 [APT 或 DNF](https://ariamist.github.io/ariamist/#start) 安装。先[查看脚本](site/public/install.sh)，再运行以下命令。脚本会校验签名公钥、配置软件源并自动安装 Ariamist。
 
 ```sh
 curl -fsSL https://ariamist.github.io/ariamist/install.sh | sudo sh
 ```
 
-然后运行 `sudo apt install ariamist` 或 `sudo dnf install ariamist`。可用性取决于发行版能否提供所需依赖。
+后续更新由系统包管理器处理。发行版需提供所需依赖。
 
 安装后可在终端运行 `ariamist` 启动桌面应用。0.1.13 及更早版本可运行 `/usr/lib/org.ariamist.app/bin/ariamist`。
 
@@ -70,13 +70,13 @@ Ariamist is a cross-platform AI assistant built with C++23, [HuxerUI](https://gi
 
 ### Quick start
 
-On x86_64 Linux, [review the setup script](site/public/install.sh), then add the [APT or DNF repository](https://ariamist.github.io/ariamist/en.html#start).
+On x86_64 Linux, [review the setup script](site/public/install.sh), then run this command to verify the signing key, add the [APT or DNF repository](https://ariamist.github.io/ariamist/en.html#start) and install Ariamist.
 
 ```sh
 curl -fsSL https://ariamist.github.io/ariamist/install.sh | sudo sh
 ```
 
-Run `sudo apt install ariamist` or `sudo dnf install ariamist`. Your distribution must provide the required dependencies.
+Your package manager handles future updates. Your distribution must provide the required dependencies.
 
 Run `ariamist` in a terminal to launch the desktop app. For version 0.1.13 and earlier, use `/usr/lib/org.ariamist.app/bin/ariamist`.
 

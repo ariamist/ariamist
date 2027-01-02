@@ -25,7 +25,12 @@ def check(manager, *, arch="x86_64", corrupt=False, root=True):
         stub("uname", f"echo {arch}")
         stub("curl", 'for dest do :; done\n' + ('echo corrupt >"$dest"' if corrupt else 'cat "$KEY" >"$dest"'))
         stub("dpkg" if manager == "apt-get" else "rpm", "echo amd64")
-        stub(manager, 'echo "$*" >>"$TMPDIR/calls"')
+        stub(manager, '''echo "$*" >>"$TMPDIR/calls"
+case " $* " in
+  *" install "*) step=install ;;
+  *) step=refresh ;;
+esac
+if [ "${FAIL:-}" = "$step" ]; then exit 42; fi''')
         apt = manager == "apt-get"
         key = prefix / ("etc/apt/keyrings/ariamist.asc" if apt else "etc/pki/rpm-gpg/RPM-GPG-KEY-ariamist")
         source = prefix / ("etc/apt/sources.list.d/ariamist.list" if apt else "etc/yum.repos.d/ariamist.repo")
@@ -40,20 +45,30 @@ def check(manager, *, arch="x86_64", corrupt=False, root=True):
                 assert not key.exists() and not source.exists()
                 return
             assert result.returncode == 0, result.stderr
-        command = b"sudo apt install ariamist" if apt else b"sudo dnf install ariamist"
-        assert result.stdout.rstrip().endswith(command), result.stdout
+        assert b"Ariamist installed." in result.stdout
         assert key.read_bytes() == (public / "ariamist.asc").read_bytes()
         calls = (prefix / "calls").read_text().splitlines()
-        assert len(calls) == 2 and all(("update" if apt else "makecache") in c for c in calls)
+        assert len(calls) == 4 and calls[:2] == calls[2:], calls
+        refresh, install = (call.split() for call in calls[:2])
+        assert install == (["install", "-y", "--no-remove", "ariamist"] if apt else ["-y", "install", "ariamist"])
         config = source.read_text()
         if apt:
+            assert refresh[0] == "update" and f"Dir::Etc::sourcelist={source}" in refresh
+            assert "APT::Update::Error-Mode=any" in refresh
             assert config.count("deb ") == 1 and f"signed-by={key}" in config
         else:
-            required = {"--refresh", "--repo=ariamist", "--setopt=ariamist.skip_if_unavailable=False"}
-            for call in calls:
-                assert required <= set(call.split()), call
+            required = {"makecache", "-y", "--refresh", "--repo=ariamist", "--setopt=ariamist.skip_if_unavailable=False"}
+            assert required <= set(refresh), refresh
             assert f"gpgkey=file://{key}" in config and config.count("[ariamist]") == 1
             assert {"gpgcheck=1", "repo_gpgcheck=1"} <= set(config.splitlines())
+
+        # A failed refresh must not install from stale metadata. Neither error
+        # may be hidden by a success message at the end of the pipeline.
+        for step, expected in (("refresh", calls[:1]), ("install", calls[:2])):
+            result = subprocess.run(["/bin/sh"], input=script.read_bytes(), env=dict(env, FAIL=step), capture_output=True)
+            assert result.returncode == 42 and b"Ariamist installed." not in result.stdout
+            calls.extend(expected)
+            assert (prefix / "calls").read_text().splitlines() == calls
 
         # Install hooks must work offline without starting a second package manager.
         (prefix / "curl").unlink()
@@ -68,6 +83,12 @@ def check(manager, *, arch="x86_64", corrupt=False, root=True):
             subprocess.run(["/bin/sh", "-c", hook, "postinst", *args], env=env, check=True, capture_output=True)
             assert (prefix / "calls").read_text().splitlines() == calls
 
+        def check_custom():
+            run_hook()
+            result = subprocess.run(["/bin/sh"], input=script.read_bytes(), env=env, capture_output=True)
+            assert result.returncode != 0 and b"Automatic installation skipped" in result.stderr
+            assert (prefix / "calls").read_text().splitlines() == calls
+
         key.unlink()
         source.unlink()
         run_hook(upgrade=True)
@@ -79,11 +100,11 @@ def check(manager, *, arch="x86_64", corrupt=False, root=True):
         assert key.read_bytes() == (public / "ariamist.asc").read_bytes()
         disabled = "# " + config if apt else config.replace("enabled=1", "enabled=0")
         source.write_text(disabled)
-        run_hook()
+        check_custom()
         assert source.read_text() == disabled
         other = source.with_name("custom.sources" if apt else "custom.repo")
         source.rename(other)
-        run_hook()
+        check_custom()
         assert not source.exists()
         other.unlink()
         key.write_text("unexpected")

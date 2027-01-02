@@ -211,24 +211,19 @@ const boundaries = [
       <div class="section-head">
         <div>
           <p class="eyebrow" lang="en">LINUX &nbsp;/&nbsp; x86_64</p>
-          <h2>{zh ? '添加 Ariamist 软件源' : 'Add the Ariamist repository'}</h2>
+          <h2>{zh ? '一键安装 Ariamist' : 'Install Ariamist with one command'}</h2>
         </div>
         <a href={repo + '/blob/main/site/public/install.sh'}>{zh ? '查看脚本' : 'Review script'} ↗</a>
       </div>
       <p>{zh
-        ? '以管理员权限运行脚本，自动识别 APT 或 DNF，添加签名密钥和软件源。应用需另行安装。'
-        : 'Run this script as root to add the signing key and repository for APT or DNF. Install the app separately.'}</p>
+        ? '脚本会自动识别 APT 或 DNF，校验签名公钥，配置软件源并安装 Ariamist。后续更新由系统包管理器处理。'
+        : 'The script detects APT or DNF, verifies the signing key, adds the repository and installs Ariamist. Your package manager handles future updates.'}</p>
       <div class="command">
         <code id="repo-command" dir="ltr">curl -fsSL https://ariamist.github.io/<wbr />ariamist/install.sh | sudo sh</code>
         <button type="button" data-copy data-done={zh ? '已复制' : 'Copied'} data-manual={zh ? '请手动复制' : 'Copy manually'}>
           <Copy aria-hidden="true" size={16} />
           <span aria-live="polite">{zh ? '复制' : 'Copy'}</span>
         </button>
-      </div>
-      <p>{zh ? '按发行版选择一条安装命令，后续更新交给系统包管理器。' : 'Choose one install command. Your package manager handles future updates.'}</p>
-      <div class="packages">
-        <div><strong>APT · DEB</strong><code>sudo apt install ariamist</code></div>
-        <div><strong>DNF · RPM</strong><code>sudo dnf install ariamist</code></div>
       </div>
       {linuxVersion && <p id="download">
         {zh ? '也可以直接下载并安装 ' : 'You can also download and install the '}

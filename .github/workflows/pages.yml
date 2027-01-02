@@ -7,9 +7,8 @@ on:
       - 'resources/images/ariamist.png'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
-  workflow_run:
-    workflows: ['Platform builds']
-    types: [completed]
+  repository_dispatch:
+    types: [ariamist-linux-published]
 permissions:
   contents: read
   pages: write
@@ -20,14 +19,9 @@ concurrency:
 
 jobs:
   deploy:
-    # Linux can publish even when another platform fails. Use only public
-    # release assets and the default branch, never workflow_run artifacts.
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.head_repository.full_name == github.repository &&
-        (github.event.workflow_run.event == 'workflow_dispatch' ||
-         (github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v')))))
+    # The event is a wake-up signal only. Select verified public release
+    # assets on main, including when an older Linux release is retried.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
