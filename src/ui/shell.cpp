@@ -169,17 +169,17 @@ View WorkspaceTitleBar() {
                 workspace->ReturnToChat();
                 state->NewChat();
               });
-            }),
+            }).IconTint(theme.colors.on_surface),
             MenuSection{},
             MenuItem(app::images::tray_window_close, quit_label, [shell] {
               shell->force_quit = true;
               if (shell->window) shell->window->Close();
-            }),
+            }).IconTint(theme.colors.on_surface),
         },
     };
     if (controlling) {
       options.menu.insert(options.menu.begin(), MenuItem(app::images::tray_window_close, stop_label,
-                                                         [state] { state->StopComputer(); }));
+          [state] { state->StopComputer(); }).IconTint(theme.colors.on_surface));
     }
     ShowTray(tray, std::move(options), theme);
   }, tray_pref, show_label, new_label, quit_label, stop_label, controlling, theme.brightness, theme.colors);

@@ -231,6 +231,16 @@ Task<void> TestReasoningEfforts(const std::string& base, const std::string& toke
   if (!schema.Succeeded() || !co_await RunTurn(std::move(schema).Value(), true))
     throw std::runtime_error("Messages format and effort did not compose");
 
+  for (const auto& endpoint : {
+      kit::ModelEndpoint{"openai", "deepseek-v4-pro", "chat-completions", "https://api.deepseek.com/v1"},
+      kit::ModelEndpoint{"anthropic", "deepseek-v4-pro", "messages", "https://api.deepseek.com/anthropic/v1/messages"},
+      kit::ModelEndpoint{"openai", "deepseek-v4-pro", "responses", "https://api.deepseek.com/responses"}}) {
+    ariamist::ModelVersion saved{{{"user-deepseek"}, 2}, endpoint, ""};
+    auto model = ariamist::BuildProvider(saved, token_source);
+    if (!model.Succeeded() || model.Value().endpoint.provider != "deepseek" ||
+        !model.Value().provider->Capabilities().tool_calls || !model.Value().provider->Capabilities().multi_tool_calls)
+      throw std::runtime_error("DeepSeek tool capability missing for " + endpoint.protocol);
+  }
   ariamist::ModelVersion invalid{{}, {"openai", "fixture-model", "chat-completions", base + "/openai/invalid"}, ""};
   invalid.ref = {{"ariamist.limits"}, 1};
   auto automatic = ariamist::BuildProvider(invalid, token_source);

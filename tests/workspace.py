@@ -409,6 +409,8 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     personal.mkdir()
     run("personal", root, personal / "test.sqlite3")
     assert (personal / "skills").is_dir()
+    run("deepseek", root, Path(temp, "deepseek.sqlite3"))
+    run("deepseek-restored", root, Path(temp, "deepseek.sqlite3"))
     run("folder", root)
     assert Path(temp, "skills").is_dir()
     assert len(ports) == 1

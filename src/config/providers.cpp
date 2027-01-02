@@ -49,16 +49,21 @@ static kit::AgentResult<kit::ModelRegistration> MakeProvider(const ModelVersion&
     return Result::Failure({kit::ErrorCode::Unsupported, "This adapter does not support image input."});
   if (!model.reasoning_effort.empty() && !ValidEffort(model.reasoning_effort))
     return Result::Failure({kit::ErrorCode::InvalidArgument, "Unsupported reasoning effort."});
+  // Switching protocols changes the stored provider tag to anthropic/openai.
+  // Resolve official DeepSeek endpoints from the normalized URL, including saved models.
+  const bool deepseek = ProviderKeyScope(url) == "https://api.deepseek.com";
   if (endpoint.protocol == "messages")
     return kit::MakeMessagesModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
+        .dialect = deepseek ? kit::MessagesDialect::DeepSeek : kit::MessagesDialect::Anthropic,
         .api_key = std::move(token),
         .max_output_tokens = model.max_output_tokens ? model.max_output_tokens : 8192,
-        .tool_calls = false, .multi_tool_calls = false,
+        .tool_calls = deepseek, .multi_tool_calls = deepseek,
         .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol == "responses")
     return kit::MakeResponsesModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
         .max_output_tokens = model.max_output_tokens,
-        .bearer_token = std::move(token), .tool_calls = false, .multi_tool_calls = false,
+        .bearer_token = std::move(token), .tool_calls = deepseek, .multi_tool_calls = deepseek,
+        .dialect = deepseek ? kit::ResponsesDialect::DeepSeek : kit::ResponsesDialect::OpenAI,
         .reasoning_effort = model.reasoning_effort});
   if (endpoint.protocol == "generate-content")
     return kit::MakeGeminiGenerateContentModel({.ref = model.ref, .model = endpoint.model, .base_url = url,
@@ -74,8 +79,8 @@ static kit::AgentResult<kit::ModelRegistration> MakeProvider(const ModelVersion&
     return Result::Failure({kit::ErrorCode::Unsupported, "Unsupported model protocol."});
   using Dialect = kit::ChatCompletionsDialect;
   auto dialect = Dialect::Compatible;
-  if (endpoint.provider == "openai") dialect = Dialect::OpenAI;
-  else if (endpoint.provider == "deepseek") dialect = Dialect::DeepSeek;
+  if (deepseek || endpoint.provider == "deepseek") dialect = Dialect::DeepSeek;
+  else if (endpoint.provider == "openai") dialect = Dialect::OpenAI;
   else if (endpoint.provider == "google") dialect = Dialect::GeminiCompatible;
   else if (endpoint.provider == "zhipu") dialect = Dialect::GlmCompatible;
   // Compatible endpoints may stream multiple indexed calls in one response.

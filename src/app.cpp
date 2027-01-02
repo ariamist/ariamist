@@ -435,7 +435,7 @@ View AgentWorkspace() {
       if (id.starts_with(ariamist::WorkspaceAccess::PersonalPrefix)) {
         if (!state->SkillEnabled({}, id.substr(ariamist::WorkspaceAccess::PersonalPrefix.size())))
           blocked_skill = app::strings::skill_disabled;
-        else if (!state->CanUsePersonalSkills()) blocked_skill = app::strings::select_tool_model;
+        else if (!state->CanUsePersonalSkills()) blocked_skill = ariamist::ToolModelHint(*state);
       } else if (!folder || !folder->granted) blocked_skill = app::strings::skill_permission;
       else if (!state->SkillEnabled(folder->id, id)) blocked_skill = app::strings::skill_disabled;
       if (blocked_skill) break;

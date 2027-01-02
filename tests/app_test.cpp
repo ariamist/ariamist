@@ -2335,9 +2335,22 @@ void ProviderTest(const char* path) {
   f.Wait([&] { return key(group_key).Exists(); });
   Check(!key("model-popup").Find(UiSelector::Text("alpha")).Exists(), "Provider expanded inline");
   const auto provider_row = key(group_key).One().bounds;
-  ui.SendPointer({.type = PointerEventType::Move, .pointer_id = 1,
-                  .position = {provider_row.x + 12, provider_row.y + 8}, .device_kind = PointerDeviceKind::Mouse});
-  ui.Pump();
+  const auto hover = [&](Rect row) {
+    ui.SendPointer({.type = PointerEventType::Move, .pointer_id = 1,
+                    .position = {row.x + 12, row.y + 8}, .device_kind = PointerDeviceKind::Mouse});
+    ui.Pump();
+  };
+  const auto original_model = state->next->model;
+  hover(provider_row);
+  f.Wait([&] { return key("provider-model-menu").Exists(); });
+  ui.Pump(std::chrono::milliseconds(250));
+  hover(key("provider-model-menu").One().bounds);
+  ui.Pump(std::chrono::milliseconds(300));
+  Check(key("provider-model-menu").Exists(), "Moving into the submenu dismissed it");
+  hover(key("picker-layout").One().bounds);
+  f.Wait([&] { return !key("provider-model-menu").Exists(); });
+  Check(key("model-popup").Exists() && state->next->model == original_model, "Hover changed the model or closed the picker");
+  hover(provider_row);
   f.Wait([&] { return key("provider-model-menu").Exists(); });
   pick("alpha");
   f.Wait([&] { return !state->busy && state->model_label.Get() == "alpha" &&
@@ -2498,6 +2511,20 @@ void ProviderTest(const char* path) {
   f.Wait([&] { return !state->busy && state->Providers().size() == 2; });
   const auto accounts = state->Providers();
   const auto& second = accounts[0].info.id == first.info.id ? accounts[1] : accounts[0];
+  tap("model-picker");
+  const auto second_group = "picker-provider/" + second.info.id;
+  f.Wait([&] { return key(group_key).Exists() && key(second_group).Exists(); });
+  ui.Pump(std::chrono::milliseconds(250));
+  hover(key(group_key).One().bounds);
+  f.Wait([&] { return key("picker-model/" + original.ref.id.value).Exists(); });
+  hover(key(second_group).One().bounds);
+  const auto second_model = "picker-model/" + second.models.front().ref.id.value;
+  f.Wait([&] { return key(second_model).Exists(); });
+  ui.Pump(std::chrono::milliseconds(300));
+  Check(key(second_model).Exists() && state->next->model == original.ref, "Provider hover did not keep the new submenu open");
+  hover(key("picker-layout").One().bounds);
+  f.Wait([&] { return !key("provider-model-menu").Exists(); });
+  close_picker();
   state->NewChat();
   f.Wait([&] { return !state->busy && state->active.Get() != previous; });
   state->SelectModel(second.models.front().ref.id, "low");

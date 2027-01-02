@@ -234,6 +234,26 @@ Task<void> TestWorkspace(std::string mode, std::string base, std::string token) 
   auto host = std::make_shared<ariamist::AgentAppState>(UseApplicationTaskScope(), std::move(options));
   host->Start();
   co_await Ready(host);
+  if (mode == "deepseek" || mode == "deepseek-restored") {
+    if (mode == "deepseek") {
+      host->SaveModel({{}, {"anthropic", "deepseek-v4-pro", "messages",
+                             "https://api.deepseek.com/anthropic/v1"}, ""}, token);
+      co_await Ready(host);
+      host->SelectModel(host->Models().back().ref.id);
+      co_await Ready(host);
+      host->OpenFolder(path);
+      co_await Ready(host);
+    }
+    const auto folder = host->Folder();
+    Require(folder && folder->supported && !folder->granted, "DeepSeek folder grant unavailable or implicitly granted");
+    host->SetFolderRead(*folder, true);
+    co_await Ready(host);
+    Require(host->Folder()->granted, "DeepSeek folder authorization failed");
+    bool closed = false;
+    host->RequestClose([&closed] { closed = true; });
+    co_await Until([&closed] { return closed; });
+    co_return;
+  }
   if (mode == "review" || mode == "review-restored") {
     co_await TestReview(host, mode, base, token, path);
     bool closed = false;

@@ -178,7 +178,7 @@ View SkillList(std::optional<FolderStatus> folder) {
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
     SectionTitle(personal ? app::strings::skill_personal_help : app::strings::skill_help),
     personal && !state->CanUsePersonalSkills()
-        ? (state->MissingKey() ? CredentialPrompt() : SectionTitle(app::strings::select_tool_model)) : View{},
+        ? (state->MissingKey() ? CredentialPrompt() : SectionTitle(ToolModelHint(*state))) : View{},
     catalog.Get() ? SkillRows(catalog.Get(), folder) : SectionTitle(app::strings::skill_loading),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
@@ -217,7 +217,7 @@ View ProjectSkills() {
     }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
     Divider(),
     folder->granted ? SkillList(folder).Key(key)
-                    : SectionTitle(folder->supported ? app::strings::skill_grant : app::strings::select_tool_model),
+                    : SectionTitle(folder->supported ? app::strings::skill_grant : ToolModelHint(*state)),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 

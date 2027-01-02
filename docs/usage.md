@@ -66,7 +66,7 @@ The app or browser tab must still be running. Mobile systems may suspend backgro
 
 On desktop, **Minimize** keeps the window in the taskbar or Dock. By default, **Close** hides it to the tray. Choose **Settings → General → When closing window → Quit Ariamist** to exit on close. If the tray is disabled or unavailable, closing the window always quits Ariamist.
 
-Right-click the desktop tray icon to show Ariamist, start a new chat or quit. On Windows and macOS, the menu follows the app's light or dark appearance. Windows uses the system menu in high contrast mode. On Linux, the desktop panel draws the menu using its own theme.
+Right-click the desktop tray icon to show Ariamist, start a new chat or quit. On Windows and macOS, the menu follows the app's light or dark appearance. On Windows, the app icon keeps its original colors and the action icons match the menu text. High contrast mode uses the system menu. On Linux, the desktop panel draws the menu using its own theme.
 
 To get a different answer after a reply finishes, send a follow-up with the changes you want. **Retry** is available for eligible failed requests.
 
@@ -93,7 +93,7 @@ Choose a model in the composer. A manual model or reasoning selection updates th
 - Forks and new side chats inherit the source selection. Rewinding keeps the current selection. A new agent preset conversation starts with its configured model.
 - On upgrade the previous default becomes the initial global choice. Existing session preferences remain in place.
 
-Open the combined model and reasoning control at the bottom of the composer. Hover over a provider or tap its name to open a submenu of its enabled models. Choosing a model closes the submenu and keeps the reasoning controls open. **Show flat list** puts all models in a single list and adds provider labels for duplicate IDs. **Group by provider** restores the provider submenus. The app remembers the layout across restarts.
+Open the combined model and reasoning control at the bottom of the composer. Hover over a provider or tap its name to open a submenu of its enabled models. Hovering over a different provider switches submenus. Move back to another control in the main menu or leave both menus to dismiss the submenu without changing models. Choosing a model closes the submenu and keeps the reasoning controls open. **Show flat list** puts all models in a single list and adds provider labels for duplicate IDs. **Group by provider** restores the provider submenus. The app remembers the layout across restarts.
 
 ### Sending a prompt from a side chat
 
@@ -196,7 +196,7 @@ The preset copies the name, protocol, Chat dialect and base URL once. Reopening 
 
 The editor reads the stored key once on opening. Changing protocols and saving edits keep the current key in the field. Rotating a key keeps the provider ID and publishes new model revisions. Changing to a different server or proxy path requires re-entering the key.
 
-For the official DeepSeek preset, switching to Anthropic Messages sets the base to `https://api.deepseek.com/anthropic/v1`. A pasted full `/anthropic/v1/messages` URL works too. Switching back to Chat Completions restores the official root. Custom proxy bases keep their own paths.
+For the official DeepSeek preset, switching to Anthropic Messages sets the base to `https://api.deepseek.com/anthropic/v1`. A pasted full `/anthropic/v1/messages` URL works too. Switching back to Chat Completions restores the official root. Custom proxy bases keep their own paths. Saved models on the official DeepSeek endpoint support tools over Chat Completions, Anthropic Messages and Responses. Existing models use these settings when loaded.
 
 Before removing IDs or deleting a provider, check agent presets and resolve outstanding work. Removing saved models requires confirmation. Removal deletes all revisions for the removed IDs, including those needed to retry old requests. Credentials shared by remaining revisions stay available.
 
@@ -246,7 +246,7 @@ Ariamist shows recovery guidance in English or Chinese. A rate-limited model req
 
 ## Subagents in ordinary chats
 
-Select a saved Chat Completions model that supports tool calls. Ask it to analyze independent parts of a problem or review a draft. The model decides when to delegate. No preset, folder grant or restart is needed. Echo and text-only models cannot delegate.
+Select a saved model that supports tool calls. Ask it to analyze independent parts of a problem or review a draft. The model decides when to delegate. No preset, folder grant or restart is needed. Echo and text-only models cannot delegate.
 
 The Analyst and Reviewer use the same model revision as the parent. Each receives its assigned text and any explicitly selected sources. They cannot call tools, read folders, contact MCP servers or delegate again. The result returns to the parent for synthesis. Each child has one model turn, a 32,768-token budget and a two-minute deadline, subject to the remaining parent budget. Up to two children run concurrently. Cancelling the parent stops its children. Delegation can incur additional model usage.
 
@@ -348,7 +348,7 @@ Click the title-bar logo to play a one-second transparent animation. The bundled
 
 ## Desktop folder chats
 
-Choose **New chat in folder** in the sidebar. Selecting a folder creates a separate chat and stores its location in the local profile. To share files, choose a saved Chat Completions model that supports function calls, select **Allow access**, then verify the model version, endpoint and directory. The connection test checks text streaming only. Echo, environment models, other protocols and side chats have no file tools.
+Choose **New chat in folder** in the sidebar. Selecting a folder creates a separate chat and stores its location in the local profile. To share files, choose a saved model with tool support, select **Allow access**, then verify the model version, endpoint and directory. The connection test checks text streaming only. Echo, environment models, text-only adapters and side chats have no file tools.
 
 Only grant access to folders without secrets. During a grant the model can request multiple files by relative path without further prompts. Each file must be regular UTF-8 text of at most 64 KiB. Symbolic links, files with multiple hard links and mount crossings are rejected. The adapters have different system requirements.
 

@@ -1618,7 +1618,7 @@ View ModelChoice(ModelOption option, State<std::string> opened) {
 }
 
 [[huxerui::composable]]
-View ProviderModelsMenu(ModelOption group, State<std::string> opened) {
+View ProviderModelsMenu(ModelOption group, State<std::string> opened, std::function<void(const HoverEvent&)> hover) {
   const auto& theme = UseTheme();
   const auto size = UseWindow().ClientSize();
   const float height = std::min(34.0F * group.children.size(), std::clamp(size.height * 0.5F, 34.0F, 340.0F));
@@ -1629,7 +1629,8 @@ View ProviderModelsMenu(ModelOption group, State<std::string> opened) {
   }.With(Frame{.width = std::clamp(size.width - 24.0F, 120.0F, 304.0F)}, Padding(6.0F),
          CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface_container),
          Border{theme.colors.outline, 1.0F}, CornerRadius(theme.shapes.large),
-         Shadow{WithAlpha(Color::Black(), 0.14F), {0.0F, 5.0F}, 16.0F}).Key("provider-model-menu");
+         Shadow{WithAlpha(Color::Black(), 0.14F), {0.0F, 5.0F}, 16.0F})
+      .On<ViewEvents::Hover>(std::move(hover)).Key("provider-model-menu");
 }
 
 [[huxerui::composable]]
@@ -1640,6 +1641,21 @@ View ProviderOptionRow(ModelOption group, State<std::string> opened) {
   const auto& theme = UseTheme();
   const auto& colors = theme.colors;
   const bool active = opened.Get() == group.id;
+  const auto tasks = UseTaskScope();
+  const auto pending = UseState(std::make_shared<TaskHandle>()).Get();
+  // The pointer crosses a small gap when travelling between the two popup layers.
+  const auto hover = [opened, id = group.id, tasks, pending](const HoverEvent& event) {
+    if (event.type == HoverEventType::Move) return;
+    pending->Cancel();
+    if (event.type == HoverEventType::Enter) {
+      opened = id;
+    } else if (opened.Get() == id) {
+      *pending = tasks.Launch([opened, id]() -> Task<void> {
+        co_await Delay(std::chrono::milliseconds(180));
+        if (opened.Get() == id) opened = std::string{};
+      });
+    }
+  };
   const bool selected = state->next->model && std::ranges::any_of(group.children, [&](const auto& model) {
     return model.id == state->next->model->id.value;
   });
@@ -1647,11 +1663,16 @@ View ProviderOptionRow(ModelOption group, State<std::string> opened) {
   // effort changes and outside clicks. Recycling the anchor dismisses its child.
   Lifecycle([=] {
     if (!active) return std::function<void()>{[] {}};
-    auto layer = popup.Show(anchor, [group, opened] { return ProviderModelsMenu(group, opened); },
+    auto layer = popup.Show(anchor, [group, opened, hover] { return ProviderModelsMenu(group, opened, hover); },
         {.placement = {AnchorSide::Right, AnchorAlignment::Start}, .gap = 4.0F,
          .dismiss_on_outside_press = false,
-         .on_dismiss_request = [opened] { opened = std::string{}; }});
-    return std::function<void()>{[popup, layer] { popup.Dismiss(layer); }};
+         .on_dismiss_request = [opened, id = group.id] {
+           if (opened.Get() == id) opened = std::string{};
+         }});
+    return std::function<void()>{[popup, layer, pending] {
+      pending->Cancel();
+      popup.Dismiss(layer);
+    }};
   }, active, group.id);
   return Row {
     Icon(group.icon, 15.0F, selected ? colors.primary : colors.on_surface_variant),
@@ -1661,9 +1682,8 @@ View ProviderOptionRow(ModelOption group, State<std::string> opened) {
   }.With(anchor, Padding(EdgeInsets::Symmetric(10.0F, 6.0F)), Spacing(9.0F), CrossAlign(CrossAxisAlignment::Center),
          Background(active ? colors.surface_container_high : selected ? WithAlpha(colors.primary, 0.10F) : Color::Transparent()),
          CornerRadius(theme.shapes.small), SurfaceHover(theme, theme.shapes.small))
-      .On<ViewEvents::Hover>([opened, id = group.id](const HoverEvent& event) {
-        if (event.type == HoverEventType::Enter) opened = id;
-      }).OnClick([opened, id = group.id] { opened = id; }).Key("picker-provider/" + group.id);
+      .On<ViewEvents::Hover>(hover)
+      .OnClick([opened, id = group.id] { opened = id; }).Key("picker-provider/" + group.id);
 }
 
 [[huxerui::composable]]

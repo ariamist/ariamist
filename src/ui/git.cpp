@@ -169,7 +169,7 @@ View ChatContextBar() {
             [state, folder] { state->SetFolderRead(*folder, true); });
       }, app::images::ic_unlock, false, !state->ComposerBusy(), "authorize-workspace"));
     } else {
-      chips.push_back(Text(app::strings::select_tool_model, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)));
+      chips.push_back(Text(ToolModelHint(*state), TextRole::Label).With(Foreground(theme.colors.on_surface_variant)));
     }
   }
   for (const auto& entry : folders) {

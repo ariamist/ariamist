@@ -314,6 +314,7 @@ void MoveChat(huxerui::DialogHandle dialogs, std::shared_ptr<class AgentAppState
 std::vector<huxerui::MenuEntry> ChatDestinations(huxerui::DialogHandle dialogs,
     std::shared_ptr<class AgentAppState> state, std::string chat);
 huxerui::View FolderBar();
+huxerui::StringResource ToolModelHint(const AgentAppState& state);
 huxerui::View FolderReadButton();
 huxerui::View SkillSettings();
 huxerui::View EditHistory();

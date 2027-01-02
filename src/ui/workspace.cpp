@@ -235,6 +235,12 @@ std::optional<View> ToolFeedback() {
   }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
 }
 
+StringResource ToolModelHint(const AgentAppState& state) {
+  if (state.MissingSelection()) return app::strings::choose_model;
+  if (state.MissingKey()) return app::strings::provider_key_needed;
+  return app::strings::select_tool_model;
+}
+
 [[huxerui::composable]]
 View FolderReadButton() {
   auto state = UseService<AgentAppState>();
@@ -257,7 +263,7 @@ View FolderReadButton() {
       can_revoke,
       !state->busy && (can_revoke || folder->supported),
       "folder-read")
-      .With(Tooltip(folder->supported ? app::strings::allow_folder_title : app::strings::select_tool_model));
+      .With(Tooltip(folder->supported ? app::strings::allow_folder_title : ToolModelHint(*state)));
 }
 
 [[huxerui::composable]]

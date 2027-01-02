@@ -11,7 +11,8 @@ namespace ariamist {
 // track is redrawn on animation frames, without recomposing the conversation.
 struct EffortTrack {
   class Extension;
-  static constexpr float thumb = 42.0F;
+  static constexpr float thumb = 26.0F;
+  static constexpr float rail_height = 20.0F;
   float progress;
   huxerui::Color background;
   huxerui::Color outline;
@@ -42,8 +43,8 @@ public:
     if (width < thumb) return;
     const float y = bounds.height * 0.5F;
     const float end = thumb / 2 + (width - thumb) * track_.progress;
-    const Rect rail{0, y - 18, width, 36};
-    const CornerRadii radius{18.0F};
+    const Rect rail{0, y - rail_height / 2, width, rail_height};
+    const CornerRadii radius{rail_height / 2};
     paint.DrawRect(rail, track_.background, radius);
     paint.DrawBorder(rail, track_.outline, StrokeStyle{.width = 1.0F}, radius);
     if (track_.progress > 0.0F) {
@@ -53,8 +54,8 @@ public:
       paint.PopClip();
       paint.PopClip();
     }
-    paint.DrawCircle({thumb / 2, y}, 3.0F, WithAlpha(Color::White(), 0.38F));
-    paint.DrawCircle({width - thumb / 2, y}, 3.0F, track_.marker);
+    paint.DrawCircle({thumb / 2, y}, 2.0F, WithAlpha(Color::White(), 0.38F));
+    paint.DrawCircle({width - thumb / 2, y}, 2.0F, track_.marker);
   }
 
 private:
@@ -80,7 +81,7 @@ private:
     for (int i = 0; i < count; ++i) {
       const float travel = std::fmod(0.618034F * i + phase_ * (3 + i % 4) / 60.0F, 1.0F);
       const float x = fill.width * travel;
-      const float h = y + 11.0F * std::sin(i * 7.3F + travel * 6.2831853F);
+      const float h = y + fill.height * 0.3F * std::sin(i * 7.3F + travel * 6.2831853F);
       const float pulse = 0.5F + 0.5F * std::cos(6.2831853F * (phase_ * 0.75F + i * 0.37F));
       const auto light = WithAlpha(white, strength * (0.24F + 0.56F * pulse));
       paint.DrawCircle({x, h}, 0.7F + 0.8F * pulse, light);

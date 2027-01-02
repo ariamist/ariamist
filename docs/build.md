@@ -33,7 +33,7 @@ Debug allows multiple desktop processes. Other configurations keep single-instan
 
 The workspace uses Huxer Design and follows the system light/dark setting. On desktops, minimize hides the window when a system tray is available. Activate the tray icon to restore it. The tray menu can also start a chat or quit. Closing the window drains the runtime and exits. Without a tray, minimize uses the native window manager.
 
-Windows and macOS builds apply the [tray theme patch](../cmake/huxerui-tray-theme.patch) to the build-managed HuxerUI checkout. The patch passes the active theme to the native menu. Linux publishes its menu through D-Bus for the desktop to render.
+Windows and macOS builds apply the [tray theme patch](../cmake/huxerui-tray-theme.patch) to the build-managed HuxerUI checkout. The patch passes the active theme to the native menu. Windows also applies the [tray icon patch](../cmake/huxerui-tray-icons.patch) to draw transparent icons with the themed menu background. Linux publishes its menu through D-Bus for the desktop to render.
 
 The [Ariamist SVG](../platform/linux/package/ariamist.svg) is the master icon. After editing it, run `node tools/icons.mjs` with the `cairosvg` CLI on PATH and commit the generated platform and installer assets together. Normal builds use the checked-in assets.
 

@@ -1,0 +1,152 @@
+--- a/platform/windows/win32_system_tray.cpp
++++ b/platform/windows/win32_system_tray.cpp
+@@ -25,7 +25,7 @@
+ constexpr UINT tray_callback_message = WM_APP + 5;
+ constexpr UINT tray_icon_id = 1;
+ 
+-HBITMAP DecodeBitmap(const ImageAsset& image, UINT width, UINT height) {
++HBITMAP DecodeBitmap(const ImageAsset& image, UINT width, UINT height, std::optional<Color> tint = {}) {
+   const std::span<const std::byte> bytes = image.EncodedBytes();
+   if (bytes.empty() || bytes.size() > std::numeric_limits<DWORD>::max()) {
+     throw std::invalid_argument("HuxerUI system tray icon data is invalid");
+@@ -72,6 +72,20 @@
+     throw std::runtime_error("HuxerUI could not read the Windows system tray icon pixels");
+   }
+ 
++  // WIC returns premultiplied BGRA. Keep the glyph's coverage at its antialiased edges.
++  if (tint) {
++    for (std::size_t i = 0; i < pixels.size(); i += 4) {
++      const float alpha = pixels[i + 3] * std::clamp(tint->alpha, 0.0F, 1.0F);
++      const auto channel = [alpha](float value) {
++        return static_cast<BYTE>(std::clamp(value, 0.0F, 1.0F) * alpha + 0.5F);
++      };
++      pixels[i] = channel(tint->blue);
++      pixels[i + 1] = channel(tint->green);
++      pixels[i + 2] = channel(tint->red);
++      pixels[i + 3] = static_cast<BYTE>(alpha + 0.5F);
++    }
++  }
++
+   BITMAPV5HEADER header{};
+   header.bV5Size = sizeof(header);
+   header.bV5Width = static_cast<LONG>(width);
+@@ -101,10 +115,10 @@
+   return color;
+ }
+ 
+-HICON DecodeTrayIcon(const ImageAsset& image) {
++HICON DecodeTrayIcon(const ImageAsset& image, std::optional<Color> tint = {}) {
+   const UINT width = static_cast<UINT>(std::max(1, GetSystemMetrics(SM_CXSMICON)));
+   const UINT height = static_cast<UINT>(std::max(1, GetSystemMetrics(SM_CYSMICON)));
+-  HBITMAP color = DecodeBitmap(image, width, height);
++  HBITMAP color = DecodeBitmap(image, width, height, tint);
+   HBITMAP mask = CreateBitmap(static_cast<int>(width), static_cast<int>(height), 1, 1, nullptr);
+   if (mask == nullptr) {
+     DeleteObject(color);
+@@ -130,6 +144,9 @@
+ struct TrayMenuPainter {
+   ColorScheme colors;
+   std::vector<std::wstring> labels;
++  std::vector<HICON> icons;
++  int icon_size = 0;
++  bool high_contrast = false;
+   HFONT font = nullptr;
+   HBRUSH background = nullptr;
+   HMENU popup = nullptr;
+@@ -137,6 +154,7 @@
+   UINT width = 0;
+ 
+   ~TrayMenuPainter() {
++    for (HICON icon : icons) if (icon) DestroyIcon(icon);
+     if (font) DeleteObject(font);
+     if (background) DeleteObject(background);
+   }
+@@ -148,15 +166,15 @@
+ 
+   void Prepare(HWND target, const ResolvedSystemTrayPresentation& value) {
+     if (!value.theme || std::ranges::any_of(value.menu, [](const auto& item) {
+-          return item.icon || item.checked || !item.children.empty();
++          return item.checked || !item.children.empty();
+         })) return;
+     HIGHCONTRASTW contrast{};
+     contrast.cbSize = sizeof(contrast);
+     NONCLIENTMETRICSW metrics{};
+     metrics.cbSize = sizeof(metrics);
+-    if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, contrast.cbSize, &contrast, 0) ||
+-        (contrast.dwFlags & HCF_HIGHCONTRASTON) ||
+-        !SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize, &metrics, 0)) return;
++    if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, contrast.cbSize, &contrast, 0)) return;
++    high_contrast = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
++    if (high_contrast || !SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize, &metrics, 0)) return;
+     colors = value.theme->colors;
+     for (const auto& item : value.menu) labels.push_back(item.section ? L"" : Utf8ToWide(item.label));
+     font = CreateFontIndirectW(&metrics.lfMenuFont);
+@@ -177,6 +195,17 @@
+     ReleaseDC(target, dc);
+     height += height / 3;
+     width += height;
++    icons.resize(value.menu.size());
++    for (std::size_t i = 0; i < value.menu.size(); ++i) {
++      const auto& entry = value.menu[i];
++      if (!entry.icon) continue;
++      icons[i] = DecodeTrayIcon(*entry.icon, entry.icon_tint);
++      icon_size = std::max(1, GetSystemMetrics(SM_CXSMICON));
++    }
++    if (icon_size) {
++      height = std::max(height, static_cast<UINT>(icon_size + 8));
++      width += static_cast<UINT>(icon_size) + height / 3;
++    }
+   }
+ 
+   bool Attach(HMENU menu) {
+@@ -185,7 +214,7 @@
+     style.cbSize = sizeof(style);
+     style.fMask = MIM_BACKGROUND;
+     style.hbrBack = background;
+-    if (!SetMenuInfo(menu, &style)) return true;
++    if (!SetMenuInfo(menu, &style)) return false;
+     for (UINT i = 0; i < labels.size(); ++i) {
+       MENUITEMINFOW item{};
+       item.cbSize = sizeof(item);
+@@ -229,6 +258,13 @@
+       rect.bottom = rect.top + 1;
+       fill(rect, colors.surface_container_highest);
+     } else {
++      if (icon_size) {
++        if (HICON icon = icons[item.itemData - 1]) {
++          DrawIconEx(dc, rect.left, (rect.top + rect.bottom - icon_size) / 2,
++                     icon, icon_size, icon_size, 0, nullptr, DI_NORMAL);
++        }
++        rect.left += icon_size + static_cast<int>(height / 3);
++      }
+       SelectObject(dc, font);
+       SetBkMode(dc, TRANSPARENT);
+       SetTextColor(dc, Rgb(disabled ? colors.on_surface_variant :
+@@ -312,7 +348,8 @@
+     return Shell_NotifyIconW(operation, &data) != FALSE;
+   }
+ 
+-  HMENU BuildMenu(const std::vector<ResolvedSystemTrayMenuEntry>& entries, std::vector<HBITMAP>& bitmaps) {
++  HMENU BuildMenu(const std::vector<ResolvedSystemTrayMenuEntry>& entries, std::vector<HBITMAP>& bitmaps,
++                  bool native_icons = true) {
+     HMENU menu = CreatePopupMenu();
+     if (menu == nullptr) {
+       throw std::runtime_error("HuxerUI could not create the Windows system tray menu");
+@@ -349,7 +386,7 @@
+           }
+           commands.push_back({menu_id, entry.command});
+         }
+-        if (entry.icon.has_value()) {
++        if (native_icons && entry.icon.has_value()) {
+           const UINT width = static_cast<UINT>(std::max(1, GetSystemMetrics(SM_CXMENUCHECK)));
+           const UINT height = static_cast<UINT>(std::max(1, GetSystemMetrics(SM_CYMENUCHECK)));
+           HBITMAP bitmap = DecodeBitmap(*entry.icon, width, height);
+@@ -383,7 +420,7 @@
+     std::vector<HBITMAP> bitmaps;
+     HMENU menu = nullptr;
+     try {
+-      menu = BuildMenu(presentation->menu, bitmaps);
++      menu = BuildMenu(presentation->menu, bitmaps, !painter.width && !painter.high_contrast);
+       if (!painter.Attach(menu)) {
+         DestroyMenu(menu);
+         commands.clear();
