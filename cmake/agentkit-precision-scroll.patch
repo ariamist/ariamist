@@ -1,0 +1,19 @@
+--- a/src/agent_chat.cpp
++++ b/src/agent_chat.cpp
+@@ -2286,12 +2286,13 @@
+     const bool direct = activity.source == ScrollSource::Drag || activity.source == ScrollSource::Wheel ||
+         activity.source == ScrollSource::Gesture || activity.source == ScrollSource::Scrollbar ||
+         activity.source == ScrollSource::Momentum || activity.source == ScrollSource::Accessibility;
+-    if (!direct) return;
++    if (!direct || activity.axis != Axis::Vertical || activity.delta == 0.0F) return;
+     config_.disclosure->reset();
+     pending_->reset();
+     reflow_ = Reflow::Idle;
+-    // An explicit scroll away from the tail must take precedence over streamed reflow.
+-    config_.paused = activity.metrics.maximum_offset - activity.metrics.offset > 24.0F;
++    // Even a fractional touchpad step leaves the tail. The jump button has a separate threshold.
++    at_end_ = activity.metrics.offset >= activity.metrics.maximum_offset;
++    config_.paused = !at_end_;
+   }
+ 
+   PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {

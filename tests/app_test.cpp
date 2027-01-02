@@ -566,6 +566,31 @@ void EchoTest(bool retry) {
       auto reply = ui.Find(UiSelector::Text("Echo: " + line));
       f.Wait([&] { return reply.Exists() && reply.One().in_viewport && !jump.Exists(); });
     }
+    // Allow the layout and any posted bottom correction to run between slow touchpad steps.
+    const auto settle = [&] {
+      for (int frame = 0; frame < 3; ++frame) ui.Pump(std::chrono::milliseconds(16));
+    };
+    settle();
+    auto tail = ui.Find(UiSelector::Text("Echo: tail 6"));
+    const auto bounds = tail.One().bounds;
+    const Point cursor{bounds.x + 8.0F, bounds.y + bounds.height * 0.5F};
+    ui.SendPointer({.type = PointerEventType::Move, .position = cursor, .device_kind = PointerDeviceKind::Mouse});
+    settle();
+    const float bottom = tail.One().bounds.y;
+    for (int i = 0; i < 12; ++i) {
+      ui.SendScroll({.position = cursor, .delta_y = -2.5F, .kind = ScrollInputKind::Gesture,
+                     .phase = i == 0 ? ScrollPhase::Begin : ScrollPhase::Update});
+      settle();
+      Check(std::abs(tail.One().bounds.y - bottom - (i + 1) * 2.5F) < 1.0F,
+            "small touchpad step snapped back to the bottom");
+    }
+    ui.SendScroll({.position = cursor, .kind = ScrollInputKind::Gesture, .phase = ScrollPhase::End});
+    settle();
+    Check(tail.One().bounds.y >= bottom + 29.0F && jump.Exists(),
+          "ending the gesture lost the reading position");
+    ui.SendScroll({.position = cursor, .delta_y = 40.0F});
+    settle();
+    Check(!jump.Exists() && std::abs(tail.One().bounds.y - bottom) < 1.0F, "could not scroll back to latest");
     history.ScrollBy({0.0F, -480.0F});
     f.Wait([&] { return jump.Exists(); });
     ui.Pump(std::chrono::milliseconds(200));

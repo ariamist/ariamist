@@ -191,6 +191,8 @@ The [macOS](../cmake/webview-macos-cookie-keys.patch) and [iOS](../cmake/webview
 
 When generating the library graph, Ariamist [moves the legacy LocalNetwork Swift package](../cmake/localnetwork-ios-package.patch) into `platform/ios/LocalNetwork/` in the fetched copy. The iOS CLI looks for a directory matching the product name. The patch is skipped once upstream adopts this layout.
 
+On iOS, LocalNetwork bundles Mbed TLS in its own static archive. When that bundling step is present, Ariamist keeps the TLS headers and compile definitions but omits the redundant TLS link entries from HuxerUI’s combined archive. This prevents duplicate symbols when Xcode loads the entire archive.
+
 On macOS, upstream Clang diagnoses CoreFoundation's `CF_ENUM` typedefs as invalid C++. The directory adapter scopes an exception to the SDK include. DesktopUpdater treats the same diagnostic as a warning in its private C++ build.
 
 On iOS the app links the SDK's zlib explicitly. This places `-lz` in HuxerUI's generated `link.rsp` so Xcode can resolve the libgit2 compression functions in the combined archive.
@@ -205,7 +207,7 @@ The [composer surface patch](../cmake/agentkit-composer-surface.patch) uses the 
 
 The [tool failure patch](../cmake/agentkit-tool-failure.patch) localizes stream parsing and retry notices. It preserves AgentKit’s retry restrictions and distinguishes a completed tool call from an unknown outcome.
 
-The [follow latest patch](../cmake/agentkit-follow-latest.patch) detects new user messages in the flat transcript, resumes scrolling to the latest row after sending and respects manual scrolling during layout changes. The offline `ariamist.echo` test sends messages after scrolling up.
+The [follow latest patch](../cmake/agentkit-follow-latest.patch) detects new user messages in the flat transcript and resumes scrolling to the latest row after sending. The [precision scroll patch](../cmake/agentkit-precision-scroll.patch) pauses automatic following as soon as a manual scroll leaves the bottom. The offline `ariamist.echo` test checks small touchpad steps across frames, scrolling back down and sending after scrolling up.
 
 The [chat timeline patch](../cmake/agentkit-timeline.patch) adds a centered feedback row at the end of the virtualized transcript. It exposes an optional host feedback callback and passes custom block renderers through read-only message views. Desktop shell details use that renderer to show live logs and saved receipts.
 
